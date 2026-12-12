@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.2.0';
+const VERSAO = '1.3.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -131,19 +131,40 @@ const BD = {
   limpar(loja = 'dias') { return this._tx('readwrite', st => st.clear(), loja); },
 };
 
-const dados = new Map(); // data ISO -> { data, enf: {id: n}, man: {area: n}, atualizado }
+/* Indicadores registados por enfermaria e por área.
+ * Em cada registo diário: enf/ret/fda = valores por enfermaria; man/mret/mfda = totais manuais por área. */
+const INDICADORES = [
+  { k: 'alt', nome: 'Altas', curto: 'Altas', enf: 'enf', man: 'man' },
+  { k: 'ret', nome: 'Altas retidas', curto: 'Retidas', enf: 'ret', man: 'mret' },
+  { k: 'fda', nome: 'Fora de área', curto: 'Fora de área', enf: 'fda', man: 'mfda' },
+];
+const IND = Object.fromEntries(INDICADORES.map(i => [i.k, i]));
+const PROPS_ENF = INDICADORES.map(i => i.enf);
+const PROPS_AREA = INDICADORES.map(i => i.man);
+const PROPS = [...PROPS_ENF, ...PROPS_AREA];
+const TODOS_CAMPOS = [
+  ...PROPS_ENF.flatMap(p => ORDEM_ENF.map(id => `${p}_${id}`)),
+  ...PROPS_AREA.flatMap(p => AREAS.map(a => `${p}_${a.id}`)),
+];
 
+const dados = new Map(); // data ISO -> { data, enf, ret, fda, man, mret, mfda, atualizado }
+
+function novoRec(data, base) {
+  const r = { data };
+  PROPS.forEach(p => { r[p] = { ...(base?.[p] || {}) }; });
+  if (base?.atualizado) r.atualizado = base.atualizado;
+  return r;
+}
 function registoVazio(rec) {
-  return !rec || (!Object.keys(rec.enf || {}).length && !Object.keys(rec.man || {}).length);
+  return !rec || PROPS.every(p => !Object.keys(rec[p] || {}).length);
 }
 
 function editar(data, fn, silencioso = false) {
   const atual = dados.get(data);
-  const rec = atual ? { data, enf: { ...atual.enf }, man: { ...atual.man } } : { data, enf: {}, man: {} };
+  const rec = novoRec(data, atual);
   fn(rec);
   const agora = new Date().toISOString();
-  const campos = [...ORDEM_ENF.map(id => `enf_${id}`), ...AREAS.map(a => `man_${a.id}`)];
-  const mudados = campos.filter(c => valorCampo(atual, c) !== valorCampo(rec, c));
+  const mudados = TODOS_CAMPOS.filter(c => valorCampo(atual, c) !== valorCampo(rec, c));
   if (!mudados.length) return;
   rec.atualizado = agora;
   const m = obterMeta(data);
@@ -157,24 +178,28 @@ function editar(data, fn, silencioso = false) {
 }
 function erroGravacao(e) { console.error(e); toast('Erro ao guardar os dados'); }
 
-/* ---------- Cálculos ---------- */
-function somaArea(rec, area) {
+/* ---------- Cálculos (ind = 'alt' | 'ret' | 'fda') ---------- */
+function somaArea(rec, area, ind = 'alt') {
   if (!rec) return null;
+  const p = IND[ind].enf;
   let s = 0, n = 0;
-  for (const [id] of area.enf) { const v = rec.enf?.[id]; if (ehInteiro(v)) { s += v; n++; } }
+  for (const [id] of area.enf) { const v = rec[p]?.[id]; if (ehInteiro(v)) { s += v; n++; } }
   return n ? s : null;
 }
-function manualArea(rec, area) { const v = rec?.man?.[area.id]; return ehInteiro(v) ? v : null; }
-function totalArea(rec, area) { const m = manualArea(rec, area); return m !== null ? m : somaArea(rec, area); }
-function divergeArea(rec, area) {
-  const m = manualArea(rec, area), s = somaArea(rec, area);
+function manualArea(rec, area, ind = 'alt') { const v = rec?.[IND[ind].man]?.[area.id]; return ehInteiro(v) ? v : null; }
+function totalArea(rec, area, ind = 'alt') { const m = manualArea(rec, area, ind); return m !== null ? m : somaArea(rec, area, ind); }
+function divergeArea(rec, area, ind = 'alt') {
+  const m = manualArea(rec, area, ind), s = somaArea(rec, area, ind);
   return m !== null && s !== null && m !== s;
 }
-function totalServico(rec, areas = AREAS) {
+function divergeAlguma(rec, area) { return INDICADORES.some(i => divergeArea(rec, area, i.k)); }
+function temManual(rec, area) { return INDICADORES.some(i => manualArea(rec, area, i.k) !== null); }
+function totalServico(rec, areas = AREAS, ind = 'alt') {
   let s = 0, n = 0;
-  for (const a of areas) { const t = totalArea(rec, a); if (t !== null) { s += t; n++; } }
+  for (const a of areas) { const t = totalArea(rec, a, ind); if (t !== null) { s += t; n++; } }
   return n ? s : null;
 }
+function valorEnf(rec, id, ind = 'alt') { const v = rec?.[IND[ind].enf]?.[id]; return ehInteiro(v) ? v : null; }
 function enfRegistadas(rec) { return rec ? ORDEM_ENF.filter(id => ehInteiro(rec.enf?.[id])).length : 0; }
 function origemArea(rec, area) {
   if (manualArea(rec, area) !== null) return divergeArea(rec, area) ? 'total manual · diverge da soma' : 'total manual';
@@ -194,12 +219,14 @@ const estado = {
   calAberto: true,
   vistaTotais: 'dia',
   manualAberto: new Set(),
+  areasAbertas: new Set(),
   exp: {
     de: `${hoje.slice(0, 8)}01`,
     ate: hoje,
     areas: new Set(AREAS.map(a => a.id)),
     enf: new Set(ORDEM_ENF),
     vazios: false,
+    ind: new Set(['alt', 'ret', 'fda']),
     acao: 'descarregar',
   },
 };
@@ -272,20 +299,38 @@ function stepper(campo, valor, rotulo) {
     <button type="button" data-passo="1" data-campo="${campo}" aria-label="Aumentar ${esc(rotulo)}">+</button>
   </div>`;
 }
+function campoSimples(campo, valor, rotulo) {
+  return `<input class="num" type="number" inputmode="numeric" min="0" max="999" step="1" data-campo="${campo}" value="${valor ?? ''}" placeholder="—" aria-label="${esc(rotulo)}">`;
+}
+const SVG_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
 function cartaoArea(a, rec) {
-  const man = manualArea(rec, a);
-  const aberto = man !== null || estado.manualAberto.has(a.id);
-  return `<section class="cartao area" style="--cor:${a.cor}">
-    <header class="area-cab">
-      <div><h2>${a.nome}</h2><p>${a.enf.map(e => e[1]).join(' · ')}</p></div>
+  const aberto = temManual(rec, a) || estado.manualAberto.has(a.id);
+  const desenrolada = estado.areasAbertas.has(a.id);
+  const linha = (rot, pEnf, pRet, pFda, id, rotAria) => `<div class="linha3">
+      <span class="rot">${rot}</span>
+      ${stepper(`${pEnf}:${id}`, rec?.[pEnf]?.[id], `Altas, ${rotAria}`)}
+      ${campoSimples(`${pRet}:${id}`, rec?.[pRet]?.[id], `Altas retidas, ${rotAria}`)}
+      ${campoSimples(`${pFda}:${id}`, rec?.[pFda]?.[id], `Fora de área, ${rotAria}`)}
+    </div>`;
+  return `<section class="cartao area ${desenrolada ? 'aberta' : ''}" style="--cor:${a.cor}">
+    <header class="area-cab" role="button" tabindex="0" data-desenrolar="${a.id}" aria-expanded="${desenrolada}" aria-label="${a.nome}: mostrar ou ocultar as enfermarias">
+      <div class="area-tit"><h2>${a.nome}</h2><p>${a.enf.map(e => e[1]).join(' · ')}</p></div>
       <div class="area-total"><span class="n" data-total-area="${a.id}">—</span><span class="origem" data-origem-area="${a.id}"></span></div>
+      <span class="chev">${SVG_CHEV}</span>
     </header>
-    <div class="aviso" data-aviso-area="${a.id}" hidden></div>
-    ${a.enf.map(([id, nome]) => `<div class="linha"><span class="rot">${nome}</span>${stepper(`enf:${id}`, rec?.enf?.[id], nome)}</div>`).join('')}
-    <div class="manual">
-      <label class="interruptor"><input type="checkbox" data-manual-toggle="${a.id}" ${aberto ? 'checked' : ''}><span class="pista"></span><span>Introduzir o total da área manualmente</span></label>
-      <div class="linha" data-manual-linha="${a.id}" ${aberto ? '' : 'hidden'}><span class="rot">Total ${a.nome}</span>${stepper(`man:${a.id}`, man, `Total manual da ${a.nome}`)}</div>
+    <div class="area-mini">
+      <span>Retidas <b data-tot-ret="${a.id}">—</b></span><span>Fora de área <b data-tot-fda="${a.id}">—</b></span>
+      <span class="aviso-mini" data-aviso-mini="${a.id}" hidden>⚠ divergência</span>
+    </div>
+    <div class="area-corpo" ${desenrolada ? '' : 'hidden'}>
+      <div class="aviso" data-aviso-area="${a.id}" hidden></div>
+      <div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
+      ${a.enf.map(([id, nome]) => linha(nome, 'enf', 'ret', 'fda', id, nome)).join('')}
+      <div class="manual">
+        <label class="interruptor"><input type="checkbox" data-manual-toggle="${a.id}" ${aberto ? 'checked' : ''}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>
+        <div data-manual-linha="${a.id}" ${aberto ? '' : 'hidden'}>${linha(`Total ${a.id}`, 'man', 'mret', 'mfda', a.id, `total manual da ${a.nome}`)}</div>
+      </div>
     </div>
   </section>`;
 }
@@ -295,42 +340,45 @@ function vistaRegisto() {
   const rec = dados.get(estado.data);
   return `${blocoData()}${blocoCalendario()}
     <section class="cartao resumo-dia">
-      <div><div class="rot">Total do Serviço neste dia</div><div class="sub" id="resumoSub"></div></div>
+      <div><div class="rot">Altas do Serviço neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">—</div>
     </section>
     ${AREAS.map(a => cartaoArea(a, rec)).join('')}
     <div class="acoes-dia">
+      <button class="btn sec" data-acao="desenrolar-todas">${estado.areasAbertas.size === AREAS.length ? 'Recolher todas as áreas' : 'Desenrolar todas as áreas'}</button>
       <button class="btn sec" data-acao="sem-altas">Marcar dia sem altas (tudo a 0)</button>
       <button class="btn perigo" data-acao="limpar-dia">Apagar registo do dia</button>
     </div>
-    <p class="info" style="text-align:center">Os valores são guardados automaticamente. Um campo vazio («—») significa que a enfermaria ainda não foi registada; para indicar ausência de altas, introduza 0.</p>`;
+    <p class="info" style="text-align:center">Os valores são guardados automaticamente. Um campo vazio («—») significa «não registado»; para indicar zero, introduza 0. Toque no título de uma área para ver ou ocultar as enfermarias.</p>`;
 }
 
 function atualizarResumo() {
   if (estado.tab !== 'registo') return;
   const rec = dados.get(estado.data);
+  const q = sel => document.querySelector(sel);
   for (const a of AREAS) {
-    const t = totalArea(rec, a);
-    const elN = document.querySelector(`[data-total-area="${a.id}"]`);
-    const elO = document.querySelector(`[data-origem-area="${a.id}"]`);
-    const elA = document.querySelector(`[data-aviso-area="${a.id}"]`);
+    const elN = q(`[data-total-area="${a.id}"]`);
     if (!elN) continue;
-    elN.textContent = fmtNum(t);
-    elO.textContent = origemArea(rec, a);
-    if (divergeArea(rec, a)) {
-      elA.hidden = false;
-      elA.textContent = `⚠ O total manual (${manualArea(rec, a)}) difere da soma das enfermarias (${somaArea(rec, a)}). Prevalece o total manual.`;
-    } else elA.hidden = true;
+    elN.textContent = fmtNum(totalArea(rec, a));
+    q(`[data-origem-area="${a.id}"]`).textContent = origemArea(rec, a);
+    q(`[data-tot-ret="${a.id}"]`).textContent = fmtNum(totalArea(rec, a, 'ret'));
+    q(`[data-tot-fda="${a.id}"]`).textContent = fmtNum(totalArea(rec, a, 'fda'));
+    const div = INDICADORES.filter(i => divergeArea(rec, a, i.k));
+    const elA = q(`[data-aviso-area="${a.id}"]`);
+    elA.hidden = !div.length;
+    elA.textContent = div.map(i => `⚠ ${i.nome}: o total manual (${manualArea(rec, a, i.k)}) difere da soma das enfermarias (${somaArea(rec, a, i.k)}).`).join(' ') + (div.length ? ' Prevalece o total manual.' : '');
+    q(`[data-aviso-mini="${a.id}"]`).hidden = !div.length;
   }
   const ts = totalServico(rec);
-  document.getElementById('resumoTotal').textContent = fmtNum(ts);
+  q('#resumoTotal').textContent = fmtNum(ts);
+  q('#resumoInd').textContent = rec ? `Retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))} · Fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}` : '';
   const nAreas = AREAS.filter(a => totalArea(rec, a) !== null).length;
   const ult = ultimaAlteracao(estado.data);
   const txtUlt = rec && ult && ult.por ? ` · última alteração: ${ult.por}, ${new Date(ult.ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
-  document.getElementById('resumoSub').textContent = rec
+  q('#resumoSub').textContent = rec
     ? `${nAreas} de 4 áreas com total · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas${txtUlt}`
     : 'Ainda sem registo';
-  const cel = document.querySelector(`.cal-dia[data-dia="${estado.data}"]`);
+  const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
     cel.classList.toggle('com', !!rec);
     cel.querySelector('small').textContent = ts !== null ? ts : '';
@@ -339,12 +387,12 @@ function atualizarResumo() {
 
 function definirCampo(campo, texto) {
   const [tipo, id] = campo.split(':');
+  if (!PROPS.includes(tipo)) return;
   let v = texto === '' || texto === null ? null : parseInt(texto, 10);
   if (v !== null && (isNaN(v) || v < 0)) v = v < 0 ? 0 : null;
   if (v !== null && v > 999) v = 999;
   editar(estado.data, rec => {
-    const obj = tipo === 'enf' ? rec.enf : rec.man;
-    if (v === null) delete obj[id]; else obj[id] = v;
+    if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
   });
   atualizarResumo();
 }
@@ -356,6 +404,17 @@ function barras(itens, max) {
       <div class="barra"><i style="width:${it.v && max ? Math.max(3, Math.round(it.v / max * 100)) : 0}%"></i></div>
       <b>${fmtNum(it.v)}</b></li>`).join('')}</ul>`;
 }
+// Grelha: nome · barra (altas) · altas · retidas · fora de área
+function grelhaInd(itens, max) {
+  return `<div class="grelha-ind">
+    <div class="gi-cab"><span></span><span></span><span>Altas</span><span>Ret.</span><span>F. área</span></div>
+    ${itens.map(it => `<div class="gi-linha" style="--cor:${it.cor}">
+      <span class="gi-nome">${it.ponto ? '<i class="ponto"></i>' : ''}${esc(it.nome)}</span>
+      <div class="barra"><i style="width:${it.alt && max ? Math.max(3, Math.round(it.alt / max * 100)) : 0}%"></i></div>
+      <b>${fmtNum(it.alt)}</b><span>${fmtNum(it.ret)}</span><span>${fmtNum(it.fda)}</span></div>`).join('')}
+  </div>`;
+}
+const itemEnf = (rec, id, ponto = false) => ({ nome: ENF[id].nome, cor: ENF[id].area.cor, ponto, alt: valorEnf(rec, id), ret: valorEnf(rec, id, 'ret'), fda: valorEnf(rec, id, 'fda') });
 
 function vistaTotaisDia() {
   const rec = dados.get(estado.data);
@@ -367,28 +426,27 @@ function vistaTotaisDia() {
   const heroi = `<section class="cartao heroi">
     <div class="rot">Total de altas do Serviço</div>
     <div class="n">${fmtNum(ts)}</div>
+    <div class="ind-heroi"><span>Altas retidas <b>${fmtNum(totalServico(rec, AREAS, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalServico(rec, AREAS, 'fda'))}</b></span></div>
     <div class="sub">${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas</div>
     <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${fmtNum(totalArea(rec, a))}</span>`).join('')}</div>
   </section>`;
-  const maxEnf = Math.max(1, ...ORDEM_ENF.map(id => rec.enf?.[id] ?? 0));
+  const maxEnf = Math.max(1, ...ORDEM_ENF.map(id => valorEnf(rec, id) ?? 0));
   const areas = AREAS.map(a => {
-    const t = totalArea(rec, a);
-    const diverge = divergeArea(rec, a);
-    const itens = a.enf.map(([id, nome]) => ({ nome, v: ehInteiro(rec.enf?.[id]) ? rec.enf[id] : null, cor: a.cor }));
-    const nota = diverge ? `<p class="info">Soma das enfermarias: ${somaArea(rec, a)}</p>` : '';
+    const div = INDICADORES.filter(i => divergeArea(rec, a, i.k));
+    const nota = div.length ? `<p class="info">${div.map(i => `${i.nome}: soma das enfermarias ${somaArea(rec, a, i.k)}, total manual ${manualArea(rec, a, i.k)}`).join(' · ')}</p>` : '';
     return `<section class="cartao area-tot" style="--cor:${a.cor}">
-      <div class="area-tot-cab"><h3>${a.nome}</h3><span class="n">${fmtNum(t)}</span></div>
-      <span class="selo ${diverge ? 'aviso-selo' : ''}">${origemArea(rec, a)}</span>
-      ${barras(itens, maxEnf)}${nota}
+      <div class="area-tot-cab"><h3>${a.nome}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
+      <span class="selo ${div.length ? 'aviso-selo' : ''}">${origemArea(rec, a)}${div.length ? ' · divergência' : ''}</span>
+      <div class="area-mini" style="margin-bottom:4px"><span>Retidas <b>${fmtNum(totalArea(rec, a, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalArea(rec, a, 'fda'))}</b></span></div>
+      ${grelhaInd(a.enf.map(([id]) => itemEnf(rec, id)), maxEnf)}${nota}
     </section>`;
   }).join('');
-  const porEnf = ORDEM_ENF.map(id => ({ nome: ENF[id].nome, v: ehInteiro(rec.enf?.[id]) ? rec.enf[id] : null, cor: ENF[id].area.cor, ponto: true }))
-    .sort((x, y) => (y.v ?? -1) - (x.v ?? -1));
+  const porEnf = ORDEM_ENF.map(id => itemEnf(rec, id, true)).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
   return `${heroi}
     <h2 class="tit-seccao">Por área, com discriminação por enfermaria</h2>
     <div class="grelha-areas">${areas}</div>
     <h2 class="tit-seccao">Por enfermaria</h2>
-    <section class="cartao">${barras(porEnf, maxEnf)}</section>`;
+    <section class="cartao">${grelhaInd(porEnf, maxEnf)}</section>`;
 }
 
 function vistaTotaisMes() {
@@ -396,18 +454,19 @@ function vistaTotaisMes() {
   const n = ultimoDiaMes(ano, mes);
   const linhas = [];
   const somaA = Object.fromEntries(AREAS.map(a => [a.id, 0]));
-  const somaE = Object.fromEntries(ORDEM_ENF.map(id => [id, 0]));
-  let somaT = 0, nDias = 0;
+  const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(ORDEM_ENF.map(id => [id, 0]))]));
+  const somaT = { alt: 0, ret: 0, fda: 0 };
+  let nDias = 0;
   for (let d = 1; d <= n; d++) {
     const s = `${ano}-${pad(mes + 1)}-${pad(d)}`;
     const rec = dados.get(s);
     if (!rec) continue;
     nDias++;
-    const t = totalServico(rec);
-    if (t !== null) somaT += t;
+    const t = {};
+    INDICADORES.forEach(i => { t[i.k] = totalServico(rec, AREAS, i.k); if (t[i.k] !== null) somaT[i.k] += t[i.k]; });
     AREAS.forEach(a => { const v = totalArea(rec, a); if (v !== null) somaA[a.id] += v; });
-    ORDEM_ENF.forEach(id => { if (ehInteiro(rec.enf?.[id])) somaE[id] += rec.enf[id]; });
-    linhas.push(`<tr data-dia="${s}"><td>${pad(d)} <small style="color:var(--suave)">${diaAbrev(s)}</small></td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t)}</td></tr>`);
+    INDICADORES.forEach(i => ORDEM_ENF.forEach(id => { const v = valorEnf(rec, id, i.k); if (v !== null) somaE[i.k][id] += v; }));
+    linhas.push(`<tr data-dia="${s}"><td>${pad(d)} <small style="color:var(--suave)">${diaAbrev(s)}</small></td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
   const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
       <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
@@ -415,20 +474,21 @@ function vistaTotaisMes() {
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button></div>`;
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos neste mês.</p></section>`;
   const media = v => fmtMedia(v / nDias);
-  const maxE = Math.max(1, ...Object.values(somaE));
+  const maxE = Math.max(1, ...Object.values(somaE.alt));
   return `${cab}
-    <section class="cartao heroi"><div class="rot">Total do Serviço no mês</div><div class="n">${somaT}</div>
-      <div class="sub">média de ${media(somaT)} altas por dia registado</div>
+    <section class="cartao heroi"><div class="rot">Total de altas do Serviço no mês</div><div class="n">${somaT.alt}</div>
+      <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret}</b></span><span>Fora de área <b>${somaT.fda}</b></span></div>
+      <div class="sub">média de ${media(somaT.alt)} altas por dia registado</div>
       <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${somaA[a.id]}</span>`).join('')}</div></section>
     <h2 class="tit-seccao">Totais diários</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
-      <thead><tr><th>Dia</th>${AREAS.map(a => `<th>${a.id}</th>`).join('')}<th>Total</th></tr></thead>
+      <thead><tr><th>Dia</th>${AREAS.map(a => `<th>${a.id}</th>`).join('')}<th>Altas</th><th class="sep">Ret.</th><th>F. área</th></tr></thead>
       <tbody>${linhas.join('')}</tbody>
-      <tfoot><tr><td>Total</td>${AREAS.map(a => `<td>${somaA[a.id]}</td>`).join('')}<td>${somaT}</td></tr>
-      <tr><td>Média/dia</td>${AREAS.map(a => `<td>${media(somaA[a.id])}</td>`).join('')}<td>${media(somaT)}</td></tr></tfoot>
-    </table></div><p class="info">* total da área introduzido manualmente. Toque num dia para o abrir.</p></section>
+      <tfoot><tr><td>Total</td>${AREAS.map(a => `<td>${somaA[a.id]}</td>`).join('')}<td>${somaT.alt}</td><td class="sep">${somaT.ret}</td><td>${somaT.fda}</td></tr>
+      <tr><td>Média/dia</td>${AREAS.map(a => `<td>${media(somaA[a.id])}</td>`).join('')}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
+    </table></div><p class="info">Colunas A a D: altas por área. * total da área introduzido manualmente. Toque num dia para o abrir.</p></section>
     <h2 class="tit-seccao">Por enfermaria no mês</h2>
-    <section class="cartao">${barras(ORDEM_ENF.map(id => ({ nome: ENF[id].nome, v: somaE[id], cor: ENF[id].area.cor, ponto: true })), maxE)}
+    <section class="cartao">${grelhaInd(ORDEM_ENF.map(id => ({ nome: ENF[id].nome, cor: ENF[id].area.cor, ponto: true, alt: somaE.alt[id], ret: somaE.ret[id], fda: somaE.fda[id] })), maxE)}
       <p class="info">Soma dos valores registados por enfermaria (não inclui totais de área introduzidos apenas manualmente).</p></section>`;
 }
 
@@ -465,7 +525,7 @@ function vistaExportar() {
   const f = estado.exp;
   const at = atalhosPeriodo();
   const areasSel = AREAS.filter(a => f.areas.has(a.id));
-  const tab = construirTabela(f);
+  const tab = construirTabela(f, 'alt');
   const totalPeriodo = tab.somas[tab.somas.length - 1];
   return `<section class="cartao">
       <h2 class="tit">Período</h2>
@@ -474,6 +534,11 @@ function vistaExportar() {
         <label class="campo">Até<input type="date" data-exp="ate" value="${f.ate}"></label>
       </div>
       <div class="chips">${at.map(([r, de, ate], i) => `<button class="chip ${f.de === de && f.ate === ate ? 'ativo' : ''}" data-atalho="${i}">${r}</button>`).join('')}</div>
+    </section>
+    <section class="cartao">
+      <h2 class="tit">Indicadores</h2>
+      <div class="chips">${INDICADORES.map(i => `<button class="chip ${f.ind.has(i.k) ? 'ativo' : ''}" data-toggle-ind="${i.k}">${i.nome}</button>`).join('')}</div>
+      <p class="info">No CSV, os indicadores surgem em colunas lado a lado; no XLSX, em folhas separadas; no PDF, em secções separadas.</p>
     </section>
     <section class="cartao">
       <h2 class="tit">Áreas <span><button class="link" data-acao="areas-todas">Todas</button></span></h2>
@@ -499,6 +564,13 @@ function vistaExportar() {
       </div>
     </section>
     ${blocoSincronizacao()}
+    <h2 class="tit-seccao">Aspeto</h2>
+    <section class="cartao">
+      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      </div>
+      <p class="info">«Automático» segue a definição do telemóvel ou do computador. O botão no cabeçalho alterna rapidamente entre claro e escuro.</p>
+    </section>
     <h2 class="tit-seccao">Cópia de segurança</h2>
     <section class="cartao">
       <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste aparelho. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro aparelho ou após reinstalar a app.'}</p>
@@ -517,7 +589,7 @@ function vistaExportar() {
 }
 
 /* ---------- Construção dos dados exportados ---------- */
-function construirTabela(f) {
+function construirTabela(f, ind = 'alt') {
   const areas = AREAS.filter(a => f.areas.has(a.id));
   const grupos = areas.map(a => ({ area: a, enf: a.enf.filter(([id]) => f.enf.has(id)) }));
   const todas = areas.length === AREAS.length;
@@ -528,6 +600,7 @@ function construirTabela(f) {
     colunas.push({ rot: `Total ${g.area.nome}`, tipo: 'area', id: g.area.id, area: g.area });
   });
   colunas.push({ rot: rotTotal, tipo: 'total' });
+  const nomeInd = IND[ind].nome;
 
   const linhas = [];
   let nComRegisto = 0;
@@ -538,72 +611,85 @@ function construirTabela(f) {
       if (!rec && !f.vazios) continue;
       const valores = colunas.map(c => {
         if (!rec) return null;
-        if (c.tipo === 'enf') return ehInteiro(rec.enf?.[c.id]) ? rec.enf[c.id] : null;
-        if (c.tipo === 'area') return totalArea(rec, c.area);
-        return totalServico(rec, areas);
+        if (c.tipo === 'enf') return valorEnf(rec, c.id, ind);
+        if (c.tipo === 'area') return totalArea(rec, c.area, ind);
+        return totalServico(rec, areas, ind);
       });
-      const manuais = colunas.map(c => c.tipo === 'area' && manualArea(rec, c.area) !== null);
-      const notas = areas.filter(a => manualArea(rec, a) !== null).map(a => {
-        const s = somaArea(rec, a);
-        return `${a.nome}: total introduzido manualmente${s !== null && s !== manualArea(rec, a) ? ` (soma das enfermarias: ${s})` : ''}`;
+      const manuais = colunas.map(c => c.tipo === 'area' && manualArea(rec, c.area, ind) !== null);
+      const notas = areas.filter(a => manualArea(rec, a, ind) !== null).map(a => {
+        const s = somaArea(rec, a, ind);
+        return `${a.nome} (${nomeInd.toLowerCase()}): total introduzido manualmente${s !== null && s !== manualArea(rec, a, ind) ? ` (soma das enfermarias: ${s})` : ''}`;
       }).join('; ');
       linhas.push({ data: d, valores, manuais, notas });
     }
   }
-  const somas = colunas.map((_, i) => {
+  const agrega = media => colunas.map((_, i) => {
     let s = 0, n = 0;
     linhas.forEach(l => { const v = l.valores[i]; if (v !== null) { s += v; n++; } });
-    return n ? s : null;
+    return n ? (media ? Math.round(s / n * 10) / 10 : s) : null;
   });
-  const medias = colunas.map((_, i) => {
-    let s = 0, n = 0;
-    linhas.forEach(l => { const v = l.valores[i]; if (v !== null) { s += v; n++; } });
-    return n ? Math.round(s / n * 10) / 10 : null;
-  });
+  const somas = agrega(false), medias = agrega(true);
   const temNotas = linhas.some(l => l.notas);
-  return { areas, grupos, colunas, linhas, somas, medias, rotTotal, temNotas, nComRegisto };
+  return { ind, nomeInd, areas, grupos, colunas, linhas, somas, medias, rotTotal, temNotas, nComRegisto };
+}
+// Uma tabela por indicador selecionado (todas com as mesmas linhas e colunas).
+function construirTabelas(f) {
+  return INDICADORES.filter(i => f.ind.has(i.k)).map(i => construirTabela(f, i.k));
 }
 
 function descricaoFiltros(f, t) {
   const areas = t.areas.map(a => a.nome).join(', ') || '—';
   const enf = t.grupos.flatMap(g => g.enf.map(e => e[1]));
   const enfTxt = enf.length === ORDEM_ENF.length ? 'todas' : (enf.join(', ') || 'nenhuma (apenas totais de área)');
-  return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt };
+  const ind = INDICADORES.filter(i => f.ind.has(i.k)).map(i => i.nome).join(', ');
+  return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt, ind };
 }
 
 function nomeFicheiro(f, ext) {
   return `altas_medicina_interna_${f.de}_a_${f.ate}.${ext}`;
 }
 
-function linhasResumo(t) {
-  // Área | Enfermaria | Total | Dias com registo | Média diária
-  const out = [];
-  t.colunas.forEach((c, i) => {
-    const rot = c.tipo === 'enf' ? [c.area.nome, c.rot] : c.tipo === 'area' ? [c.area.nome, 'Total da área'] : [t.rotTotal, ''];
-    const nDias = t.linhas.filter(l => l.valores[i] !== null).length;
-    out.push({ rot, total: t.somas[i], dias: nDias, media: t.medias[i], tipo: c.tipo, cor: c.area?.cor });
-  });
-  return out;
+// Resumo do período: uma linha por coluna, com o total de cada indicador.
+function linhasResumo(ts) {
+  const base = ts[0];
+  const tAlt = ts.find(t => t.ind === 'alt');
+  return base.colunas.map((c, i) => ({
+    rot: c.tipo === 'enf' ? [c.area.nome, c.rot] : c.tipo === 'area' ? [c.area.nome, 'Total da área'] : [base.rotTotal, ''],
+    totais: ts.map(t => t.somas[i]),
+    dias: base.linhas.filter(l => ts.some(t => t.linhas[base.linhas.indexOf(l)].valores[i] !== null)).length,
+    mediaAlt: tAlt ? tAlt.medias[i] : null,
+    tipo: c.tipo, cor: c.area?.cor,
+  }));
 }
+function cabResumo(ts) {
+  return ['Área', 'Enfermaria / total', ...ts.map(t => `Total — ${t.nomeInd}`), 'Dias com registo', ...(ts.some(t => t.ind === 'alt') ? ['Média diária de altas'] : [])];
+}
+function notasCombinadas(ts, j) { return ts.map(t => t.linhas[j].notas).filter(Boolean).join('; '); }
 
 /* ---------- Exportação: CSV ---------- */
-function gerarCSV(f, t) {
+function gerarCSV(f, ts) {
   const sep = ';';
   const q = v => {
     const s = v === null || v === undefined ? '' : String(v);
     return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const num = v => v === null || v === undefined ? '' : String(v).replace('.', ',');
-  const cab = ['Data', 'Dia da semana', ...t.colunas.map(c => c.rot)];
-  if (t.temNotas) cab.push('Notas');
+  const num = v => v === null || v === undefined ? '' : String(v);
+  const dec = v => v === null || v === undefined ? '' : v.toFixed(1).replace('.', ',');
+  const base = ts[0];
+  const varios = ts.length > 1;
+  // colunas intercaladas: para cada coluna, um valor por indicador
+  const inter = fn => base.colunas.flatMap((_, i) => ts.map(t => fn(t, i)));
+  const temNotas = ts.some(t => t.temNotas);
+  const cab = ['Data', 'Dia da semana', ...inter((t, i) => varios ? `${base.colunas[i].rot} — ${t.nomeInd}` : base.colunas[i].rot)];
+  if (temNotas) cab.push('Notas');
   const L = [cab.map(q).join(sep)];
-  t.linhas.forEach(l => {
-    const r = [fmtCurta(l.data), diaSemana(l.data), ...l.valores.map(num)];
-    if (t.temNotas) r.push(l.notas);
+  base.linhas.forEach((l, j) => {
+    const r = [fmtCurta(l.data), diaSemana(l.data), ...inter((t, i) => num(t.linhas[j].valores[i]))];
+    if (temNotas) r.push(notasCombinadas(ts, j));
     L.push(r.map(q).join(sep));
   });
-  L.push(['Total do período', '', ...t.somas.map(num)].map(q).join(sep));
-  L.push(['Média diária', '', ...t.medias.map(v => v === null ? '' : v.toFixed(1).replace('.', ','))].map(q).join(sep));
+  L.push(['Total do período', '', ...inter((t, i) => num(t.somas[i]))].map(q).join(sep));
+  L.push(['Média diária', '', ...inter((t, i) => dec(t.medias[i]))].map(q).join(sep));
   return new Blob(['﻿' + L.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
 }
 
@@ -624,14 +710,7 @@ function serialExcel(d) {
   return (Date.UTC(y, m - 1, dd) - Date.UTC(1899, 11, 30)) / 86400000;
 }
 
-async function gerarXLSX(f, t) {
-  await carregarScript('lib/xlsx.full.min.js');
-  const X = window.XLSX;
-  const filt = descricaoFiltros(f, t);
-  const wb = X.utils.book_new();
-  wb.Props = { Title: 'Registo de Altas — Serviço de Medicina Interna', Author: 'Registo de Altas', CreatedDate: new Date() };
-
-  // Folha 1: altas diárias
+function folhaDiaria(X, t) {
   const cab = ['Data', 'Dia da semana', ...t.colunas.map(c => c.rot)];
   if (t.temNotas) cab.push('Notas');
   const aoa = [cab];
@@ -655,23 +734,34 @@ async function gerarXLSX(f, t) {
   }
   ws['!cols'] = [{ wch: 12 }, { wch: 15 }, ...t.colunas.map(c => ({ wch: Math.max(9, c.rot.length + 2) })), ...(t.temNotas ? [{ wch: 60 }] : [])];
   ws['!autofilter'] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(1, t.linhas.length), c: cab.length - 1 } }) };
-  X.utils.book_append_sheet(wb, ws, 'Altas diárias');
+  return ws;
+}
 
-  // Folha 2: resumo
+async function gerarXLSX(f, ts) {
+  await carregarScript('lib/xlsx.full.min.js');
+  const X = window.XLSX;
+  const filt = descricaoFiltros(f, ts[0]);
+  const wb = X.utils.book_new();
+  wb.Props = { Title: 'Registo de Altas — Serviço de Medicina Interna', Author: 'Registo de Altas', CreatedDate: new Date() };
+  ts.forEach(t => X.utils.book_append_sheet(wb, folhaDiaria(X, t), t.nomeInd));
+
+  const cabR = cabResumo(ts);
   const res = [
     ['Registo de Altas — Serviço de Medicina Interna'],
     ['Período', filt.periodo],
+    ['Indicadores', filt.ind],
     ['Áreas', filt.areas],
     ['Enfermarias', filt.enf],
-    ['Dias com registo no período', t.nComRegisto],
+    ['Dias com registo no período', ts[0].nComRegisto],
     ['Gerado em', new Date().toLocaleString('pt-PT')],
     [],
-    ['Área', 'Enfermaria / total', 'Total de altas', 'Dias com registo', 'Média diária'],
-    ...linhasResumo(t).map(r => [r.rot[0], r.rot[1], r.total ?? '', r.dias, r.media ?? '']),
+    cabR,
+    ...linhasResumo(ts).map(r => [r.rot[0], r.rot[1], ...r.totais.map(v => v ?? ''), r.dias, ...(cabR.length > ts.length + 3 ? [r.mediaAlt ?? ''] : [])]),
   ];
   const ws2 = X.utils.aoa_to_sheet(res);
-  ws2['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 15 }, { wch: 16 }, { wch: 13 }];
-  for (let r = 8; r < res.length; r++) { const ref = X.utils.encode_cell({ r, c: 4 }); if (ws2[ref] && ws2[ref].t === 'n') ws2[ref].z = '0.0'; }
+  ws2['!cols'] = [{ wch: 30 }, { wch: 22 }, ...ts.map(() => ({ wch: 22 })), { wch: 16 }, { wch: 20 }];
+  const cMed = cabR.length - 1;
+  if (cabR.length > ts.length + 3) for (let r = 9; r < res.length; r++) { const ref = X.utils.encode_cell({ r, c: cMed }); if (ws2[ref] && ws2[ref].t === 'n') ws2[ref].z = '0.0'; }
   X.utils.book_append_sheet(wb, ws2, 'Resumo');
 
   const buf = X.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
@@ -682,17 +772,20 @@ async function gerarXLSX(f, t) {
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 function clarear(rgb, f) { return rgb.map(c => Math.round(c + (255 - c) * f)); }
 
-async function gerarPDF(f, t) {
+async function gerarPDF(f, ts) {
   await carregarScript('lib/jspdf.umd.min.js');
   await carregarScript('lib/jspdf.plugin.autotable.min.js');
   const { jsPDF } = window.jspdf;
   const autoTable = window.autoTable || ((doc, o) => doc.autoTable(o));
-  const nCols = t.colunas.length + 2;
+  const base = ts[0];
+  const nCols = base.colunas.length + 2;
   const paisagem = nCols > 8;
   const doc = new jsPDF({ orientation: paisagem ? 'landscape' : 'portrait', unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth();
-  const filt = descricaoFiltros(f, t);
+  const H = doc.internal.pageSize.getHeight();
+  const filt = descricaoFiltros(f, base);
   const PRIM = [11, 79, 92];
+  const fmtM = v => v === null ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
   // Cabeçalho
   doc.setFillColor(...PRIM);
@@ -704,75 +797,79 @@ async function gerarPDF(f, t) {
   doc.text(`Período: ${filt.periodo}   ·   Áreas: ${filt.areas}`, 12, 18);
   doc.setTextColor(40);
   doc.setFontSize(8.5);
-  const enfLinhas = doc.splitTextToSize(`Enfermarias: ${filt.enf}`, W - 24);
+  const enfLinhas = doc.splitTextToSize(`Enfermarias: ${filt.enf}   ·   Indicadores: ${filt.ind}`, W - 24);
   doc.text(enfLinhas, 12, 30);
   let y = 30 + enfLinhas.length * 4;
-  doc.text(`Dias com registo: ${t.nComRegisto}   ·   Total de altas (${t.rotTotal.toLowerCase()}): ${t.somas[t.somas.length - 1] ?? 0}`, 12, y);
-  y += 4;
+  doc.text(`Dias com registo: ${base.nComRegisto}   ·   ${ts.map(t => `${t.nomeInd}: ${t.somas[t.somas.length - 1] ?? 0}`).join('   ·   ')}`, 12, y);
+  y += 6;
 
-  // Cabeçalho de dois níveis
-  const h1 = [{ content: 'Data', rowSpan: 2 }, { content: 'Dia', rowSpan: 2 }];
-  const h2 = [];
-  t.grupos.forEach(g => {
-    h1.push({ content: g.area.nome, colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: 'center' } });
-    g.enf.forEach(([, nome]) => h2.push({ content: nome.replace('Med. ', ''), styles: { fillColor: clarear(hexRgb(g.area.cor), .25) } }));
-    h2.push({ content: 'Total', styles: { fillColor: clarear(hexRgb(g.area.cor), .1) } });
-  });
-  h1.push({ content: t.rotTotal === 'Total do Serviço' ? 'Total Serviço' : 'Total', rowSpan: 2, styles: { fillColor: PRIM } });
-
-  const corpo = t.linhas.map(l => [fmtCurta(l.data), diaAbrev(l.data), ...l.valores.map((v, i) => (v === null ? '—' : String(v)) + (l.manuais[i] ? '*' : ''))]);
-  const fmtM = v => v === null ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  const pe = [
-    [{ content: 'Total do período', colSpan: 2 }, ...t.somas.map(v => fmtNum(v))],
-    [{ content: 'Média diária', colSpan: 2 }, ...t.medias.map(fmtM)],
-  ];
-  const colTot = new Set(t.colunas.map((c, i) => c.tipo !== 'enf' ? i + 2 : -1));
+  const colTot = new Set(base.colunas.map((c, i) => c.tipo !== 'enf' ? i + 2 : -1));
   const fs = nCols > 16 ? 7 : nCols > 11 ? 8 : 9;
 
-  autoTable(doc, {
-    startY: y + 2,
-    head: [h1, h2],
-    body: corpo.length ? corpo : [[{ content: 'Sem registos no período selecionado.', colSpan: nCols, styles: { halign: 'center', textColor: 120 } }]],
-    foot: corpo.length ? pe : undefined,
-    theme: 'grid',
-    margin: { left: 10, right: 10, bottom: 14 },
-    styles: { fontSize: fs, cellPadding: 1.4, halign: 'center', valign: 'middle', lineColor: [210, 220, 224], lineWidth: .2 },
-    headStyles: { fillColor: PRIM, textColor: 255, fontStyle: 'bold', halign: 'center' },
-    footStyles: { fillColor: [224, 242, 244], textColor: [11, 79, 92], fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [247, 250, 251] },
-    columnStyles: { 0: { halign: 'left', cellWidth: 20 }, 1: { halign: 'left', cellWidth: 11 } },
-    didParseCell: d => {
-      if ((d.section === 'body' || d.section === 'foot') && colTot.has(d.column.index)) d.cell.styles.fontStyle = 'bold';
-      if (d.section === 'body' && d.column.index === nCols - 1) d.cell.styles.textColor = PRIM;
-    },
+  ts.forEach((t, k) => {
+    if (k > 0) { doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...PRIM);
+    doc.text(t.nomeInd, 10, y);
+    const h1 = [{ content: 'Data', rowSpan: 2 }, { content: 'Dia', rowSpan: 2 }];
+    const h2 = [];
+    t.grupos.forEach(g => {
+      h1.push({ content: g.area.nome, colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: 'center' } });
+      g.enf.forEach(([, nome]) => h2.push({ content: nome.replace('Med. ', ''), styles: { fillColor: clarear(hexRgb(g.area.cor), .25) } }));
+      h2.push({ content: 'Total', styles: { fillColor: clarear(hexRgb(g.area.cor), .1) } });
+    });
+    h1.push({ content: t.rotTotal === 'Total do Serviço' ? 'Total Serviço' : 'Total', rowSpan: 2, styles: { fillColor: PRIM } });
+    const corpo = t.linhas.map(l => [fmtCurta(l.data), diaAbrev(l.data), ...l.valores.map((v, i) => (v === null ? '—' : String(v)) + (l.manuais[i] ? '*' : ''))]);
+    const pe = [
+      [{ content: 'Total do período', colSpan: 2 }, ...t.somas.map(v => fmtNum(v))],
+      [{ content: 'Média diária', colSpan: 2 }, ...t.medias.map(fmtM)],
+    ];
+    autoTable(doc, {
+      startY: y + 3,
+      head: [h1, h2],
+      body: corpo.length ? corpo : [[{ content: 'Sem registos no período selecionado.', colSpan: nCols, styles: { halign: 'center', textColor: 120 } }]],
+      foot: corpo.length ? pe : undefined,
+      theme: 'grid',
+      margin: { left: 10, right: 10, bottom: 14 },
+      styles: { fontSize: fs, cellPadding: 1.4, halign: 'center', valign: 'middle', lineColor: [210, 220, 224], lineWidth: .2 },
+      headStyles: { fillColor: PRIM, textColor: 255, fontStyle: 'bold', halign: 'center' },
+      footStyles: { fillColor: [224, 242, 244], textColor: [11, 79, 92], fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [247, 250, 251] },
+      columnStyles: { 0: { halign: 'left', cellWidth: 20 }, 1: { halign: 'left', cellWidth: 11 } },
+      didParseCell: d => {
+        if ((d.section === 'body' || d.section === 'foot') && colTot.has(d.column.index)) d.cell.styles.fontStyle = 'bold';
+        if (d.section === 'body' && d.column.index === nCols - 1) d.cell.styles.textColor = PRIM;
+      },
+    });
+    y = doc.lastAutoTable.finalY + 6;
+    if (t.linhas.some(l => l.manuais.some(Boolean))) { doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(90); doc.text('* Total da área introduzido manualmente.', 10, y); y += 5; }
+    if (t.temNotas) {
+      const notas = t.linhas.filter(l => l.notas).map(l => `${fmtCurta(l.data)} — ${l.notas}`);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(90);
+      const txt = doc.splitTextToSize(`Notas: ${notas.join(' | ')}`, W - 20);
+      if (y + txt.length * 3.6 > H - 16) { doc.addPage(); y = 16; }
+      doc.text(txt, 10, y); y += txt.length * 3.6 + 4;
+    }
   });
 
-  let yy = doc.lastAutoTable.finalY + 6;
-  const temMan = t.linhas.some(l => l.manuais.some(Boolean));
-  if (temMan) { doc.setFontSize(8); doc.setTextColor(90); doc.text('* Total da área introduzido manualmente.', 10, yy); yy += 5; }
-  if (t.temNotas) {
-    const notas = t.linhas.filter(l => l.notas).map(l => `${fmtCurta(l.data)} — ${l.notas}`);
-    doc.setFontSize(8); doc.setTextColor(90);
-    const txt = doc.splitTextToSize(`Notas: ${notas.join(' | ')}`, W - 20);
-    if (yy + txt.length * 3.6 > doc.internal.pageSize.getHeight() - 16) { doc.addPage(); yy = 16; }
-    doc.text(txt, 10, yy); yy += txt.length * 3.6 + 4;
-  }
-
   // Resumo do período
-  const resumo = linhasResumo(t);
-  if (yy > doc.internal.pageSize.getHeight() - 50) { doc.addPage(); yy = 16; }
+  const resumo = linhasResumo(ts);
+  const cabR = cabResumo(ts);
+  const comMedia = cabR.length > ts.length + 3;
+  if (y > H - 50) { doc.addPage(); y = 16; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...PRIM);
-  doc.text('Resumo do período', 10, yy);
+  doc.text('Resumo do período', 10, y);
+  const alinhar = {};
+  for (let c = 2; c < cabR.length; c++) alinhar[c] = { halign: 'right' };
   autoTable(doc, {
-    startY: yy + 3,
-    head: [['Área', 'Enfermaria / total', 'Total de altas', 'Dias com registo', 'Média diária']],
-    body: resumo.map(r => [r.rot[0], r.rot[1], fmtNum(r.total), String(r.dias), fmtM(r.media)]),
+    startY: y + 3,
+    head: [cabR.map(h => h.replace('Total — ', ''))],
+    body: resumo.map(r => [r.rot[0], r.rot[1], ...r.totais.map(fmtNum), String(r.dias), ...(comMedia ? [fmtM(r.mediaAlt)] : [])]),
     theme: 'striped',
     margin: { left: 10, right: 10, bottom: 14 },
-    tableWidth: Math.min(W - 20, 180),
+    tableWidth: Math.min(W - 20, 220),
     styles: { fontSize: 9, cellPadding: 1.6 },
     headStyles: { fillColor: PRIM },
-    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+    columnStyles: alinhar,
     didParseCell: d => {
       if (d.section !== 'body') return;
       const r = resumo[d.row.index];
@@ -787,7 +884,6 @@ async function gerarPDF(f, t) {
   const gerado = new Date().toLocaleString('pt-PT');
   for (let p = 1; p <= nPag; p++) {
     doc.setPage(p);
-    const H = doc.internal.pageSize.getHeight();
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(120);
     doc.text(`Gerado em ${gerado} · Registo de Altas v${VERSAO}`, 10, H - 7);
     doc.text(`Página ${p} de ${nPag}`, W - 10, H - 7, { align: 'right' });
@@ -816,8 +912,9 @@ async function exportar(fmt) {
   const f = estado.exp;
   if (f.de > f.ate) { toast('A data inicial é posterior à data final'); return; }
   if (!f.areas.size) { toast('Selecione pelo menos uma área'); return; }
-  const t = construirTabela(f);
-  if (!t.linhas.length) {
+  if (!f.ind.size) { toast('Selecione pelo menos um indicador'); return; }
+  const t = construirTabelas(f);
+  if (!t[0].linhas.length) {
     const ok = await confirmar({ titulo: 'Sem registos', texto: 'Não há registos no período e filtros selecionados. Pretende gerar o ficheiro mesmo assim?', ok: 'Gerar' });
     if (!ok) return;
   }
@@ -841,9 +938,11 @@ async function exportarCopia() {
 
 function sanear(r) {
   if (!r || typeof r.data !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.data) || lerDataTexto(r.data) !== r.data) return null;
-  const out = { data: r.data, enf: {}, man: {}, atualizado: typeof r.atualizado === 'string' ? r.atualizado : new Date().toISOString() };
-  for (const id of ORDEM_ENF) { const v = r.enf?.[id]; if (Number.isInteger(v) && v >= 0 && v <= 999) out.enf[id] = v; }
-  for (const a of AREAS) { const v = r.man?.[a.id]; if (Number.isInteger(v) && v >= 0 && v <= 999) out.man[a.id] = v; }
+  const out = novoRec(r.data);
+  out.atualizado = typeof r.atualizado === 'string' ? r.atualizado : new Date().toISOString();
+  const ok = v => Number.isInteger(v) && v >= 0 && v <= 999;
+  for (const p of PROPS_ENF) for (const id of ORDEM_ENF) { const v = r[p]?.[id]; if (ok(v)) out[p][id] = v; }
+  for (const p of PROPS_AREA) for (const a of AREAS) { const v = r[p]?.[a.id]; if (ok(v)) out[p][a.id] = v; }
   return registoVazio(out) ? null : out;
 }
 
@@ -860,7 +959,7 @@ async function importarCopia(file) {
     ok: 'Importar',
   });
   if (!ok) return;
-  recs.forEach(r => editar(r.data, x => { x.enf = { ...r.enf }; x.man = { ...r.man }; }, true));
+  recs.forEach(r => editar(r.data, x => { PROPS.forEach(p => { x[p] = { ...r[p] }; }); }, true));
   toast(`${recs.length} dias importados`);
   render();
 }
@@ -874,8 +973,8 @@ async function importarCopia(file) {
  * Um valor apagado é guardado como v = null, para que o apagamento também se propague.
  */
 const SERVICO = 'mi';
-const CAMPO_RE = /^(enf|man)_([A-Z0-9]+)$/;
-const campoValido = c => { const m = CAMPO_RE.exec(c); return !!m && (m[1] === 'enf' ? !!ENF[m[2]] : !!AREA_POR_ID[m[2]]); };
+const CAMPO_RE = /^(enf|ret|fda|man|mret|mfda)_([A-Z0-9]+)$/;
+const campoValido = c => { const m = CAMPO_RE.exec(c); return !!m && (PROPS_ENF.includes(m[1]) ? !!ENF[m[2]] : !!AREA_POR_ID[m[2]]); };
 
 const Sync = {
   disponivel: false,
@@ -1020,7 +1119,7 @@ const Sync = {
     if (!d || typeof d.data !== 'string' || lerDataTexto(d.data) !== d.data || !d.campos) return out;
     const m = obterMeta(d.data);
     const atual = dados.get(d.data);
-    const rec = { data: d.data, enf: { ...(atual?.enf || {}) }, man: { ...(atual?.man || {}) }, atualizado: atual?.atualizado };
+    const rec = novoRec(d.data, atual);
     const repor = {};
     for (const [c, info] of Object.entries(d.campos)) {
       if (!campoValido(c) || !info || typeof info.ts !== 'string') continue;
@@ -1129,8 +1228,7 @@ function migrarMeta() {
     if (meta.has(rec.data)) continue;
     const ts = rec.atualizado || new Date().toISOString();
     const m = { ts: {}, por: {} };
-    ORDEM_ENF.forEach(id => { if (ehInteiro(rec.enf?.[id])) m.ts[`enf_${id}`] = ts; });
-    AREAS.forEach(a => { if (ehInteiro(rec.man?.[a.id])) m.ts[`man_${a.id}`] = ts; });
+    TODOS_CAMPOS.forEach(c => { if (valorCampo(rec, c) !== null) m.ts[c] = ts; });
     guardarMeta(rec.data, m);
   }
 }
@@ -1248,7 +1346,18 @@ document.addEventListener('click', async e => {
       Sync.alterarLista(rem.dataset.remover, rem.dataset.email, false);
     return;
   }
-  const el = e.target.closest('[data-tab],[data-acao],[data-dia],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
+  const des = e.target.closest('[data-desenrolar]');
+  if (des) {
+    const id = des.dataset.desenrolar;
+    const sec = des.closest('.area');
+    const abrir = !estado.areasAbertas.has(id);
+    abrir ? estado.areasAbertas.add(id) : estado.areasAbertas.delete(id);
+    sec.classList.toggle('aberta', abrir);
+    sec.querySelector('.area-corpo').hidden = !abrir;
+    des.setAttribute('aria-expanded', abrir);
+    return;
+  }
+  const el = e.target.closest('[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
   if (!el || el.closest('.modal')) return;
 
   if (el.dataset.tab) { estado.tab = el.dataset.tab; render(false); return; }
@@ -1276,6 +1385,8 @@ document.addEventListener('click', async e => {
     else { f.areas.add(a.id); a.enf.forEach(([id]) => f.enf.add(id)); }
     render(); return;
   }
+  if (el.dataset.temaOpcao) { definirTema(el.dataset.temaOpcao); return; }
+  if (el.dataset.toggleInd) { const k = el.dataset.toggleInd; estado.exp.ind.has(k) ? estado.exp.ind.delete(k) : estado.exp.ind.add(k); render(); return; }
   if (el.dataset.toggleEnf) { const f = estado.exp; const id = el.dataset.toggleEnf; f.enf.has(id) ? f.enf.delete(id) : f.enf.add(id); render(); return; }
   if (el.dataset.exportar) { exportar(el.dataset.exportar); return; }
   if (el.dataset.acaoExp) { estado.exp.acao = el.dataset.acaoExp; render(); return; }
@@ -1290,6 +1401,9 @@ document.addEventListener('click', async e => {
       estado.mesCal = { ano: d.getFullYear(), mes: d.getMonth() };
       render(); break;
     }
+    case 'desenrolar-todas':
+      if (estado.areasAbertas.size === AREAS.length) estado.areasAbertas.clear(); else AREAS.forEach(a => estado.areasAbertas.add(a.id));
+      render(); break;
     case 'sem-altas': {
       const rec = dados.get(estado.data);
       const temValores = rec && ORDEM_ENF.some(id => (rec.enf?.[id] ?? 0) > 0);
@@ -1300,7 +1414,7 @@ document.addEventListener('click', async e => {
     case 'limpar-dia': {
       if (!dados.has(estado.data)) { toast('Este dia não tem registo'); break; }
       if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(estado.data)}.`, ok: 'Apagar', perigo: true })) {
-        editar(estado.data, r => { r.enf = {}; r.man = {}; });
+        editar(estado.data, r => { PROPS.forEach(p => { r[p] = {}; }); });
         estado.manualAberto.clear();
         render();
       }
@@ -1335,9 +1449,8 @@ document.addEventListener('change', e => {
   if (el.matches('input[data-campo]')) {
     // normaliza a apresentação (p. ex. valores negativos ou decimais)
     const [tipo, id] = el.dataset.campo.split(':');
-    const rec = dados.get(estado.data);
-    const v = tipo === 'enf' ? rec?.enf?.[id] : rec?.man?.[id];
-    el.value = v ?? '';
+    const v = dados.get(estado.data)?.[tipo]?.[id];
+    el.value = ehInteiro(v) ? v : '';
   } else if (el.matches('[data-manual-toggle]')) {
     const id = el.dataset.manualToggle;
     const linha = document.querySelector(`[data-manual-linha="${id}"]`);
@@ -1348,8 +1461,11 @@ document.addEventListener('change', e => {
     } else {
       estado.manualAberto.delete(id);
       linha.hidden = true;
-      linha.querySelector('input').value = '';
-      if (manualArea(dados.get(estado.data), AREA_POR_ID[id]) !== null) definirCampo(`man:${id}`, '');
+      linha.querySelectorAll('input').forEach(i => { i.value = ''; });
+      if (temManual(dados.get(estado.data), AREA_POR_ID[id])) {
+        editar(estado.data, r => { PROPS_AREA.forEach(p => { delete r[p][id]; }); });
+        atualizarResumo();
+      }
     }
   } else if (el.matches('[data-exp="de"],[data-exp="ate"]')) {
     if (el.value) { estado.exp[el.dataset.exp] = el.value; render(); }
@@ -1362,6 +1478,7 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-desenrolar]')) { e.preventDefault(); e.target.click(); return; }
   if (e.key === 'Enter' && e.target.matches('input[data-campo]')) {
     e.preventDefault();
     const todos = [...document.querySelectorAll('input[data-campo]')].filter(i => i.offsetParent !== null);
@@ -1386,6 +1503,27 @@ document.addEventListener('submit', e => {
     irPara(d);
   }
 });
+
+/* ---------- Tema claro / escuro ---------- */
+const SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
+const mqEscuro = matchMedia('(prefers-color-scheme: dark)');
+function preferenciaTema() { return localStorage.getItem('tema') || 'auto'; }
+function aplicarTema() {
+  const t = preferenciaTema();
+  const escuro = t === 'escuro' || (t === 'auto' && mqEscuro.matches);
+  document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', escuro ? '#0b2a31' : '#0b4f5c');
+  const b = document.getElementById('btnTema');
+  b.innerHTML = escuro ? SVG_SOL : SVG_LUA;
+  b.title = escuro ? 'Mudar para tema claro' : 'Mudar para tema escuro';
+}
+function definirTema(t) { localStorage.setItem('tema', t); aplicarTema(); if (estado.tab === 'exportar') render(); }
+mqEscuro.addEventListener('change', aplicarTema);
+document.getElementById('btnTema').addEventListener('click', () => {
+  definirTema(document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro');
+});
+aplicarTema();
 
 /* ---------- Instalação (PWA) ---------- */
 let pedidoInstalacao = null;

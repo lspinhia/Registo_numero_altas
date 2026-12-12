@@ -9,6 +9,14 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <script>
+    // Aplica o tema antes de desenhar a página (evita o «piscar» ao abrir).
+    (function () {
+      var t = localStorage.getItem('tema') || 'auto';
+      var escuro = t === 'escuro' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+    })();
+  </script>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -22,6 +30,7 @@
         </div>
       </div>
       <div class="topo-acoes">
+        <button id="btnTema" class="btn-tema" aria-label="Alternar tema claro/escuro"></button>
         <button id="btnNuvem" class="btn-nuvem off" hidden aria-label="Sincronização">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5Z"/></svg><i></i>
         </button>

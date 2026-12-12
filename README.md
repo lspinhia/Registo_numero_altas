@@ -13,11 +13,16 @@ Aplicação web instalável (PWA) para registar diariamente o número de altas d
 | Área C | Med. 1-D, Med. 2-A, Med. 2-C, UCIMI |
 | Área D | Med. 2-B, Med. 2-D, Med. 2-F |
 
+## Indicadores
+
+Para cada enfermaria e para o total de cada área registam-se três contagens independentes: **Altas**, **Altas retidas** e **Fora de área**. As duas últimas não somam ao total de altas.
+
 ## Regras de cálculo
 
 - Campo vazio («—») significa enfermaria não registada; 0 significa ausência de altas.
-- O total de cada área é a soma das enfermarias registadas, salvo se for introduzido um total manual, que prevalece; havendo divergência face à soma, a app assinala-a.
+- Em cada indicador, o total de cada área é a soma das enfermarias registadas, salvo se for introduzido um total manual, que prevalece; havendo divergência face à soma, a app assinala-a.
 - O total do Serviço é a soma dos totais das áreas.
+- Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Exportar → Aspeto**.
 
 ## Instalação no Android
 
@@ -31,7 +36,7 @@ Não há dados de doentes: apenas contagens diárias, guardadas no navegador do 
 
 ## Registo partilhado e sincronização
 
-Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Firebase Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (enfermaria ou total manual de área) guarda o valor, a data da edição e o autor; em cada campo prevalece a edição mais recente, pelo que edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação.
+Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Firebase Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (indicador de uma enfermaria ou total manual de área) guarda o valor, a data da edição e o autor; em cada campo prevalece a edição mais recente, pelo que edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação.
 
 O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Exportar → Sincronização e acesso partilhado**). A primeira conta a configurar o acesso fica como administradora. As regras estão em [`firestore.rules`](firestore.rules) e a configuração do projeto em [`firebase-config.js`](firebase-config.js).
 
