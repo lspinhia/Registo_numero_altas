@@ -29,14 +29,16 @@ Aplicação web instalável (PWA) para registar diariamente o número de altas d
 
 Não há dados de doentes: apenas contagens diárias, guardadas no navegador do dispositivo (IndexedDB). Use **Exportar → Cópia de segurança** para guardar ou transferir os dados.
 
-## Sincronização entre dispositivos (opcional)
+## Registo partilhado e sincronização
 
-Com sessão iniciada (Google ou e-mail e palavra-passe), os registos são sincronizados através do Firebase Firestore em `utilizadores/{uid}/dias/{AAAA-MM-DD}`. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação. Em caso de conflito, prevalece a alteração mais recente de cada dia; os apagamentos são propagados por marcas de apagamento. As regras de acesso estão em [`firestore.rules`](firestore.rules) e a configuração do projeto em [`firebase-config.js`](firebase-config.js) (enquanto for `null`, a sincronização fica desativada).
+Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Firebase Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (enfermaria ou total manual de área) guarda o valor, a data da edição e o autor; em cada campo prevalece a edição mais recente, pelo que edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação.
+
+O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Exportar → Sincronização e acesso partilhado**). A primeira conta a configurar o acesso fica como administradora. As regras estão em [`firestore.rules`](firestore.rules) e a configuração do projeto em [`firebase-config.js`](firebase-config.js).
 
 ### Configuração do projeto Firebase
 
 1. Em https://console.firebase.google.com, criar um projeto (por exemplo, «registo-altas»); o Google Analytics é dispensável.
-2. **Authentication → Começar → Sign-in method:** ativar **Google** e **E-mail/palavra-passe**.
+2. **Authentication → Começar → Sign-in method:** ativar **Google**.
 3. **Authentication → Definições → Domínios autorizados:** adicionar `lspinhia.github.io`.
 4. **Firestore Database → Criar base de dados:** escolher uma localização na UE (por exemplo, `eur3` ou `europe-southwest1`, Madrid) e o modo de produção. A localização não pode ser alterada depois.
 5. **Firestore Database → Regras:** substituir o conteúdo pelo de `firestore.rules` e publicar.

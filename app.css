@@ -289,4 +289,11 @@ table.tab { width: 100%; border-collapse: collapse; font-size: .9rem; font-varia
 .estado-sync { display: flex; align-items: center; gap: 8px; font-weight: 700; margin: 8px 0; }
 .estado-sync i { width: 10px; height: 10px; border-radius: 50%; background: #9aa9ae; flex: none; }
 .estado-sync small { font-weight: 500; color: var(--suave); }
-.form-email { margin-top: 10px; border-top: 1px dashed var(--linha); padding-top: 4px; display: flex; flex-direction: column; gap: 8px; }
+.admin-acesso { border-top: 1px dashed var(--linha); margin-top: 14px; }
+.lista-acesso { margin-top: 12px; }
+.lista-acesso h3 { font-size: .85rem; margin: 0 0 6px; color: var(--suave); text-transform: uppercase; letter-spacing: .5px; }
+.lista-acesso ul { list-style: none; margin: 0; padding: 0; }
+.lista-acesso li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--linha); word-break: break-all; }
+.perigo-link { color: var(--perigo); }
+.linha-add { display: flex; gap: 8px; margin-top: 8px; }
+.linha-add input { flex: 1; min-width: 0; height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); }

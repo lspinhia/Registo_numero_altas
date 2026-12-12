@@ -1,10 +1,36 @@
 rules_version = '2';
-// Regras de segurança do Firestore para o Registo de Altas.
-// Cada utilizador só pode ler e escrever os seus próprios registos.
+// Regras de segurança do Firestore para o Registo de Altas (registo partilhado do Serviço).
+// Só as contas Google indicadas em servicos/mi/config/acesso (listas «emails» e «admins»)
+// podem ler e escrever os registos; só os administradores podem alterar as listas.
+// Enquanto a configuração não existir, a primeira conta que a criar fica como administradora.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /utilizadores/{uid}/dias/{dia} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    function verificado() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function email() { return request.auth.token.email.lower(); }
+    function acesso() {
+      return get(/databases/$(database)/documents/servicos/mi/config/acesso).data;
+    }
+    function admin() { return verificado() && email() in acesso().admins; }
+    function autorizado() {
+      return verificado() && (email() in acesso().emails || email() in acesso().admins);
+    }
+
+    match /servicos/mi/config/acesso {
+      allow get: if verificado() && (resource == null || autorizado());
+      allow create: if verificado()
+        && request.resource.data.keys().hasOnly(['admins', 'emails'])
+        && request.resource.data.admins == [email()]
+        && request.resource.data.emails == [];
+      allow update: if admin()
+        && request.resource.data.keys().hasOnly(['admins', 'emails'])
+        && request.resource.data.admins is list && request.resource.data.admins.size() > 0
+        && request.resource.data.emails is list;
+    }
+
+    match /servicos/mi/dias/{dia} {
+      allow read, write: if autorizado();
     }
   }
 }

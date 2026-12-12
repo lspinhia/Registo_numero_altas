@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.1.0';
+const VERSAO = '1.2.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -105,27 +105,30 @@ const BD = {
   db: null,
   abrir() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('registo-altas-mi', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('dias', { keyPath: 'data' });
+      const r = indexedDB.open('registo-altas-mi', 2);
+      r.onupgradeneeded = () => {
+        const db = r.result;
+        if (!db.objectStoreNames.contains('dias')) db.createObjectStore('dias', { keyPath: 'data' });
+        if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'data' });
+      };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
     });
   },
-  _tx(modo, fn) {
+  _tx(modo, fn, loja = 'dias') {
     return new Promise((res, rej) => {
-      const tx = this.db.transaction('dias', modo);
-      const st = tx.objectStore('dias');
+      const tx = this.db.transaction(loja, modo);
+      const st = tx.objectStore(loja);
       const out = fn(st);
       tx.oncomplete = () => res(out && out.result);
       tx.onerror = () => rej(tx.error);
       tx.onabort = () => rej(tx.error);
     });
   },
-  todos() { return this._tx('readonly', st => st.getAll()); },
-  gravar(rec) { return this._tx('readwrite', st => st.put(rec)); },
-  gravarVarios(recs) { return this._tx('readwrite', st => { recs.forEach(r => st.put(r)); }); },
-  apagar(data) { return this._tx('readwrite', st => st.delete(data)); },
-  limpar() { return this._tx('readwrite', st => st.clear()); },
+  todos(loja = 'dias') { return this._tx('readonly', st => st.getAll(), loja); },
+  gravar(rec, loja = 'dias') { return this._tx('readwrite', st => st.put(rec), loja); },
+  apagar(data, loja = 'dias') { return this._tx('readwrite', st => st.delete(data), loja); },
+  limpar(loja = 'dias') { return this._tx('readwrite', st => st.clear(), loja); },
 };
 
 const dados = new Map(); // data ISO -> { data, enf: {id: n}, man: {area: n}, atualizado }
@@ -134,21 +137,23 @@ function registoVazio(rec) {
   return !rec || (!Object.keys(rec.enf || {}).length && !Object.keys(rec.man || {}).length);
 }
 
-function editar(data, fn) {
+function editar(data, fn, silencioso = false) {
   const atual = dados.get(data);
   const rec = atual ? { data, enf: { ...atual.enf }, man: { ...atual.man } } : { data, enf: {}, man: {} };
   fn(rec);
-  rec.atualizado = new Date().toISOString();
-  if (registoVazio(rec)) {
-    dados.delete(data);
-    BD.apagar(data).catch(erroGravacao);
-    Sync.enviar([{ data, apagado: true, atualizado: rec.atualizado }]);
-  } else {
-    dados.set(data, rec);
-    BD.gravar(rec).catch(erroGravacao);
-    Sync.enviar([rec]);
-  }
-  toast('Guardado');
+  const agora = new Date().toISOString();
+  const campos = [...ORDEM_ENF.map(id => `enf_${id}`), ...AREAS.map(a => `man_${a.id}`)];
+  const mudados = campos.filter(c => valorCampo(atual, c) !== valorCampo(rec, c));
+  if (!mudados.length) return;
+  rec.atualizado = agora;
+  const m = obterMeta(data);
+  const por = Sync.ativo ? Sync.email : '';
+  const envio = {};
+  mudados.forEach(c => { m.ts[c] = agora; m.por[c] = por; envio[c] = { v: valorCampo(rec, c), ts: agora, por }; });
+  guardarMeta(data, m);
+  gravarLocal(rec);
+  Sync.enviar([{ data, campos: envio }]);
+  if (!silencioso) toast('Guardado');
 }
 function erroGravacao(e) { console.error(e); toast('Erro ao guardar os dados'); }
 
@@ -320,8 +325,10 @@ function atualizarResumo() {
   const ts = totalServico(rec);
   document.getElementById('resumoTotal').textContent = fmtNum(ts);
   const nAreas = AREAS.filter(a => totalArea(rec, a) !== null).length;
+  const ult = ultimaAlteracao(estado.data);
+  const txtUlt = rec && ult && ult.por ? ` · última alteração: ${ult.por}, ${new Date(ult.ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
   document.getElementById('resumoSub').textContent = rec
-    ? `${nAreas} de 4 áreas com total · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas`
+    ? `${nAreas} de 4 áreas com total · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas${txtUlt}`
     : 'Ainda sem registo';
   const cel = document.querySelector(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
@@ -484,7 +491,7 @@ function vistaExportar() {
       ${podePartilhar ? `<div class="segmentado" style="margin:12px 0 0;box-shadow:none;background:var(--fundo)">
         <button data-acao-exp="descarregar" class="${f.acao === 'descarregar' ? 'ativo' : ''}">Descarregar</button>
         <button data-acao-exp="partilhar" class="${f.acao === 'partilhar' ? 'ativo' : ''}">Partilhar</button></div>` : ''}
-      <p class="info">${f.de > f.ate ? '⚠ A data inicial é posterior à data final.' : `${tab.nComRegisto} dias com registo no período · ${totalPeriodo ?? 0} altas nas áreas selecionadas`}</p>
+      <p class="info">${f.de > f.ate ? '⚠ A data inicial é posterior à data final.' : `${tab.nComRegisto === 1 ? '1 dia' : `${tab.nComRegisto} dias`} com registo no período · ${totalPeriodo ?? 0} altas nas áreas selecionadas`}</p>
       <div class="botoes-exp">
         <button class="btn" data-exportar="csv">CSV<small>texto</small></button>
         <button class="btn" data-exportar="xlsx">XLSX<small>Excel</small></button>
@@ -501,12 +508,12 @@ function vistaExportar() {
       </div>
       <p class="info">${dados.size === 1 ? '1 dia registado' : `${dados.size} dias registados`} no total.</p>
     </section>
-    <section class="cartao">
+    <section class="cartao" ${Sync.user ? 'hidden' : ''}>
       <h2 class="tit">Apagar todos os dados</h2>
       <p class="info" style="margin-top:0">Elimina definitivamente todos os registos deste dispositivo.</p>
       <button class="btn perigo" data-acao="apagar-tudo">Apagar todos os dados</button>
     </section>
-    <p class="rodape">Registo de Altas · versão ${VERSAO}<br>Sem dados de doentes: apenas contagens diárias${Sync.user ? ', guardadas no aparelho e sincronizadas na conta indicada' : ', guardadas no aparelho'}.</p>`;
+    <p class="rodape">Registo de Altas · versão ${VERSAO}<br>Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no aparelho'}.</p>`;
 }
 
 /* ---------- Construção dos dados exportados ---------- */
@@ -853,29 +860,40 @@ async function importarCopia(file) {
     ok: 'Importar',
   });
   if (!ok) return;
-  await BD.gravarVarios(recs);
-  recs.forEach(r => dados.set(r.data, r));
-  Sync.enviar(recs);
+  recs.forEach(r => editar(r.data, x => { x.enf = { ...r.enf }; x.man = { ...r.man }; }, true));
   toast(`${recs.length} dias importados`);
   render();
 }
 
-/* ---------- Sincronização entre dispositivos (Firebase / Firestore) ----------
- * Modelo: utilizadores/{uid}/dias/{AAAA-MM-DD} = { data, enf, man, atualizado } ou
- * { data, apagado: true, atualizado } (marca de apagamento, para propagar eliminações).
- * Em caso de conflito prevalece a alteração mais recente de cada dia (campo «atualizado»).
- * O Firestore guarda localmente as escritas feitas sem rede e envia-as quando houver ligação.
+/* ---------- Sincronização partilhada (Firebase / Firestore) ----------
+ * Registo único do Serviço, partilhado pelas contas Google autorizadas.
+ * servicos/mi/dias/{AAAA-MM-DD} = { data, campos: { enf_3B: { v, ts, por }, man_C: { v, ts, por }, … } }
+ * servicos/mi/config/acesso     = { admins: [e-mails], emails: [e-mails] }
+ * Cada campo (enfermaria ou total manual de área) é independente: prevalece a edição mais recente
+ * desse campo («ts»), pelo que edições simultâneas de campos diferentes nunca se perdem.
+ * Um valor apagado é guardado como v = null, para que o apagamento também se propague.
  */
+const SERVICO = 'mi';
+const CAMPO_RE = /^(enf|man)_([A-Z0-9]+)$/;
+const campoValido = c => { const m = CAMPO_RE.exec(c); return !!m && (m[1] === 'enf' ? !!ENF[m[2]] : !!AREA_POR_ID[m[2]]); };
+
 const Sync = {
   disponivel: false,
   pronto: false,
   fb: null, auth: null, db: null,
   user: null,
+  acesso: 'desconhecido', // desconhecido | sem-config | sem-acesso | autorizado
+  config: null,
   estado: 'desligado', // desligado | a-ligar | sincronizado | pendente | sem-rede | erro
   erro: '',
-  cancelar: null,
+  cancelarDias: null,
+  cancelarConfig: null,
   primeiraSincronizacao: true,
   ultimaSinc: null,
+
+  get email() { return (this.user?.email || '').toLowerCase(); },
+  get admin() { return this.acesso === 'autorizado' && !!this.config?.admins?.includes(this.email); },
+  get ativo() { return !!this.user && this.acesso === 'autorizado'; },
 
   async iniciar() {
     if (!window.FIREBASE_CONFIG) return;
@@ -892,76 +910,158 @@ const Sync = {
       if (location.hostname === 'localhost' && q.has('emulador')) {
         F.connectAuthEmulator(this.auth, 'http://localhost:9099', { disableWarnings: true });
         F.connectFirestoreEmulator(this.db, 'localhost', 8080);
+        // Apenas para testes automáticos com o emulador local.
+        window.__entrarTeste = email => F.signInWithCredential(this.auth,
+          F.GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true, name: email })));
       }
       F.getRedirectResult(this.auth).catch(e => this.falha(e));
       F.onAuthStateChanged(this.auth, u => {
         this.user = u;
-        if (u) this.ligar(); else this.desligar();
+        this.desligar();
+        if (u) this.verificarAcesso();
         this.pronto = true;
-        if (estado.tab === 'exportar') render(); else atualizarIndicadorNuvem();
+        this.atualizarUI();
       });
     } catch (e) { this.falha(e); }
   },
 
-  ligar() {
+  refConfig() { return this.fb.doc(this.db, 'servicos', SERVICO, 'config', 'acesso'); },
+  refDia(data) { return this.fb.doc(this.db, 'servicos', SERVICO, 'dias', data); },
+
+  verificarAcesso() {
+    this.acesso = 'desconhecido';
+    this.estado = 'a-ligar';
+    this.cancelarConfig = this.fb.onSnapshot(this.refConfig(), { includeMetadataChanges: true }, snap => {
+      if (snap.metadata.hasPendingWrites) return; // aguarda confirmação do servidor
+      if (!snap.exists()) {
+        if (snap.metadata.fromCache) return; // aguarda resposta do servidor
+        this.config = null; this.acesso = 'sem-config'; this.pararDias();
+      } else {
+        this.config = snap.data();
+        const lista = [...(this.config.admins || []), ...(this.config.emails || [])];
+        if (lista.includes(this.email)) {
+          if (this.acesso !== 'autorizado') { this.acesso = 'autorizado'; this.ligarDias(); }
+        } else { this.acesso = 'sem-acesso'; this.pararDias(); }
+      }
+      this.erro = '';
+      this.atualizarUI();
+    }, e => {
+      if (e.code === 'permission-denied') { this.acesso = 'sem-acesso'; this.config = null; this.pararDias(); this.erro = ''; this.estado = 'desligado'; this.atualizarUI(); }
+      else this.falha(e);
+    });
+  },
+
+  async tornarAdmin() {
+    try {
+      await this.fb.setDoc(this.refConfig(), { admins: [this.email], emails: [] });
+      toast('Ficou como administrador do acesso');
+    } catch (e) { this.falha(e); }
+  },
+
+  async alterarLista(lista, email, adicionar) {
+    email = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('E-mail inválido'); return; }
+    const cfg = { admins: [...(this.config?.admins || [])], emails: [...(this.config?.emails || [])] };
+    const alvo = cfg[lista];
+    if (adicionar) { if (alvo.includes(email)) { toast('Esse e-mail já consta da lista'); return; } alvo.push(email); alvo.sort(); }
+    else cfg[lista] = alvo.filter(x => x !== email);
+    if (!cfg.admins.length) { toast('Tem de existir pelo menos um administrador'); return; }
+    try { await this.fb.setDoc(this.refConfig(), cfg); toast(adicionar ? 'Acesso concedido' : 'Acesso retirado'); }
+    catch (e) { this.falha(e); }
+  },
+
+  ligarDias() {
     const F = this.fb;
-    this.desligar(false);
+    this.pararDias();
     this.estado = 'a-ligar';
     this.primeiraSincronizacao = true;
-    const col = F.collection(this.db, 'utilizadores', this.user.uid, 'dias');
-    this.cancelar = F.onSnapshot(col, { includeMetadataChanges: true }, snap => {
+    const col = F.collection(this.db, 'servicos', SERVICO, 'dias');
+    this.cancelarDias = F.onSnapshot(col, { includeMetadataChanges: true }, snap => {
       let mudou = false;
-      snap.docChanges().forEach(ch => { if (ch.type !== 'removed' && this.aplicarRemoto(ch.doc.data())) mudou = true; });
+      const repor = [];
+      snap.docChanges().forEach(ch => {
+        if (ch.type === 'removed') return;
+        const r = this.aplicarRemoto(ch.doc.data(), !ch.doc.metadata.hasPendingWrites);
+        if (r.mudou) mudou = true;
+        if (r.repor) repor.push(r.repor);
+      });
       if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
         this.primeiraSincronizacao = false;
         this.enviarLocaisEmFalta(snap);
-      }
+      } else if (repor.length && !snap.metadata.fromCache) this.enviar(repor);
       this.estado = !navigator.onLine ? 'sem-rede' : snap.metadata.hasPendingWrites ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
       if (this.estado === 'sincronizado') this.ultimaSinc = new Date();
       this.erro = '';
       if (mudou) renderRemoto(); else atualizarIndicadorNuvem();
-    }, e => this.falha(e));
+    }, e => {
+      this.cancelarDias = null;
+      // Uma recusa transitória (p. ex. acesso acabado de conceder) é repetida enquanto a conta estiver autorizada.
+      if (e.code === 'permission-denied' && this.acesso === 'autorizado') setTimeout(() => { if (this.acesso === 'autorizado' && !this.cancelarDias) this.ligarDias(); }, 3000);
+      this.falha(e);
+    });
   },
 
-  desligar(redefinir = true) {
-    if (this.cancelar) { this.cancelar(); this.cancelar = null; }
-    if (redefinir) this.estado = 'desligado';
+  pararDias() {
+    if (this.cancelarDias) { this.cancelarDias(); this.cancelarDias = null; }
+    this.estado = this.user ? this.estado : 'desligado';
   },
 
-  aplicarRemoto(r) {
-    if (!r || typeof r.data !== 'string' || typeof r.atualizado !== 'string') return false;
-    const local = dados.get(r.data);
-    const tsLocal = local?.atualizado || '';
-    if (r.apagado) {
-      if (local && tsLocal <= r.atualizado) { dados.delete(r.data); BD.apagar(r.data).catch(erroGravacao); return true; }
-      return false;
+  desligarConfig() { if (this.cancelarConfig) { this.cancelarConfig(); this.cancelarConfig = null; } },
+
+  desligar() {
+    this.pararDias();
+    if (this.cancelarConfig) { this.cancelarConfig(); this.cancelarConfig = null; }
+    this.acesso = 'desconhecido'; this.config = null; this.estado = 'desligado'; this.erro = '';
+  },
+
+  // Aplica um dia vindo da nuvem, campo a campo. Devolve os campos locais mais recentes, para reenviar.
+  aplicarRemoto(d, podeRepor) {
+    const out = { mudou: false, repor: null };
+    if (!d || typeof d.data !== 'string' || lerDataTexto(d.data) !== d.data || !d.campos) return out;
+    const m = obterMeta(d.data);
+    const atual = dados.get(d.data);
+    const rec = { data: d.data, enf: { ...(atual?.enf || {}) }, man: { ...(atual?.man || {}) }, atualizado: atual?.atualizado };
+    const repor = {};
+    for (const [c, info] of Object.entries(d.campos)) {
+      if (!campoValido(c) || !info || typeof info.ts !== 'string') continue;
+      const tsLocal = m.ts[c] || '';
+      if (info.ts > tsLocal) {
+        const v = Number.isInteger(info.v) && info.v >= 0 && info.v <= 999 ? info.v : null;
+        definirValorCampo(rec, c, v);
+        m.ts[c] = info.ts; m.por[c] = typeof info.por === 'string' ? info.por : '';
+        if (!rec.atualizado || info.ts > rec.atualizado) rec.atualizado = info.ts;
+        out.mudou = true;
+      } else if (podeRepor && tsLocal > info.ts) {
+        repor[c] = { v: valorCampo(atual, c), ts: tsLocal, por: m.por[c] || '' };
+      }
     }
-    if (local && tsLocal >= r.atualizado) return false;
-    const rec = sanear(r);
-    if (!rec) return false;
-    rec.atualizado = r.atualizado;
-    dados.set(rec.data, rec);
-    BD.gravar(rec).catch(erroGravacao);
-    return true;
+    if (out.mudou) { guardarMeta(d.data, m); gravarLocal(rec); }
+    if (Object.keys(repor).length) out.repor = { data: d.data, campos: repor };
+    return out;
   },
 
-  // Na primeira ligação, envia os registos locais que a nuvem não tem ou tem numa versão mais antiga.
+  // Na primeira ligação, envia os campos locais que a nuvem não tem ou tem numa versão mais antiga.
   enviarLocaisEmFalta(snap) {
     const remoto = new Map();
-    snap.forEach(d => { const r = d.data(); remoto.set(r.data, r.atualizado || ''); });
-    const enviar = [...dados.values()].filter(rec => !remoto.has(rec.data) || remoto.get(rec.data) < rec.atualizado);
-    if (enviar.length) this.enviar(enviar);
+    snap.forEach(doc => { const r = doc.data(); if (r && r.data) remoto.set(r.data, r.campos || {}); });
+    const lista = [];
+    for (const [data, m] of meta) {
+      const rc = remoto.get(data) || {};
+      const campos = {};
+      for (const [c, ts] of Object.entries(m.ts)) {
+        if (!rc[c] || (rc[c].ts || '') < ts) campos[c] = { v: valorCampo(dados.get(data), c), ts, por: m.por[c] || '' };
+      }
+      if (Object.keys(campos).length) lista.push({ data, campos });
+    }
+    if (lista.length) this.enviar(lista);
   },
 
-  enviar(recs) {
-    if (!this.user || !this.db || !recs.length) return;
+  enviar(lista) {
+    if (!this.ativo || !this.db || !lista.length) return;
     const F = this.fb;
-    const limpar = r => r.apagado
-      ? { data: r.data, apagado: true, atualizado: r.atualizado }
-      : { data: r.data, enf: { ...r.enf }, man: { ...r.man }, atualizado: r.atualizado };
-    for (let i = 0; i < recs.length; i += 400) { // limite de 500 operações por lote
+    for (let i = 0; i < lista.length; i += 400) {
       const lote = F.writeBatch(this.db);
-      recs.slice(i, i + 400).forEach(r => lote.set(F.doc(this.db, 'utilizadores', this.user.uid, 'dias', r.data), limpar(r)));
+      lista.slice(i, i + 400).forEach(({ data, campos }) => lote.set(this.refDia(data), { data, campos }, { merge: true }));
       lote.commit().catch(e => this.falha(e));
     }
     this.estado = navigator.onLine ? 'pendente' : 'sem-rede';
@@ -980,45 +1080,74 @@ const Sync = {
     }
   },
 
-  async entrarEmail(email, senha, criar) {
-    const F = this.fb;
-    try {
-      if (criar) await F.createUserWithEmailAndPassword(this.auth, email, senha);
-      else await F.signInWithEmailAndPassword(this.auth, email, senha);
-      return true;
-    } catch (e) { this.falha(e); return false; }
-  },
-
-  async recuperarSenha(email) {
-    try { await this.fb.sendPasswordResetEmail(this.auth, email); toast('Enviámos uma mensagem para redefinir a palavra-passe'); }
-    catch (e) { this.falha(e); }
-  },
-
   async sair() { this.desligar(); await this.fb.signOut(this.auth); },
+
+  atualizarUI() { if (estado.tab === 'exportar') render(); else { atualizarIndicadorNuvem(); if (estado.tab === 'registo') atualizarResumo(); } },
 
   falha(e) {
     console.error(e);
     const msgs = {
-      'auth/invalid-credential': 'E-mail ou palavra-passe incorretos.',
-      'auth/wrong-password': 'E-mail ou palavra-passe incorretos.',
-      'auth/user-not-found': 'Não existe conta com este e-mail.',
-      'auth/email-already-in-use': 'Já existe uma conta com este e-mail.',
-      'auth/weak-password': 'A palavra-passe deve ter pelo menos 6 caracteres.',
-      'auth/invalid-email': 'E-mail inválido.',
       'auth/network-request-failed': 'Sem ligação à rede.',
-      'auth/unauthorized-domain': 'Este endereço não está autorizado no projeto Firebase.',
+      'auth/unauthorized-domain': 'Este endereço não está autorizado no projeto Firebase (Authentication → Definições → Domínios autorizados).',
+      'auth/operation-not-allowed': 'O início de sessão com Google não está ativado no projeto Firebase.',
       'auth/too-many-requests': 'Demasiadas tentativas. Tente mais tarde.',
       'permission-denied': 'Acesso recusado pelas regras de segurança do Firestore.',
     };
     this.erro = msgs[e && e.code] || `Erro de sincronização${e && e.code ? ` (${e.code})` : ''}.`;
     if (e && e.code === 'permission-denied') this.estado = 'erro';
     toast(this.erro);
-    if (estado.tab === 'exportar') render(); else atualizarIndicadorNuvem();
+    this.atualizarUI();
   },
 };
 
-window.addEventListener('offline', () => { if (Sync.user) { Sync.estado = 'sem-rede'; atualizarIndicadorNuvem(); } });
-window.addEventListener('online', () => { if (Sync.user && Sync.estado === 'sem-rede') { Sync.estado = 'pendente'; atualizarIndicadorNuvem(); } });
+/* Metadados por campo (data da última edição e autor), guardados localmente. */
+const meta = new Map(); // data -> { ts: {campo: iso}, por: {campo: e-mail} }
+function obterMeta(data) {
+  const m = meta.get(data);
+  return m ? { ts: { ...m.ts }, por: { ...m.por } } : { ts: {}, por: {} };
+}
+function guardarMeta(data, m) {
+  meta.set(data, m);
+  BD.gravar({ data, ts: m.ts, por: m.por }, 'meta').catch(erroGravacao);
+}
+function valorCampo(rec, c) {
+  const [, tipo, id] = CAMPO_RE.exec(c);
+  const v = rec?.[tipo]?.[id];
+  return ehInteiro(v) ? v : null;
+}
+function definirValorCampo(rec, c, v) {
+  const [, tipo, id] = CAMPO_RE.exec(c);
+  if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
+}
+function gravarLocal(rec) {
+  if (registoVazio(rec)) { dados.delete(rec.data); BD.apagar(rec.data).catch(erroGravacao); }
+  else { dados.set(rec.data, rec); BD.gravar(rec).catch(erroGravacao); }
+}
+// Registos anteriores à versão 1.2: cria metadados a partir da data de atualização do dia.
+function migrarMeta() {
+  for (const rec of dados.values()) {
+    if (meta.has(rec.data)) continue;
+    const ts = rec.atualizado || new Date().toISOString();
+    const m = { ts: {}, por: {} };
+    ORDEM_ENF.forEach(id => { if (ehInteiro(rec.enf?.[id])) m.ts[`enf_${id}`] = ts; });
+    AREAS.forEach(a => { if (ehInteiro(rec.man?.[a.id])) m.ts[`man_${a.id}`] = ts; });
+    guardarMeta(rec.data, m);
+  }
+}
+function ultimaAlteracao(data) {
+  const m = meta.get(data);
+  if (!m) return null;
+  let melhor = null;
+  for (const [c, ts] of Object.entries(m.ts)) if (!melhor || ts > melhor.ts) melhor = { ts, por: m.por[c] || '' };
+  return melhor;
+}
+
+// Ao regressar à app, volta a verificar o acesso de uma conta que não o tinha.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Sync.user && Sync.acesso === 'sem-acesso') { Sync.desligarConfig(); Sync.verificarAcesso(); }
+});
+window.addEventListener('offline', () => { if (Sync.ativo) { Sync.estado = 'sem-rede'; atualizarIndicadorNuvem(); } });
+window.addEventListener('online', () => { if (Sync.ativo && Sync.estado === 'sem-rede') { Sync.estado = 'pendente'; atualizarIndicadorNuvem(); } });
 
 const ROTULOS_SYNC = {
   'desligado': ['Sem sessão iniciada', 'off'],
@@ -1027,14 +1156,20 @@ const ROTULOS_SYNC = {
   'pendente': ['A enviar alterações…', 'pend'],
   'sem-rede': ['Sem rede · as alterações serão enviadas quando houver ligação', 'off'],
   'erro': ['Erro de sincronização', 'erro'],
+  'sem-acesso': ['Conta sem acesso', 'erro'],
 };
+function chaveEstadoSync() {
+  if (!Sync.user) return 'desligado';
+  if (Sync.acesso === 'sem-acesso' || Sync.acesso === 'sem-config') return 'sem-acesso';
+  return Sync.estado;
+}
 
 function atualizarIndicadorNuvem() {
   const b = document.getElementById('btnNuvem');
   if (!b) return;
   b.hidden = !Sync.disponivel;
   if (!Sync.disponivel) return;
-  const [rot, cls] = ROTULOS_SYNC[Sync.user ? Sync.estado : 'desligado'];
+  const [rot, cls] = ROTULOS_SYNC[chaveEstadoSync()];
   b.className = `btn-nuvem ${cls}`;
   b.title = rot;
   b.setAttribute('aria-label', `Sincronização: ${rot}`);
@@ -1042,32 +1177,48 @@ function atualizarIndicadorNuvem() {
   if (el) { el.textContent = rot; el.parentElement.className = `estado-sync ${cls}`; }
 }
 
+function listaEmails(lista, rotulo) {
+  const itens = Sync.config?.[lista] || [];
+  return `<div class="lista-acesso">
+    <h3>${rotulo}</h3>
+    ${itens.length ? `<ul>${itens.map(e => `<li><span>${esc(e)}</span>${lista === 'admins' && itens.length === 1 ? '' : `<button class="link perigo-link" data-remover="${lista}" data-email="${esc(e)}" aria-label="Retirar ${esc(e)}">Retirar</button>`}</li>`).join('')}</ul>` : '<p class="info">Nenhum.</p>'}
+    <form class="linha-add" data-form="add-${lista}" autocomplete="off">
+      <input type="email" name="email" placeholder="nome@gmail.com" required aria-label="E-mail a adicionar">
+      <button class="btn sec pequeno" type="submit">Adicionar</button>
+    </form></div>`;
+}
+
 function blocoSincronizacao() {
   if (!Sync.disponivel) return '';
-  const [rot, cls] = ROTULOS_SYNC[Sync.user ? Sync.estado : 'desligado'];
+  const [rot, cls] = ROTULOS_SYNC[chaveEstadoSync()];
+  const erro = Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : '';
+  const quem = Sync.user ? `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.email || Sync.user.displayName || 'utilizador')}</b>.</p>` : '';
+  const sair = '<div class="botoes-linha"><button class="btn sec" data-acao="sync-sair">Terminar sessão</button></div>';
   let corpo;
   if (!Sync.pronto) corpo = '<p class="info">A preparar a sincronização…</p>';
-  else if (Sync.user) {
-    corpo = `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.user.email || Sync.user.displayName || 'utilizador')}</b>. Os registos são sincronizados automaticamente com os outros dispositivos onde inicie sessão com a mesma conta.</p>
-      <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
-      ${Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : ''}
-      <div class="botoes-linha"><button class="btn sec" data-acao="sync-sair">Terminar sessão</button></div>`;
+  else if (!Sync.user) {
+    corpo = `<p class="info" style="margin-top:0">Inicie sessão com uma conta Google autorizada para partilhar o registo do Serviço com os restantes utilizadores e aceder-lhe a partir de qualquer dispositivo. Sem sessão, os dados ficam apenas neste aparelho.</p>
+      ${erro}<div class="botoes-linha"><button class="btn" data-acao="sync-google">Entrar com Google</button></div>`;
+  } else if (Sync.acesso === 'desconhecido') {
+    corpo = `${quem}<p class="info">A verificar o acesso…</p>${erro}`;
+  } else if (Sync.acesso === 'sem-config') {
+    corpo = `${quem}<p class="info">O acesso partilhado ainda não foi configurado. Se é o responsável pelo registo, torne-se administrador: poderá depois autorizar as contas Google dos restantes utilizadores.</p>
+      ${erro}<div class="botoes-linha"><button class="btn" data-acao="sync-admin">Tornar-me administrador</button></div>${sair}`;
+  } else if (Sync.acesso === 'sem-acesso') {
+    corpo = `${quem}<div class="aviso">Esta conta não está autorizada a aceder ao registo partilhado. Peça ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
+      <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
   } else {
-    corpo = `<p class="info" style="margin-top:0">Inicie sessão para guardar os registos na nuvem e aceder-lhes noutros dispositivos (telemóvel ou computador). Sem sessão, os dados ficam apenas neste aparelho.</p>
-      ${Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : ''}
-      <div class="botoes-linha"><button class="btn" data-acao="sync-google">Entrar com Google</button></div>
-      <form class="form-email" data-form="sync-email" autocomplete="on">
-        <p class="info">Ou com e-mail e palavra-passe:</p>
-        <label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>
-        <label class="campo">Palavra-passe<input type="password" name="senha" autocomplete="current-password" minlength="6" required></label>
-        <div class="botoes-linha">
-          <button class="btn sec" type="submit" name="modo" value="entrar">Entrar</button>
-          <button class="btn sec" type="submit" name="modo" value="criar">Criar conta</button>
-        </div>
-        <button class="link" type="button" data-acao="sync-recuperar">Esqueci-me da palavra-passe</button>
-      </form>`;
+    corpo = `${quem}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
+      <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
+      ${erro}${sair}`;
+    if (Sync.admin) {
+      corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gestão de acessos</h3>
+        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas.</p>
+        ${listaEmails('emails', 'Utilizadores autorizados')}
+        ${listaEmails('admins', 'Administradores')}</div>`;
+    }
   }
-  return `<h2 class="tit-seccao" id="seccaoSync">Sincronização</h2><section class="cartao">${corpo}</section>`;
+  return `<h2 class="tit-seccao" id="seccaoSync">Sincronização e acesso partilhado</h2><section class="cartao">${corpo}</section>`;
 }
 
 /* ---------- Renderização ---------- */
@@ -1091,6 +1242,12 @@ document.addEventListener('focusout', () => { setTimeout(() => { if (renderPende
 
 /* ---------- Eventos ---------- */
 document.addEventListener('click', async e => {
+  const rem = e.target.closest('[data-remover]');
+  if (rem) {
+    if (await confirmar({ titulo: 'Retirar acesso', texto: `A conta ${rem.dataset.email} deixa de poder aceder ao registo partilhado.`, ok: 'Retirar', perigo: true }))
+      Sync.alterarLista(rem.dataset.remover, rem.dataset.email, false);
+    return;
+  }
   const el = e.target.closest('[data-tab],[data-acao],[data-dia],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
   if (!el || el.closest('.modal')) return;
 
@@ -1157,16 +1314,11 @@ document.addEventListener('click', async e => {
     case 'sync-sair':
       if (await confirmar({ titulo: 'Terminar sessão', texto: 'Os registos continuam guardados neste aparelho, mas deixam de ser sincronizados até voltar a iniciar sessão.', ok: 'Terminar sessão' })) Sync.sair();
       break;
-    case 'sync-recuperar': {
-      const email = document.querySelector('[data-form="sync-email"] input[name="email"]').value.trim();
-      if (!email) { toast('Escreva primeiro o seu e-mail'); break; }
-      Sync.recuperarSenha(email); break;
-    }
+    case 'sync-admin': Sync.tornarAdmin(); break;
+    case 'sync-verificar': Sync.desligarConfig(); Sync.verificarAcesso(); Sync.atualizarUI(); break;
     case 'apagar-tudo': {
       if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
-        const agora = new Date().toISOString();
-        Sync.enviar([...dados.keys()].map(data => ({ data, apagado: true, atualizado: agora })));
-        await BD.limpar(); dados.clear(); toast('Todos os dados foram apagados'); render();
+        await BD.limpar(); await BD.limpar('meta'); dados.clear(); meta.clear(); toast('Todos os dados foram apagados'); render();
       }
       break;
     }
@@ -1219,11 +1371,10 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('submit', e => {
-  if (e.target.dataset.form === 'sync-email') {
+  const add = /^add-(emails|admins)$/.exec(e.target.dataset.form || '');
+  if (add) {
     e.preventDefault();
-    const fd = new FormData(e.target);
-    const modo = e.submitter && e.submitter.value;
-    Sync.entrarEmail(String(fd.get('email')).trim(), String(fd.get('senha')), modo === 'criar');
+    Sync.alterarLista(add[1], String(new FormData(e.target).get('email') || ''), true);
     return;
   }
   if (e.target.dataset.form === 'data-manual') {
@@ -1261,6 +1412,8 @@ document.getElementById('btnInstalar').addEventListener('click', async () => {
   try {
     await BD.abrir();
     (await BD.todos()).forEach(r => dados.set(r.data, r));
+    (await BD.todos('meta')).forEach(r => meta.set(r.data, { ts: r.ts || {}, por: r.por || {} }));
+    migrarMeta();
   } catch (e) {
     console.error(e);
     app.innerHTML = '<section class="cartao vazio"><p>Não foi possível abrir o armazenamento local deste navegador.</p></section>';
