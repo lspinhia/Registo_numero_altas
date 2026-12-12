@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.3.1';
+const VERSAO = '1.3.2';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -887,6 +887,7 @@ async function gerarPDF(f, ts) {
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(120);
     doc.text(`Gerado em ${gerado} · Registo de Altas v${VERSAO}`, 10, H - 7);
     doc.text(`Página ${p} de ${nPag}`, W - 10, H - 7, { align: 'right' });
+    doc.text('© 2026 Luís Santos Pinheiro · criado com Claude Code', W / 2, H - 7, { align: 'center' });
   }
   return doc.output('blob');
 }
