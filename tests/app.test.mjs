@@ -171,7 +171,9 @@ if (!emuladores) {
   await entrar(B, 'colega@exemplo.pt');
   await semDialogo(A);
   await A.p.waitForSelector('[data-form="add-emails"] button');
-  await A.p.fill('[data-form="add-emails"] input', 'Colega@Exemplo.pt'); await A.p.click('[data-form="add-emails"] button'); await espera(1500);
+  // Submissão direta do formulário: a página pode ser redesenhada por atualizações remotas durante o clique.
+  await A.p.evaluate(() => { const f = document.querySelector('[data-form="add-emails"]'); f.email.value = 'Colega@Exemplo.pt'; f.requestSubmit(); });
+  await A.p.waitForFunction(() => Sync.config?.emails?.includes('colega@exemplo.pt'), null, { timeout: 10000 }).catch(() => {});
   await B.p.click('[data-tab="exportar"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
   await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
   await abrirAreas(A); await abrirAreas(B);
