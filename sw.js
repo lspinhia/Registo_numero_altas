@@ -1,5 +1,5 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede. */
-const CACHE = 'registo-altas-v1.5.0-a72f1ce767';
+const CACHE = 'registo-altas-v1.5.1-478935e81a';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',

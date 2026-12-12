@@ -8,7 +8,7 @@
  * © 2026 Luís Santos Pinheiro · criado com Claude Code.
  */
 
-const VERSAO = '1.5.0';
+const VERSAO = '1.5.1';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
