@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.3.0';
+const VERSAO = '1.3.1';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -1326,7 +1326,8 @@ function render(manterScroll = true) {
   renderPendente = false;
   const y = window.scrollY;
   document.querySelectorAll('.nav [data-tab]').forEach(b => b.classList.toggle('ativo', b.dataset.tab === estado.tab));
-  app.innerHTML = estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : vistaExportar();
+  app.innerHTML = (estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : vistaExportar())
+    + '<footer class="copyright">© 2026 Luís Santos Pinheiro · criado com Claude Code</footer>';
   if (estado.tab === 'registo') atualizarResumo();
   atualizarIndicadorNuvem();
   window.scrollTo(0, manterScroll ? y : 0);
