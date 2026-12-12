@@ -1,8 +1,8 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede. */
-const CACHE = 'registo-altas-v1.5.1-478935e81a';
+const CACHE = 'registo-altas-v1.6.0-88dfa8de7c';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
   'lib/xlsx.full.min.js', 'lib/jspdf.umd.min.js', 'lib/jspdf.plugin.autotable.min.js',
   'firebase-config.js', 'lib/firebase-bundle.js',
 ];

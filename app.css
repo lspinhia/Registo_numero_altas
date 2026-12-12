@@ -380,3 +380,9 @@ table.tab { width: 100%; border-collapse: collapse; font-size: .9rem; font-varia
 .privacidade summary { cursor: pointer; font-weight: 600; color: var(--texto); }
 /* Campos com foco nunca ficam escondidos sob o cabeçalho fixo nem sob a barra de navegação (WCAG 2.4.11) */
 html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + env(safe-area-inset-bottom) + 16px); }
+
+/* Instruções de instalação */
+.inst-tit { margin: 10px 0 6px; font-size: .95rem; color: var(--primaria); }
+.inst-passos { margin: 0 0 12px; padding-left: 20px; }
+.inst-passos li { margin-bottom: 6px; line-height: 1.45; }
+.tecla { display: inline-block; border: 1px solid var(--primaria-2); color: var(--primaria); border-radius: 6px; padding: 0 6px; font-weight: 600; font-size: .88em; white-space: nowrap; background: var(--cartao); }

@@ -8,7 +8,7 @@
  * © 2026 Luís Santos Pinheiro · criado com Claude Code.
  */
 
-const VERSAO = '1.5.1';
+const VERSAO = '1.6.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -642,6 +642,7 @@ function vistaExportar() {
       </div>
     </section>
     ${blocoSincronizacao()}
+    ${blocoInstalar()}
     <h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
       <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
@@ -1495,8 +1496,15 @@ const Sync = {
     const F = this.fb;
     const prov = new F.GoogleAuthProvider();
     prov.setCustomParameters({ prompt: 'select_account', hl: 'pt-PT' });
+    // Na app instalada em iPhone/iPad, a janela de início de sessão abre num navegador interno;
+    // se falhar, a alternativa é usar a app diretamente no Safari.
+    const iosInstalada = plataforma().so === 'ios' && instalada();
     try { await F.signInWithPopup(this.auth, prov); }
     catch (e) {
+      if (iosInstalada && e.code !== 'auth/cancelled-popup-request') {
+        this.erro = 'O início de sessão não foi concluído. Tente de novo; se voltar a falhar no iPhone/iPad, abra o endereço da app diretamente no Safari e inicie lá a sessão.';
+        toast(this.erro, 9000); this.atualizarUI(); return;
+      }
       if (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
       if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
         this.erro = 'Não foi possível abrir a janela de início de sessão. Autorize janelas pop-up para este endereço e tente de novo.';
@@ -1834,6 +1842,7 @@ document.addEventListener('click', async e => {
     case 'enf-todas': AREAS.filter(a => estado.exp.areas.has(a.id)).forEach(a => a.enf.forEach(([id]) => estado.exp.enf.add(id))); render(); break;
     case 'enf-nenhuma': estado.exp.enf.clear(); render(); break;
     case 'backup-exp': exportarCopia(); break;
+    case 'instalar': instalar(); break;
     case 'sync-google': Sync.entrarGoogle(); break;
     case 'sync-sair':
       if (await confirmar({ titulo: 'Terminar sessão', texto: 'Os registos deixam de ser sincronizados até voltar a iniciar sessão.', html: '<label class="interruptor" style="margin:4px 0 16px"><input type="checkbox" id="limparAoSair"><span class="pista"></span><span>Apagar também os dados guardados neste dispositivo (recomendado em computadores partilhados)</span></label>', ok: 'Terminar sessão' })) {
@@ -1952,25 +1961,88 @@ document.getElementById('btnTema').addEventListener('click', () => {
 });
 aplicarTema();
 
-/* ---------- Instalação (PWA) ---------- */
+/* ---------- Instalação (PWA) em Windows, macOS, Android e iOS ---------- */
 let pedidoInstalacao = null;
+const instalada = () => matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: window-controls-overlay)').matches || navigator.standalone === true;
+function plataforma() {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const nav = /Edg|EdgiOS|EdgA/.test(ua) ? 'edge' : /CriOS|Chrome|Chromium/.test(ua) ? 'chrome' : /FxiOS|Firefox/.test(ua) ? 'firefox' : /Safari/.test(ua) ? 'safari' : 'outro';
+  const so = ios ? 'ios' : /Android/.test(ua) ? 'android' : /Macintosh|Mac OS X/.test(ua) ? 'macos' : /Windows/.test(ua) ? 'windows' : 'outro';
+  return { so, nav };
+}
+// Passos de instalação adequados ao sistema e ao navegador em uso.
+function passosInstalacao() {
+  const { so, nav } = plataforma();
+  const T = t => `<span class="tecla">${t}</span>`;
+  if (so === 'ios') return {
+    titulo: 'iPhone / iPad',
+    passos: nav === 'safari' || nav === 'outro'
+      ? [`Toque em ${T('Partilhar')} (o quadrado com a seta, na barra do Safari).`, `Escolha ${T('Adicionar ao ecrã principal')} e confirme em ${T('Adicionar')}.`, 'Abra a app a partir do ícone «Altas MI».']
+      : [`Toque em ${T('Partilhar')} (na barra de endereço ou no menu ⋯ do navegador).`, `Escolha ${T('Adicionar ao ecrã principal')}. Se a opção não aparecer, abra este endereço no Safari.`, 'Abra a app a partir do ícone «Altas MI».'],
+  };
+  if (so === 'android') return {
+    titulo: 'Android',
+    passos: nav === 'firefox'
+      ? [`No menu ${T('⋮')}, escolha ${T('Instalar')} ou ${T('Adicionar ao ecrã principal')}.`]
+      : [`Toque em ${T('Instalar')} no cabeçalho da app ou, no menu ${T('⋮')} do Chrome, em ${T('Instalar aplicação')} / ${T('Adicionar ao ecrã principal')}.`, 'Abra a app a partir do ícone «Altas MI».'],
+  };
+  if (so === 'macos' && nav === 'safari') return {
+    titulo: 'Mac (Safari)',
+    passos: [`No menu ${T('Ficheiro')}, escolha ${T('Adicionar à Dock…')} (macOS Sonoma 14 ou posterior).`, 'A app passa a abrir a partir da Dock e do Launchpad, numa janela própria.'],
+  };
+  if (nav === 'firefox') return {
+    titulo: so === 'macos' ? 'Mac (Firefox)' : 'Computador (Firefox)',
+    passos: ['O Firefox para computador pode não permitir instalar aplicações web.', `Abra este endereço no ${so === 'macos' ? 'Safari, Chrome ou Edge' : 'Chrome ou Edge'} e siga as instruções que aí surgem. Pode também usar a app no Firefox, sem a instalar.`],
+  };
+  return {
+    titulo: so === 'macos' ? 'Mac (Chrome / Edge)' : so === 'windows' ? 'Windows (Chrome / Edge)' : 'Computador',
+    passos: [`Clique em ${T('Instalar')} no cabeçalho da app ou no ícone de instalação à direita da barra de endereço.`, `Em alternativa, no menu do navegador: ${nav === 'edge' ? `${T('Aplicações')} → ${T('Instalar este site como uma aplicação')}` : `${T('Transmitir, guardar e partilhar')} → ${T('Instalar página como app')}`}.`, `A app abre numa janela própria e fica disponível no menu ${so === 'macos' ? 'Aplicações / Launchpad' : 'Iniciar'}.`],
+  };
+}
+function blocoInstalar() {
+  if (instalada()) return '';
+  const p = passosInstalacao();
+  return `<h2 class="tit-seccao">Instalar a aplicação</h2>
+    <section class="cartao instalar">
+      <p class="info" style="margin-top:0">Instalada, a app abre a partir de um ícone próprio, numa janela sem barras do navegador, e funciona sem rede. Disponível em Windows, macOS, Android, iPhone e iPad.</p>
+      <h3 class="inst-tit">${esc(p.titulo)}</h3>
+      <ol class="inst-passos">${p.passos.map(x => `<li>${x}</li>`).join('')}</ol>
+      ${pedidoInstalacao ? '<button class="btn" data-acao="instalar">Instalar agora</button>' : ''}
+    </section>`;
+}
+async function instalar() {
+  if (pedidoInstalacao) {
+    pedidoInstalacao.prompt();
+    await pedidoInstalacao.userChoice;
+    pedidoInstalacao = null;
+    atualizarBotaoInstalar();
+    return;
+  }
+  const p = passosInstalacao();
+  await confirmar({ titulo: `Instalar a aplicação · ${p.titulo}`, html: `<ol class="inst-passos">${p.passos.map(x => `<li>${x}</li>`).join('')}</ol>`, soFechar: true });
+}
+// O botão «Instalar» do cabeçalho aparece em todas as plataformas enquanto a app não estiver instalada
+// (nos navegadores sem instalação direta, mostra as instruções).
+function atualizarBotaoInstalar() {
+  const { so, nav } = plataforma();
+  const semInstalacao = nav === 'firefox' && so !== 'android';
+  document.getElementById('btnInstalar').hidden = instalada() || (semInstalacao && !pedidoInstalacao);
+}
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   pedidoInstalacao = e;
-  document.getElementById('btnInstalar').hidden = false;
+  atualizarBotaoInstalar();
+  if (estado.tab === 'exportar') renderRemoto();
 });
+window.addEventListener('appinstalled', () => { pedidoInstalacao = null; atualizarBotaoInstalar(); toast('Aplicação instalada'); });
 document.getElementById('btnNuvem').addEventListener('click', () => {
   estado.tab = 'exportar'; render(false);
   const el = document.getElementById('seccaoSync');
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
-document.getElementById('btnInstalar').addEventListener('click', async () => {
-  if (!pedidoInstalacao) return;
-  pedidoInstalacao.prompt();
-  await pedidoInstalacao.userChoice;
-  pedidoInstalacao = null;
-  document.getElementById('btnInstalar').hidden = true;
-});
+document.getElementById('btnInstalar').addEventListener('click', instalar);
+atualizarBotaoInstalar();
 
 /* ---------- Arranque ---------- */
 (async function iniciar() {

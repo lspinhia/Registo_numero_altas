@@ -28,11 +28,19 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
 - Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Exportar → Aspeto**.
 
-## Instalação no Android
+## Instalação (Windows, macOS, Android, iPhone/iPad)
 
-1. Abrir o endereço acima no Chrome.
-2. Tocar em **Instalar** (no cabeçalho) ou, no menu ⋮, em **Adicionar ao ecrã principal** / **Instalar app**.
-3. A app passa a abrir a partir do ícone «Altas MI» e funciona sem ligação à rede.
+A app é uma aplicação web instalável (PWA): instala-se a partir do navegador, sem loja de aplicações, e funciona sem rede. A própria app mostra, em **Exportar → Instalar a aplicação** (e no botão **Instalar** do cabeçalho), os passos adequados ao dispositivo em uso.
+
+| Sistema | Navegador | Como instalar |
+|---|---|---|
+| Windows | Chrome ou Edge | Botão **Instalar** da app ou ícone de instalação na barra de endereço; a app fica no menu Iniciar. |
+| macOS | Safari (macOS 14+) | **Ficheiro → Adicionar à Dock…** |
+| macOS | Chrome ou Edge | Botão **Instalar** ou ícone de instalação na barra de endereço; a app fica no Launchpad. |
+| Android | Chrome | Botão **Instalar** ou menu ⋮ → **Instalar aplicação**. |
+| iPhone / iPad | Safari (ou Chrome/Edge no iOS 16.4+) | **Partilhar → Adicionar ao ecrã principal**. |
+
+O Firefox para computador pode não permitir a instalação; a app funciona nele, mas sem ícone próprio.
 
 ## Privacidade e dados
 
