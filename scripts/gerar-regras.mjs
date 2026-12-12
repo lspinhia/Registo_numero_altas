@@ -14,18 +14,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Regras de segurança do Firestore para o Registo de Altas (registo partilhado do Serviço), v1.5.
-// FICHEIRO GERADO por scripts/gerar-regras.mjs: altere o gerador e volte a executá-lo.
-//
-// • Só contas Google com e-mail verificado e incluídas em servicos/mi/config/acesso
-//   (listas «emails» e «admins») podem ler e escrever; só os administradores alteram as listas.
-// • Enquanto a configuração não existir, a primeira conta que a criar fica como administradora.
-// • Cada dia é servicos/mi/dias/{AAAA-MM-DD} = { data, alt, campos: { <campo>: { v, ts, por } } },
-//   em que «alt» lista os campos alterados na última escrita (no máximo ${MAX_CAMPOS}).
-//   Em cada campo alterado: v nulo ou inteiro 0–999; ts inteiro (ms), posterior ao anterior e
-//   não mais de 5 minutos adiantado em relação ao servidor; por = e-mail de quem escreve.
-//   Não é possível remover campos nem apagar dias (apagar um valor = v nulo).
-// • servicos/mi/historico: registo de alterações, só de acrescento.
+// Registo de Altas - regras v1.5 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -45,8 +34,6 @@ service cloud.firestore {
     function dataValida(d) { return d is string && d.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
     function valorOk(v) { return v == null || (v is int && v >= 0 && v <= 999); }
 
-    // Alteração válida do campo k: novo mapa n face ao mapa antigo o (escrita de forma compacta,
-    // por causa do limite de expressões avaliadas em cada pedido).
     function campoOk(n, o, k, lim, em) {
       let f = n[k];
       let p = o.get(k, null);
