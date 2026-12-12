@@ -2,7 +2,7 @@
 
 Aplicação web instalável (PWA) para registar diariamente o número de altas do Serviço de Medicina Interna, por enfermaria e por área, com totais diários e mensais e exportação em CSV, XLSX e PDF.
 
-**Endereço:** https://lspinhia.github.io/registo_numero_altas/
+**Endereço:** https://lspinhia.github.io/Registo_numero_altas/
 
 ## Estrutura
 
