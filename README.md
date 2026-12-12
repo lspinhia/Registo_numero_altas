@@ -22,6 +22,10 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - Campo vazio («—») significa enfermaria não registada; 0 significa ausência de altas.
 - Em cada indicador, o total de cada área é a soma das enfermarias registadas, salvo se for introduzido um total manual, que prevalece; havendo divergência face à soma, a app assinala-a.
 - O total do Serviço é a soma dos totais das áreas.
+- Quando o total manual difere da soma porque faltam enfermarias, a app indica «soma incompleta» e não uma divergência.
+- **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas; um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
+- **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
+- O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
 - Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Exportar → Aspeto**.
 
 ## Instalação no Android
@@ -32,13 +36,15 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 
 ## Privacidade e dados
 
-Não há dados de doentes: apenas contagens diárias, guardadas no navegador do dispositivo (IndexedDB). Use **Exportar → Cópia de segurança** para guardar ou transferir os dados.
+A app regista apenas contagens diárias agregadas; **não devem ser introduzidos dados de doentes**. Sem sessão, os dados ficam só no navegador do dispositivo (IndexedDB). Com o registo partilhado, os registos, o e-mail do autor de cada alteração (histórico) e as listas de contas autorizadas ficam no Cloud Firestore do projeto Firebase do Serviço (localização na UE), e a autenticação é feita pela Google. O e-mail de cada utilizador é visível aos restantes utilizadores autorizados. Ao terminar sessão num computador partilhado, pode apagar-se também a cópia local. A página aplica uma política de segurança de conteúdos (CSP) que só permite código próprio e os serviços Google necessários à autenticação.
 
 ## Registo partilhado e sincronização
 
-Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Firebase Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (indicador de uma enfermaria ou total manual de área) guarda o valor, a data da edição e o autor; em cada campo prevalece a edição mais recente, pelo que edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação.
+Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Cloud Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (indicador de uma enfermaria ou total manual de área) guarda o valor, a marca temporal da edição (milissegundos, com relógio lógico híbrido, de modo que uma edição posterior prevalece mesmo que o relógio do dispositivo esteja ligeiramente atrasado) e o autor; em cada campo prevalece a edição mais recente. Edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. Sem rede, as alterações ficam em fila e são enviadas depois. Cada alteração é também acrescentada a `servicos/mi/historico` (só de acrescento), visível em **Registo → Histórico de alterações do dia**. Os dispositivos escutam continuamente os últimos 60 dias; os meses anteriores são obtidos a pedido (calendário, vista mensal, exportação).
 
-O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Exportar → Sincronização e acesso partilhado**). A primeira conta a configurar o acesso fica como administradora. As regras estão em [`firestore.rules`](firestore.rules) e a configuração do projeto em [`firebase-config.js`](firebase-config.js).
+O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Exportar → Sincronização e acesso partilhado**). A primeira conta a configurar o acesso fica como administradora. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
+
+As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os 48 nomes de campo, valores inteiros 0–999, marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
 
 ### Configuração do projeto Firebase
 
@@ -46,11 +52,29 @@ O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (lis
 2. **Authentication → Começar → Sign-in method:** ativar **Google**.
 3. **Authentication → Definições → Domínios autorizados:** adicionar `lspinhia.github.io`.
 4. **Firestore Database → Criar base de dados:** escolher uma localização na UE (por exemplo, `eur3` ou `europe-southwest1`, Madrid) e o modo de produção. A localização não pode ser alterada depois.
-5. **Firestore Database → Regras:** substituir o conteúdo pelo de `firestore.rules` e publicar.
+5. **Firestore Database → Regras:** substituir todo o conteúdo pelo de `firestore.rules` e publicar (só depois de todos os dispositivos usarem a versão 1.5.0 ou posterior).
 6. **Definições do projeto → As suas apps → Web (`</>`):** registar a app (sem Firebase Hosting) e copiar o objeto `firebaseConfig` para `firebase-config.js`.
 
-A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a partir de `src/firebase-entry.js` com `esbuild --bundle --minify --format=iife --global-name=FB`.
+A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a partir de `src/firebase-entry.js` (`npm run build:firebase`).
 
-## Bibliotecas incluídas
+### Proteções recomendadas na consola
 
-SheetJS (xlsx 0.18.5, Apache-2.0), jsPDF 3 (MIT), jsPDF-AutoTable 5 (MIT) e Firebase JS SDK 13.5 (Apache-2.0), em `lib/`.
+- **Google Cloud → APIs e serviços → Credenciais:** restringir a chave de API a referenciadores `https://lspinhia.github.io/*` e às APIs Identity Toolkit, Token Service, Cloud Firestore e Firebase App Check.
+- **Firebase → App Check:** registar a app com reCAPTCHA v3 e colocar a chave do site em `window.FIREBASE_APPCHECK_SITE_KEY` (em `firebase-config.js`); ativar a imposição no Firestore depois de confirmar as métricas.
+- **Google Cloud → Faturação → Orçamentos e alertas:** definir um alerta de baixo valor.
+
+## Desenvolvimento e testes
+
+```
+npm ci
+npm run emuladores        # noutro terminal: emuladores de autenticação e Firestore (requer Java)
+npm run test:regras       # 69 casos das regras de segurança
+npm run test:app          # testes de ponta a ponta (Playwright) em modo local e partilhado
+npm run versao            # atualiza o nome da cache do service worker (impressão digital dos ficheiros)
+```
+
+O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada envio para o GitHub. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.
+
+## Licença e componentes de terceiros
+
+© 2026 Luís Santos Pinheiro. Todos os direitos reservados (ver [`LICENSE`](LICENSE)). As bibliotecas incluídas em `lib/` (SheetJS 0.18.5, jsPDF 4.2.1, jsPDF-AutoTable 5.0.9 e Firebase JS SDK 13.5.0) mantêm as suas licenças: ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

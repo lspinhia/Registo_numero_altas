@@ -1,0 +1,28 @@
+{
+  "name": "registo-altas-mi",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Registo diário de altas do Serviço de Medicina Interna (PWA).",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "scripts": {
+    "build:firebase": "esbuild src/firebase-entry.js --bundle --minify --format=iife --global-name=FB --target=es2020 --legal-comments=linked --outfile=lib/firebase-bundle.js",
+    "regras": "node scripts/gerar-regras.mjs",
+    "versao": "node scripts/versao-cache.mjs",
+    "emuladores": "firebase emulators:start --only auth,firestore --project demo-altas",
+    "test:regras": "node tests/regras.test.mjs",
+    "test:app": "node tests/app.test.mjs",
+    "test": "firebase emulators:exec --only auth,firestore --project demo-altas \"node tests/regras.test.mjs && node tests/app.test.mjs\"",
+    "verificar": "node --check app.js && node --check sw.js && node --check tema.js"
+  },
+  "dependencies": {
+    "firebase": "13.5.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "firebase-tools": "15.39.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
+    "playwright": "1.66.0"
+  }
+}

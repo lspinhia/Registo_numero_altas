@@ -1,0 +1,142 @@
+// Testes das regras do Firestore contra o emulador (npm run emuladores; depois npm run test:regras).
+// Usa o SDK cliente do Firebase com contas Google simuladas pelo emulador de autenticação.
+import assert from 'node:assert/strict';
+import { initializeApp, deleteApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, signInWithCredential, GoogleAuthProvider, signInAnonymously } from 'firebase/auth';
+import {
+  getFirestore, connectFirestoreEmulator, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc,
+  collection, addDoc, writeBatch, query, where, deleteField, terminate,
+} from 'firebase/firestore';
+
+const PROJ = 'demo-altas';
+const HOST = '127.0.0.1';
+await fetch(`http://${HOST}:9099/emulator/v1/projects/${PROJ}/accounts`, { method: 'DELETE' });
+await fetch(`http://${HOST}:8080/emulator/v1/projects/${PROJ}/databases/(default)/documents`, { method: 'DELETE' });
+
+let n = 0;
+async function cliente(email, { anonimo = false, verificado = true } = {}) {
+  const app = initializeApp({ apiKey: 'demo', projectId: PROJ, authDomain: 'localhost' }, `c${n++}`);
+  const auth = getAuth(app); connectAuthEmulator(auth, `http://${HOST}:9099`, { disableWarnings: true });
+  const db = getFirestore(app); connectFirestoreEmulator(db, HOST, 8080);
+  if (anonimo) await signInAnonymously(auth);
+  else if (email) await signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: verificado, name: email })));
+  return { app, db, email };
+}
+const resultados = [];
+async function caso(nome, esperado, fn) {
+  let ok;
+  try { await fn(); ok = true; } catch (e) { ok = false; if (e.code !== 'permission-denied') { console.error(nome, e); } }
+  const passou = ok === esperado;
+  resultados.push([nome, passou]);
+  console.log(`${passou ? 'OK ' : 'FALHOU'} ${esperado ? 'permitido' : 'recusado '} — ${nome}`);
+}
+const agora = () => Date.now();
+const C = (v, ts, por) => ({ v, ts, por });
+// Escrita de um dia como a aplicação a faz: com «alt» = campos alterados (salvo se o teste o fixar).
+const comAlt = corpo => ('alt' in corpo ? corpo : { ...corpo, alt: Object.keys(corpo.campos || {}) });
+const escrever = (ref, corpo, opc) => (opc ? setDoc(ref, comAlt(corpo), opc) : setDoc(ref, comAlt(corpo)));
+const dia = (db, d) => doc(db, 'servicos', 'mi', 'dias', d);
+const acesso = db => doc(db, 'servicos', 'mi', 'config', 'acesso');
+
+const adm = await cliente('admin@exemplo.pt');
+const col = await cliente('colega@exemplo.pt');
+const intr = await cliente('intruso@exemplo.pt');
+const anon = await cliente(null, { anonimo: true });
+const naoVer = await cliente('naoverificado@exemplo.pt', { verificado: false });
+
+// Configuração do acesso
+await caso('anónimo cria configuração', false, () => setDoc(acesso(anon.db), { admins: ['x'], emails: [] }));
+await caso('intruso cria configuração com outro administrador', false, () => setDoc(acesso(intr.db), { admins: ['admin@exemplo.pt'], emails: [] }));
+await caso('e-mail não verificado cria configuração', false, () => setDoc(acesso(naoVer.db), { admins: ['naoverificado@exemplo.pt'], emails: [] }));
+await caso('primeira conta torna-se administradora', true, () => setDoc(acesso(adm.db), { admins: ['admin@exemplo.pt'], emails: [] }));
+await caso('intruso lê configuração', false, () => getDoc(acesso(intr.db)));
+await caso('intruso acrescenta-se à lista', false, () => updateDoc(acesso(intr.db), { emails: ['intruso@exemplo.pt'] }));
+await caso('administrador autoriza colega', true, () => updateDoc(acesso(adm.db), { emails: ['colega@exemplo.pt'] }));
+await caso('colega (não administrador) altera lista', false, () => updateDoc(acesso(col.db), { emails: ['colega@exemplo.pt', 'intruso@exemplo.pt'] }));
+await caso('administrador deixa lista sem administradores', false, () => updateDoc(acesso(adm.db), { admins: [] }));
+await caso('administrador acrescenta campo estranho', false, () => updateDoc(acesso(adm.db), { outro: 1 }));
+await caso('administrador apaga configuração', false, () => deleteDoc(acesso(adm.db)));
+await caso('colega lê configuração', true, () => getDoc(acesso(col.db)));
+
+// Dias
+const D = '2026-12-01';
+await caso('colega cria dia válido', true, () => escrever(dia(col.db, D), { data: D, campos: { enf_3B: C(4, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('intruso lê dia', false, () => getDoc(dia(intr.db, D)));
+await caso('intruso escreve dia', false, () => escrever(dia(intr.db, D), { data: D, campos: { enf_3C: C(1, agora(), 'intruso@exemplo.pt') } }, { merge: true }));
+await caso('anónimo escreve dia', false, () => escrever(dia(anon.db, D), { data: D, campos: {} }, { merge: true }));
+await caso('colega lista dias (consulta por data)', true, () => getDocs(query(collection(col.db, 'servicos', 'mi', 'dias'), where('data', '>=', '2026-01-01'))));
+await caso('identificador de dia inválido', false, () => escrever(dia(col.db, 'lixo'), { data: 'lixo', campos: {} }));
+await caso('data diferente do identificador', false, () => escrever(dia(col.db, '2026-12-02'), { data: '2026-12-03', campos: {} }));
+await caso('chave de topo estranha', false, () => escrever(dia(col.db, D), { extra: 1 }, { merge: true }));
+await caso('campo desconhecido', false, () => escrever(dia(col.db, D), { campos: { enf_9Z: C(1, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('valor negativo', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(-1, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('valor acima de 999', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(1000, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('valor decimal', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(1.5, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('valor em texto', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C('3', agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('autoria falsa (por ≠ quem escreve)', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(2, agora(), 'admin@exemplo.pt') } }, { merge: true }));
+await caso('marca temporal 10 min no futuro', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(2, agora() + 600000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('marca temporal 4 min no futuro (tolerância)', true, () => escrever(dia(col.db, D), { campos: { enf_1A: C(2, agora() + 240000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('marca temporal em texto', false, () => escrever(dia(col.db, D), { campos: { enf_3C: C(2, new Date().toISOString(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('marca temporal mais antiga do que a existente', false, () => escrever(dia(adm.db, D), { campos: { enf_3B: C(9, agora() - 3600000, 'admin@exemplo.pt') } }, { merge: true }));
+await caso('administrador corrige campo do colega (mais recente)', true, () => escrever(dia(adm.db, D), { campos: { enf_3B: C(5, agora() + 1000, 'admin@exemplo.pt') } }, { merge: true }));
+await caso('apagar valor com v nulo', true, () => escrever(dia(col.db, D), { campos: { enf_3B: C(null, agora() + 2000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('remover campo do mapa', false, () => updateDoc(dia(col.db, D), { 'campos.enf_3B': deleteField() }));
+await caso('apagar documento do dia', false, () => deleteDoc(dia(adm.db, D)));
+await caso('substituir dia sem merge (perde campos)', false, () => escrever(dia(col.db, D), { data: D, campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt') } }));
+await caso('«alt» omite um campo alterado (validação contornada)', false, () => escrever(dia(col.db, D), { alt: ['enf_3C'], campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt'), enf_2B: C(-5, agora() + 3000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('«alt» com campo não alterado', false, () => escrever(dia(col.db, D), { alt: ['enf_3C', 'enf_1A'], campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('campo com chave a mais', false, () => escrever(dia(col.db, D), { campos: { enf_3C: { v: 1, ts: agora() + 3000, por: 'colega@exemplo.pt', x: 1 } } }, { merge: true }));
+{
+  // Escritas grandes: até 6 campos por escrita (limite de avaliação das regras); a aplicação divide os envios.
+  const todos = [];
+  for (const p of ['enf', 'ret', 'fda']) for (const e of ['3B', '3C', '1A', '1B', '1C', '1D', '2A', '2C', 'UCIMI', '2B', '2D', '2F']) todos.push(`${p}_${e}`);
+  for (const p of ['man', 'mret', 'mfda']) for (const a of ['A', 'B', 'C', 'D']) todos.push(`${p}_${a}`);
+  let ts = agora() + 5000;
+  const bloco = (lista, v, t) => Object.fromEntries(lista.map(k => [k, C(v, t, 'colega@exemplo.pt')]));
+  await caso('7 campos numa só escrita (acima do limite)', false, () => escrever(dia(col.db, '2026-12-04'), { data: '2026-12-04', campos: bloco(todos.slice(0, 7), 1, ts) }, { merge: true }));
+  for (let i = 0; i < 48; i += 6) {
+    await caso(`dia novo, campos ${i + 1}–${i + 6} (lote com histórico)`, true, () => {
+      const b = writeBatch(col.db);
+      const lista = todos.slice(i, i + 6);
+      b.set(dia(col.db, '2026-12-05'), comAlt({ data: '2026-12-05', campos: bloco(lista, 1, ts) }), { merge: true });
+      for (const k of lista) b.set(doc(collection(col.db, 'servicos', 'mi', 'historico')), { data: '2026-12-05', campo: k, v: 1, ts, por: 'colega@exemplo.pt' });
+      return b.commit();
+    });
+  }
+  ts += 10;
+  for (let i = 0; i < 48; i += 6) await caso(`reescrita dos campos ${i + 1}–${i + 6}`, true, () => escrever(dia(col.db, '2026-12-05'), { data: '2026-12-05', campos: bloco(todos.slice(i, i + 6), 3, ts) }, { merge: true }));
+  await caso('dia com 48 campos: alteração de 1 campo', true, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(0, ts + 10, 'admin@exemplo.pt') } }, { merge: true }));
+  await caso('dia com 48 campos: valor inválido num campo', false, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(-3, ts + 20, 'admin@exemplo.pt') } }, { merge: true }));
+}
+// Dia antigo com marcas temporais em texto (formato até à v1.4) pode ser corrigido.
+await caso('administrador cria dia no formato antigo? (texto recusado)', false, () => escrever(dia(adm.db, '2026-11-01'), { data: '2026-11-01', campos: { enf_3B: C(1, '2026-11-01T10:00:00Z', 'admin@exemplo.pt') } }));
+
+// Histórico
+const H = db => collection(db, 'servicos', 'mi', 'historico');
+await caso('colega acrescenta ao histórico', true, () => addDoc(H(col.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'colega@exemplo.pt' }));
+await caso('histórico com autoria falsa', false, () => addDoc(H(col.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'admin@exemplo.pt' }));
+await caso('histórico com campo desconhecido', false, () => addDoc(H(col.db), { data: D, campo: 'xx', v: 3, ts: agora(), por: 'colega@exemplo.pt' }));
+await caso('intruso acrescenta ao histórico', false, () => addDoc(H(intr.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'intruso@exemplo.pt' }));
+await caso('colega lê histórico do dia', true, () => getDocs(query(H(col.db), where('data', '==', D))));
+await caso('intruso lê histórico', false, () => getDocs(query(H(intr.db), where('data', '==', D))));
+{
+  const s = await getDocs(query(H(col.db), where('data', '==', D)));
+  const id = s.docs[0].id;
+  await caso('colega altera entrada do histórico', false, () => updateDoc(doc(H(col.db), id), { v: 0 }));
+  await caso('administrador apaga entrada do histórico', false, () => deleteDoc(doc(H(adm.db), id)));
+}
+// Lote atómico (dia + histórico), como faz a aplicação
+await caso('lote dia + histórico', true, () => {
+  const b = writeBatch(col.db); const ts = agora() + 20000;
+  b.set(dia(col.db, '2026-12-06'), comAlt({ data: '2026-12-06', campos: { enf_2F: C(7, ts, 'colega@exemplo.pt') } }), { merge: true });
+  b.set(doc(H(col.db)), { data: '2026-12-06', campo: 'enf_2F', v: 7, ts, por: 'colega@exemplo.pt' });
+  return b.commit();
+});
+// Revogação
+await caso('administrador retira colega', true, () => updateDoc(acesso(adm.db), { emails: [] }));
+await caso('colega revogado lê dia', false, () => getDoc(dia(col.db, D)));
+
+for (const c of [adm, col, intr, anon, naoVer]) { await terminate(c.db); await deleteApp(c.app); }
+const falhas = resultados.filter(r => !r[1]);
+console.log(`\n${resultados.length - falhas.length}/${resultados.length} casos conforme esperado.`);
+process.exit(falhas.length ? 1 : 0);

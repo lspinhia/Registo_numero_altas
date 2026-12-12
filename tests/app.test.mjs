@@ -1,0 +1,238 @@
+// Testes de ponta a ponta da aplicação (Playwright + emuladores do Firebase).
+// Uso: npm run emuladores (noutro terminal) e depois npm run test:app
+// Variáveis opcionais: CHROME=/caminho/para/chrome  SAIDA=/tmp/teste (capturas e ficheiros exportados)
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, devices } from 'playwright';
+
+const RAIZ = fileURLToPath(new URL('../', import.meta.url));
+const SAIDA = process.env.SAIDA || '/tmp/teste-altas';
+await mkdir(SAIDA, { recursive: true });
+const TIPOS = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.txt': 'text/plain' };
+const servidor = createServer(async (req, res) => {
+  const caminho = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') || 'index.html';
+  try { const corpo = await readFile(join(RAIZ, caminho)); res.writeHead(200, { 'content-type': TIPOS[extname(caminho)] || 'application/octet-stream' }); res.end(corpo); }
+  catch { res.writeHead(404); res.end(); }
+}).listen(0, 'localhost');
+await new Promise(r => servidor.once('listening', r));
+const URL_APP = `http://localhost:${servidor.address().port}/`;
+
+const exe = process.env.CHROME || ['/usr/bin/google-chrome', '/opt/pw-browsers/chromium'].find(existsSync);
+const browser = await chromium.launch(exe ? { executablePath: exe } : {});
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const resultados = [];
+function verifica(nome, cond, info = '') {
+  resultados.push([nome, !!cond]);
+  console.log(`${cond ? 'OK ' : 'FALHOU'} ${nome}${info !== '' ? ` — ${info}` : ''}`);
+}
+const erros = [];
+async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogio = 0 } = {}) {
+  const ctx = await browser.newContext({ ...dev, locale: 'pt-PT', acceptDownloads: true, serviceWorkers: 'block' });
+  const corpo = cfg ? `window.FIREBASE_CONFIG=${JSON.stringify(cfg)};` : 'window.FIREBASE_CONFIG=null;';
+  await ctx.route('**/firebase-config.js', r => r.fulfill({ body: corpo, contentType: 'application/javascript' }));
+  if (desvioRelogio) await ctx.addInitScript(d => { const n = Date.now; Date.now = () => n() + d; }, desvioRelogio);
+  const p = await ctx.newPage();
+  p.on('pageerror', e => erros.push(`${nome}: ${e}`));
+  p.on('console', m => { if (m.type() === 'error' && /Content Security Policy|Refused to/.test(m.text())) erros.push(`${nome} (CSP): ${m.text()}`); });
+  await p.goto(URL_APP + (cfg ? '?emulador=1' : ''));
+  await p.waitForSelector('.area');
+  return { ctx, p, nome };
+}
+const valor = (X, c, data) => X.p.evaluate(([c, data]) => { const [t, id] = c.split(':'); const r = dados.get(data || estado.data); return r?.[t]?.[id] ?? null; }, [c, data]);
+const preencher = async (X, c, v) => { await X.p.fill(`input[data-campo="${c}"]`, String(v)); await X.p.evaluate(() => document.activeElement.blur()); };
+const dialogo = X => X.p.evaluate(() => { const d = document.getElementById('modal'); return d.open ? d.innerText.replace(/\s+/g, ' ') : null; });
+const responder = async (X, sim = true) => { await X.p.click(`#modal [data-r="${sim ? 1 : 0}"]`); await espera(300); };
+async function descarregar(X, seletor, nome) {
+  const [d] = await Promise.all([X.p.waitForEvent('download'), X.p.click(seletor)]);
+  const destino = join(SAIDA, nome); await d.saveAs(destino); return destino;
+}
+
+/* ===================== 1. Modo local (sem Firebase) ===================== */
+{
+  const L = await pagina('local');
+  verifica('áreas recolhidas por defeito', await L.p.isHidden('#corpo-A'));
+  await L.p.click('[data-desenrolar="A"] .area-botao');
+  verifica('expandir área com o botão do título', await L.p.isVisible('#corpo-A'));
+  verifica('aria-expanded atualizado', (await L.p.getAttribute('[data-desenrolar="A"] .area-botao', 'aria-expanded')) === 'true');
+  await L.p.keyboard.press('Enter'); // foco no botão: recolhe por teclado
+  verifica('recolher por teclado (Enter)', await L.p.isHidden('#corpo-A'));
+  await L.p.evaluate(() => { AREAS.forEach(a => estado.areasAbertas.add(a.id)); render(); });
+  await preencher(L, 'enf:3B', 3); await preencher(L, 'ret:3B', 1); await preencher(L, 'fda:3B', 2);
+  await preencher(L, 'enf:3C', 2);
+  verifica('total do Serviço com dados parciais', (await L.p.textContent('#resumoTotal')) === '5');
+  verifica('resumo indica registo incompleto', /incompleto/i.test(await L.p.textContent('#resumoSub')));
+  verifica('calendário assinala dia incompleto', await L.p.evaluate(() => document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
+  // dia completo: as restantes áreas
+  for (const id of ['1A', '1B', '1C', '1D', '2A', '2C', 'UCIMI', '2B', '2D', '2F']) await preencher(L, `enf:${id}`, 1);
+  verifica('dia completo deixa de estar assinalado', await L.p.evaluate(() => !document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
+  // soma incompleta versus divergência (B14)
+  await L.p.check('input[data-manual-toggle="B"]', { force: true });
+  await preencher(L, 'man:B', 9);
+  verifica('divergência verdadeira assinalada', !(await L.p.isHidden('[data-aviso-mini="B"]')));
+  await preencher(L, 'enf:1A', '');
+  verifica('soma incompleta não é divergência', await L.p.isHidden('[data-aviso-mini="B"]'), await L.p.textContent('[data-origem-area="B"]'));
+  // Dia sem altas (M7): todos os indicadores a 0, com confirmação
+  await L.p.click('[data-acao="sem-altas"]');
+  verifica('«Dia sem altas» pede confirmação quando há valores', /Dia sem altas/.test(await dialogo(L) || ''));
+  await responder(L, true);
+  verifica('«Dia sem altas» põe a 0 as altas, retidas e fora de área', (await valor(L, 'enf:3B')) === 0 && (await valor(L, 'ret:3B')) === 0 && (await valor(L, 'fda:2F')) === 0 && (await valor(L, 'man:B')) === null);
+  // Data futura (B12)
+  await L.p.click('[data-acao="dia-seg"]');
+  await L.p.fill('input[data-campo="enf:3B"]', '4');
+  verifica('data futura pede confirmação', /Data futura/.test(await dialogo(L) || ''));
+  await responder(L, false);
+  verifica('recusar data futura não grava', (await valor(L, 'enf:3B')) === null);
+  await L.p.click('[data-acao="hoje"]');
+  // Mudança de dia (M3)
+  const mudou = await L.p.evaluate(() => { const antes = hoje; hoje = somaDias(hoje, -1); verificarMudancaDia(); return hoje !== antes ? 'não' : 'sim'; });
+  verifica('mudança de dia detetada', mudou === 'sim');
+  // Histórico de 20 dias para vistas e exportações
+  await L.p.evaluate(() => {
+    for (let i = 1; i < 20; i++) editar(somaDias(hojeIso(), -i), r => { ORDEM_ENF.forEach((id, k) => { if (i % 4 === 0 && k > 6) return; r.enf[id] = (i + k) % 5; r.ret[id] = i % 2; r.fda[id] = (i + 1) % 3; }); }, true);
+  });
+  await L.p.click('[data-tab="totais"]'); await L.p.click('[data-seg="mes"]');
+  await L.p.screenshot({ path: join(SAIDA, 'mes.png'), fullPage: true });
+  verifica('vista mensal com área e enfermaria', (await L.p.locator('.tit-seccao', { hasText: 'Por área no mês' }).count()) === 1);
+  verifica('vista mensal marca dias incompletos', (await L.p.locator('.marca-inc').count()) > 0);
+  verifica('segmentado com aria-pressed', (await L.p.getAttribute('[data-seg="mes"]', 'aria-pressed')) === 'true');
+  // Média por coluna = soma ÷ dias com valor (M4)
+  const medias = await L.p.evaluate(() => {
+    const t = construirTabela({ ...estado.exp, de: somaDias(hojeIso(), -19), ate: hojeIso(), vazios: false }, 'alt');
+    const i = t.colunas.findIndex(c => c.tipo === 'enf' && c.id === '2F');
+    const vals = t.linhas.map(l => l.valores[i]).filter(v => v !== null);
+    return [t.medias[i], Math.round(vals.reduce((a, b) => a + b, 0) / vals.length * 10) / 10];
+  });
+  verifica('média por coluna usa só dias com valor', medias[0] === medias[1], medias.join(' = '));
+  // Exportações
+  await L.p.click('[data-tab="exportar"]');
+  await L.p.click('[data-atalho="2"]'); // este mês
+  await L.p.evaluate(() => { estado.exp.de = somaDias(hojeIso(), -19); estado.exp.ate = hojeIso(); render(); });
+  const csv = await readFile(await descarregar(L, '[data-exportar="csv"]', 'altas.csv'), 'utf8');
+  verifica('CSV com coluna «Estado do registo»', csv.split('\r\n')[0].includes('Estado do registo'));
+  verifica('CSV assinala incompletos', /Incompleto \(\d\/4 áreas\)/.test(csv));
+  await descarregar(L, '[data-exportar="xlsx"]', 'altas.xlsx');
+  const pdf = await readFile(await descarregar(L, '[data-exportar="pdf"]', 'altas.pdf'));
+  verifica('PDF gerado', pdf.subarray(0, 4).toString() === '%PDF' && pdf.length > 5000, `${pdf.length} bytes`);
+  const xlsxVazios = await L.p.evaluate(async () => {
+    const b = await gerarXLSX(estado.exp, construirTabelas(estado.exp));
+    const wb = XLSX.read(await b.arrayBuffer(), { type: 'array' });
+    const ws = wb.Sheets.Altas; const ref = XLSX.utils.decode_range(ws['!ref']);
+    let textoVazio = 0;
+    for (let r = 1; r <= ref.e.r; r++) for (let c = 3; c <= ref.e.c; c++) { const cel = ws[XLSX.utils.encode_cell({ r, c })]; if (cel && cel.t === 's' && cel.v === '') textoVazio++; }
+    return textoVazio;
+  });
+  verifica('XLSX sem células de texto vazio (B3)', xlsxVazios === 0);
+  await L.p.check('[data-exp="excluirIncompletos"]', { force: true });
+  verifica('opção «Excluir dias com registo incompleto»', /incompletos? excluídos?/.test(await L.p.textContent('.cartao p.info >> nth=4').catch(() => '')) || /excluíd/.test(await L.p.textContent('main')));
+  await L.p.evaluate(() => { estado.exp.de = '2015-01-01'; render(); });
+  verifica('período superior a cinco anos recusado', /cinco anos/.test(await L.p.textContent('main')));
+  await L.p.evaluate(() => { estado.exp.de = somaDias(hojeIso(), -19); render(); });
+  // Cópia de segurança (formato 2, com marcas temporais)
+  const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
+  verifica('cópia de segurança no formato 2 com meta', copia.formato === 2 && copia.dias.every(d => d.meta && d.meta.ts));
+  verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
+  await L.p.click('[data-tema-opcao="escuro"]');
+  await L.p.click('[data-tab="registo"]');
+  await L.p.screenshot({ path: join(SAIDA, 'registo-escuro.png'), fullPage: true });
+  await L.ctx.close();
+}
+
+/* ===================== 2. Registo partilhado (emuladores) ===================== */
+const PROJ = 'demo-altas';
+const emuladores = await fetch(`http://127.0.0.1:8080/`).then(() => true).catch(() => false);
+if (!emuladores) {
+  console.log('\nEmuladores do Firebase não encontrados (127.0.0.1:8080): parte partilhada não executada.');
+} else {
+  await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJ}/accounts`, { method: 'DELETE' });
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${PROJ}/databases/(default)/documents`, { method: 'DELETE' });
+  const cfg = { apiKey: 'demo-key', authDomain: `${PROJ}.firebaseapp.com`, projectId: PROJ, appId: '1:1:web:1' };
+  const entrar = async (X, email) => { await X.p.waitForFunction(() => window.__entrarTeste); await X.p.evaluate(e => window.__entrarTeste(e), email); await espera(2500); };
+  const acesso = X => X.p.evaluate(() => Sync.acesso);
+  const abrirAreas = X => X.p.evaluate(() => { AREAS.forEach(a => estado.areasAbertas.add(a.id)); render(); });
+
+  const A = await pagina('admin', { cfg });
+  const B = await pagina('colega', { cfg, dev: { viewport: { width: 1200, height: 900 } } });
+  const C = await pagina('intruso', { cfg });
+  await abrirAreas(A); await abrirAreas(B);
+  await preencher(A, 'enf:3B', 4);
+  await entrar(A, 'admin@exemplo.pt');
+  verifica('sem configuração de acesso', (await acesso(A)) === 'sem-config');
+  await A.p.click('[data-tab="exportar"]'); await A.p.click('[data-acao="sync-admin"]'); await espera(2500);
+  verifica('alterações sem sessão: pergunta se envia (M2)', /sem sessão/.test(await dialogo(A) || ''));
+  await responder(A, true); await espera(2000);
+  verifica('primeira conta fica administradora', (await A.p.evaluate(() => Sync.admin)) === true);
+  await entrar(C, 'intruso@exemplo.pt');
+  verifica('intruso sem acesso', (await acesso(C)) === 'sem-acesso');
+  await entrar(B, 'colega@exemplo.pt');
+  await A.p.fill('[data-form="add-emails"] input', 'Colega@Exemplo.pt'); await A.p.click('[data-form="add-emails"] button'); await espera(1500);
+  await B.p.click('[data-tab="exportar"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
+  await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
+  await abrirAreas(A); await abrirAreas(B);
+  verifica('colega autorizado recebe os dados', (await acesso(B)) === 'autorizado' && (await valor(B, 'enf:3B')) === 4);
+  await Promise.all([preencher(A, 'enf:1A', 2), preencher(B, 'enf:2B', 3)]); await espera(2500);
+  verifica('edições simultâneas em campos diferentes', (await valor(A, 'enf:2B')) === 3 && (await valor(B, 'enf:1A')) === 2);
+  await preencher(A, 'enf:3C', 1); await espera(300); await preencher(B, 'enf:3C', 5); await espera(2500);
+  verifica('mesmo campo: prevalece a edição mais recente', (await valor(A, 'enf:3C')) === 5);
+  // Foco preservado durante atualização remota (B2)
+  await A.p.focus('input[data-campo="fda:1B"]'); await A.p.keyboard.type('7');
+  await preencher(B, 'enf:2D', 6); await espera(2500);
+  const focoA = await A.p.evaluate(() => [document.activeElement?.dataset?.campo, document.activeElement?.value, document.querySelector('input[data-campo="enf:2D"]').value]);
+  verifica('foco e valor mantidos com atualização remota; outros campos atualizados', focoA[0] === 'fda:1B' && focoA[1] === '7' && focoA[2] === '6', focoA.join(' | '));
+  await A.p.evaluate(() => document.activeElement.blur());
+  // Dia sem altas (36 campos → vários lotes de 6)
+  await A.p.click('[data-acao="sem-altas"]'); await responder(A, true); await espera(4000);
+  const zeros = await B.p.evaluate(() => { const r = dados.get(estado.data); return ['enf', 'ret', 'fda'].every(p => ORDEM_ENF.every(id => r[p][id] === 0)); });
+  verifica('«Dia sem altas» sincronizado (36 campos em lotes)', zeros);
+  // Histórico do dia (S1)
+  await B.p.click('[data-acao="historico-dia"]'); await espera(1500);
+  const hist = await dialogo(B) || '';
+  verifica('histórico do dia mostra alterações e autores', /Histórico/.test(hist) && /admin/.test(hist) && /colega/.test(hist));
+  await responder(B, true);
+  // Relógio atrasado 10 min (A1): a edição mais recente continua a prevalecer
+  const D = await pagina('colega-relogio-atrasado', { cfg, desvioRelogio: -10 * 60000 });
+  await entrar(D, 'colega@exemplo.pt'); await abrirAreas(D); await espera(1500);
+  await preencher(A, 'enf:1C', 2); await espera(2000);
+  await preencher(D, 'enf:1C', 8); await espera(3000);
+  verifica('relógio atrasado: edição posterior prevalece (relógio lógico)', (await valor(A, 'enf:1C')) === 8 && (await valor(B, 'enf:1C')) === 8);
+  // Relógio adiantado 10 min: o servidor recusa e o utilizador é avisado
+  const E = await pagina('colega-relogio-adiantado', { cfg, desvioRelogio: 10 * 60000 });
+  await entrar(E, 'colega@exemplo.pt'); await abrirAreas(E); await espera(1500);
+  await preencher(E, 'enf:2A', 9); await espera(9000);
+  verifica('relógio adiantado: escrita recusada e aviso ao utilizador', /relógio|data e a hora/.test(await E.p.evaluate(() => Sync.erro || '')) && (await valor(B, 'enf:2A')) !== 9);
+  await D.ctx.close(); await E.ctx.close();
+  // Importação de cópia (C1): valores antigos não substituem os atuais
+  const dataHoje = await A.p.evaluate(() => estado.data);
+  const antigo = Date.now() - 86400000;
+  const copia = { app: 'registo-altas-mi', formato: 2, versao: 'teste', dias: [
+    { data: dataHoje, enf: { '3C': 99 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_3C: antigo }, por: {} } },
+    { data: '2026-01-15', enf: { '2F': 11 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_2F: antigo }, por: {} } },
+  ] };
+  await A.p.click('[data-tab="exportar"]');
+  await A.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
+  await espera(2500);
+  const txtImp = await dialogo(A) || '';
+  verifica('importação compara por campo (1 valor novo, 1 ignorado)', /1 valor mais recente/.test(txtImp) && /1 valor mais antigo/.test(txtImp), txtImp.slice(0, 140));
+  if (txtImp) await responder(A, true);
+  await espera(3000);
+  verifica('importação não substitui valor mais recente', (await valor(B, 'enf:3C', dataHoje)) !== 99);
+  await B.p.evaluate(() => Sync.garantirPeriodo('2026-01-01', '2026-01-31')); await espera(1000);
+  verifica('valor importado sincronizado (mês antigo obtido a pedido)', (await valor(B, 'enf:2F', '2026-01-15')) === 11);
+  // Colega não pode importar
+  await B.p.click('[data-tab="exportar"]');
+  await B.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
+  await espera(800);
+  verifica('só administradores importam no modo partilhado', /só os administradores/.test(await B.p.textContent('#toast')));
+  // Revogação
+  await A.p.click('[data-remover="emails"][data-email="colega@exemplo.pt"]'); await responder(A, true); await espera(3000);
+  verifica('acesso retirado ao colega', (await acesso(B)) === 'sem-acesso');
+  await A.p.screenshot({ path: join(SAIDA, 'partilha-admin.png'), fullPage: true });
+}
+
+verifica('sem erros de página nem violações de CSP', erros.length === 0, erros.join(' || '));
+await browser.close(); servidor.close();
+const falhas = resultados.filter(r => !r[1]);
+console.log(`\n${resultados.length - falhas.length}/${resultados.length} verificações cumpridas.`);
+process.exit(falhas.length ? 1 : 0);

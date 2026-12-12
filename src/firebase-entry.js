@@ -1,10 +1,12 @@
-// Ponto de entrada do pacote Firebase usado pela app (gerado com esbuild para lib/firebase-bundle.js).
+// Ponto de entrada do pacote Firebase usado pela app.
+// Gerado com `npm run build:firebase` para lib/firebase-bundle.js (avisos de licença em lib/firebase-bundle.js.LEGAL.txt).
 export { initializeApp } from 'firebase/app';
 export {
-  getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult,
-  signInWithCredential, signOut, connectAuthEmulator,
+  getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithCredential, signOut, connectAuthEmulator,
 } from 'firebase/auth';
 export {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc,
-  writeBatch, onSnapshot, connectFirestoreEmulator,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, getDocs,
+  query, where, writeBatch, onSnapshot, connectFirestoreEmulator, arrayUnion, arrayRemove,
+  terminate, clearIndexedDbPersistence,
 } from 'firebase/firestore';
+export { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';

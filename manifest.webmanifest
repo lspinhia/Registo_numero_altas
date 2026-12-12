@@ -3,10 +3,11 @@
   "short_name": "Altas MI",
   "description": "Registo diário de altas do Serviço de Medicina Interna, por área e por enfermaria.",
   "lang": "pt-PT",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#eef3f5",
   "theme_color": "#0b4f5c",
   "icons": [
