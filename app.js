@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.3.2';
+const VERSAO = '1.4.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -570,6 +570,10 @@ function vistaExportar() {
         ${[['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
       </div>
       <p class="info">«Automático» segue a definição do telemóvel ou do computador. O botão no cabeçalho alterna rapidamente entre claro e escuro.</p>
+      <p class="info" style="margin-bottom:6px;font-weight:600">Cor</p>
+      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[['petroleo', 'Azul petróleo'], ['cinzento', 'Cinzento']].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      </div>
     </section>
     <h2 class="tit-seccao">Cópia de segurança</h2>
     <section class="cartao">
@@ -1359,7 +1363,7 @@ document.addEventListener('click', async e => {
     des.setAttribute('aria-expanded', abrir);
     return;
   }
-  const el = e.target.closest('[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
+  const el = e.target.closest('[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
   if (!el || el.closest('.modal')) return;
 
   if (el.dataset.tab) { estado.tab = el.dataset.tab; render(false); return; }
@@ -1387,6 +1391,7 @@ document.addEventListener('click', async e => {
     else { f.areas.add(a.id); a.enf.forEach(([id]) => f.enf.add(id)); }
     render(); return;
   }
+  if (el.dataset.paletaOpcao) { definirPaleta(el.dataset.paletaOpcao); return; }
   if (el.dataset.temaOpcao) { definirTema(el.dataset.temaOpcao); return; }
   if (el.dataset.toggleInd) { const k = el.dataset.toggleInd; estado.exp.ind.has(k) ? estado.exp.ind.delete(k) : estado.exp.ind.add(k); render(); return; }
   if (el.dataset.toggleEnf) { const f = estado.exp; const id = el.dataset.toggleEnf; f.enf.has(id) ? f.enf.delete(id) : f.enf.add(id); render(); return; }
@@ -1511,11 +1516,15 @@ const SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy=
 const SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
 const mqEscuro = matchMedia('(prefers-color-scheme: dark)');
 function preferenciaTema() { return localStorage.getItem('tema') || 'auto'; }
+function preferenciaPaleta() { return localStorage.getItem('paleta') || 'petroleo'; }
+function definirPaleta(p) { localStorage.setItem('paleta', p); aplicarTema(); if (estado.tab === 'exportar') render(); }
 function aplicarTema() {
   const t = preferenciaTema();
   const escuro = t === 'escuro' || (t === 'auto' && mqEscuro.matches);
+  const cinzento = preferenciaPaleta() === 'cinzento';
   document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
-  document.querySelector('meta[name="theme-color"]').setAttribute('content', escuro ? '#0b2a31' : '#0b4f5c');
+  document.documentElement.setAttribute('data-paleta', cinzento ? 'cinzento' : 'petroleo');
+  document.querySelector('meta[name="theme-color"]').setAttribute('content', cinzento ? (escuro ? '#26282b' : '#2f343b') : (escuro ? '#0b2a31' : '#0b4f5c'));
   const b = document.getElementById('btnTema');
   b.innerHTML = escuro ? SVG_SOL : SVG_LUA;
   b.title = escuro ? 'Mudar para tema claro' : 'Mudar para tema escuro';

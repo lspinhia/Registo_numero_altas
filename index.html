@@ -15,6 +15,7 @@
       var t = localStorage.getItem('tema') || 'auto';
       var escuro = t === 'escuro' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+      document.documentElement.setAttribute('data-paleta', localStorage.getItem('paleta') || 'petroleo');
     })();
   </script>
   <link rel="stylesheet" href="app.css">
