@@ -378,3 +378,5 @@ table.tab { width: 100%; border-collapse: collapse; font-size: .9rem; font-varia
 .area-cab:focus-within { outline: 2px solid var(--primaria-2); outline-offset: 2px; border-radius: 12px; }
 .privacidade { font-size: .8rem; color: var(--suave); }
 .privacidade summary { cursor: pointer; font-weight: 600; color: var(--texto); }
+/* Campos com foco nunca ficam escondidos sob o cabeçalho fixo nem sob a barra de navegação (WCAG 2.4.11) */
+html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + env(safe-area-inset-bottom) + 16px); }
