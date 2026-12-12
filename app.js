@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.4.0';
+const VERSAO = '1.4.1';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -1572,6 +1572,20 @@ document.getElementById('btnInstalar').addEventListener('click', async () => {
   render(false);
   Sync.iniciar();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker não registado', err));
+    // Quando uma nova versão fica ativa, recarrega a página uma vez para a aplicar.
+    const tinhaControlador = !!navigator.serviceWorker.controller;
+    let recarregado = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!tinhaControlador || recarregado) return;
+      recarregado = true;
+      toast('Nova versão instalada');
+      setTimeout(() => location.reload(), 600);
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(reg => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      })
+      .catch(err => console.warn('Service worker não registado', err));
   }
 })();
