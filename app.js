@@ -5,7 +5,7 @@
  * neste dispositivo (IndexedDB) e consistem apenas em contagens diárias.
  */
 
-const VERSAO = '1.0.0';
+const VERSAO = '1.1.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -142,9 +142,11 @@ function editar(data, fn) {
   if (registoVazio(rec)) {
     dados.delete(data);
     BD.apagar(data).catch(erroGravacao);
+    Sync.enviar([{ data, apagado: true, atualizado: rec.atualizado }]);
   } else {
     dados.set(data, rec);
     BD.gravar(rec).catch(erroGravacao);
+    Sync.enviar([rec]);
   }
   toast('Guardado');
 }
@@ -489,21 +491,22 @@ function vistaExportar() {
         <button class="btn" data-exportar="pdf">PDF<small>relatório</small></button>
       </div>
     </section>
+    ${blocoSincronizacao()}
     <h2 class="tit-seccao">Cópia de segurança</h2>
     <section class="cartao">
-      <p class="info" style="margin-top:0">Os dados ficam guardados apenas neste telemóvel. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro aparelho ou após reinstalar a app.</p>
+      <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste aparelho. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro aparelho ou após reinstalar a app.'}</p>
       <div class="botoes-linha">
         <button class="btn sec" data-acao="backup-exp">Exportar cópia</button>
         <label class="btn sec">Importar cópia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>
       </div>
-      <p class="info">${dados.size} dias registados no total.</p>
+      <p class="info">${dados.size === 1 ? '1 dia registado' : `${dados.size} dias registados`} no total.</p>
     </section>
     <section class="cartao">
       <h2 class="tit">Apagar todos os dados</h2>
       <p class="info" style="margin-top:0">Elimina definitivamente todos os registos deste dispositivo.</p>
       <button class="btn perigo" data-acao="apagar-tudo">Apagar todos os dados</button>
     </section>
-    <p class="rodape">Registo de Altas · versão ${VERSAO}<br>Sem dados de doentes: apenas contagens diárias, guardadas localmente.</p>`;
+    <p class="rodape">Registo de Altas · versão ${VERSAO}<br>Sem dados de doentes: apenas contagens diárias${Sync.user ? ', guardadas no aparelho e sincronizadas na conta indicada' : ', guardadas no aparelho'}.</p>`;
 }
 
 /* ---------- Construção dos dados exportados ---------- */
@@ -852,19 +855,239 @@ async function importarCopia(file) {
   if (!ok) return;
   await BD.gravarVarios(recs);
   recs.forEach(r => dados.set(r.data, r));
+  Sync.enviar(recs);
   toast(`${recs.length} dias importados`);
   render();
 }
 
+/* ---------- Sincronização entre dispositivos (Firebase / Firestore) ----------
+ * Modelo: utilizadores/{uid}/dias/{AAAA-MM-DD} = { data, enf, man, atualizado } ou
+ * { data, apagado: true, atualizado } (marca de apagamento, para propagar eliminações).
+ * Em caso de conflito prevalece a alteração mais recente de cada dia (campo «atualizado»).
+ * O Firestore guarda localmente as escritas feitas sem rede e envia-as quando houver ligação.
+ */
+const Sync = {
+  disponivel: false,
+  pronto: false,
+  fb: null, auth: null, db: null,
+  user: null,
+  estado: 'desligado', // desligado | a-ligar | sincronizado | pendente | sem-rede | erro
+  erro: '',
+  cancelar: null,
+  primeiraSincronizacao: true,
+  ultimaSinc: null,
+
+  async iniciar() {
+    if (!window.FIREBASE_CONFIG) return;
+    this.disponivel = true;
+    atualizarIndicadorNuvem();
+    try {
+      await carregarScript('lib/firebase-bundle.js');
+      const F = this.fb = window.FB;
+      const appFb = F.initializeApp(window.FIREBASE_CONFIG);
+      this.auth = F.getAuth(appFb);
+      this.auth.languageCode = 'pt';
+      this.db = F.initializeFirestore(appFb, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
+      const q = new URLSearchParams(location.search);
+      if (location.hostname === 'localhost' && q.has('emulador')) {
+        F.connectAuthEmulator(this.auth, 'http://localhost:9099', { disableWarnings: true });
+        F.connectFirestoreEmulator(this.db, 'localhost', 8080);
+      }
+      F.getRedirectResult(this.auth).catch(e => this.falha(e));
+      F.onAuthStateChanged(this.auth, u => {
+        this.user = u;
+        if (u) this.ligar(); else this.desligar();
+        this.pronto = true;
+        if (estado.tab === 'exportar') render(); else atualizarIndicadorNuvem();
+      });
+    } catch (e) { this.falha(e); }
+  },
+
+  ligar() {
+    const F = this.fb;
+    this.desligar(false);
+    this.estado = 'a-ligar';
+    this.primeiraSincronizacao = true;
+    const col = F.collection(this.db, 'utilizadores', this.user.uid, 'dias');
+    this.cancelar = F.onSnapshot(col, { includeMetadataChanges: true }, snap => {
+      let mudou = false;
+      snap.docChanges().forEach(ch => { if (ch.type !== 'removed' && this.aplicarRemoto(ch.doc.data())) mudou = true; });
+      if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
+        this.primeiraSincronizacao = false;
+        this.enviarLocaisEmFalta(snap);
+      }
+      this.estado = !navigator.onLine ? 'sem-rede' : snap.metadata.hasPendingWrites ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
+      if (this.estado === 'sincronizado') this.ultimaSinc = new Date();
+      this.erro = '';
+      if (mudou) renderRemoto(); else atualizarIndicadorNuvem();
+    }, e => this.falha(e));
+  },
+
+  desligar(redefinir = true) {
+    if (this.cancelar) { this.cancelar(); this.cancelar = null; }
+    if (redefinir) this.estado = 'desligado';
+  },
+
+  aplicarRemoto(r) {
+    if (!r || typeof r.data !== 'string' || typeof r.atualizado !== 'string') return false;
+    const local = dados.get(r.data);
+    const tsLocal = local?.atualizado || '';
+    if (r.apagado) {
+      if (local && tsLocal <= r.atualizado) { dados.delete(r.data); BD.apagar(r.data).catch(erroGravacao); return true; }
+      return false;
+    }
+    if (local && tsLocal >= r.atualizado) return false;
+    const rec = sanear(r);
+    if (!rec) return false;
+    rec.atualizado = r.atualizado;
+    dados.set(rec.data, rec);
+    BD.gravar(rec).catch(erroGravacao);
+    return true;
+  },
+
+  // Na primeira ligação, envia os registos locais que a nuvem não tem ou tem numa versão mais antiga.
+  enviarLocaisEmFalta(snap) {
+    const remoto = new Map();
+    snap.forEach(d => { const r = d.data(); remoto.set(r.data, r.atualizado || ''); });
+    const enviar = [...dados.values()].filter(rec => !remoto.has(rec.data) || remoto.get(rec.data) < rec.atualizado);
+    if (enviar.length) this.enviar(enviar);
+  },
+
+  enviar(recs) {
+    if (!this.user || !this.db || !recs.length) return;
+    const F = this.fb;
+    const limpar = r => r.apagado
+      ? { data: r.data, apagado: true, atualizado: r.atualizado }
+      : { data: r.data, enf: { ...r.enf }, man: { ...r.man }, atualizado: r.atualizado };
+    for (let i = 0; i < recs.length; i += 400) { // limite de 500 operações por lote
+      const lote = F.writeBatch(this.db);
+      recs.slice(i, i + 400).forEach(r => lote.set(F.doc(this.db, 'utilizadores', this.user.uid, 'dias', r.data), limpar(r)));
+      lote.commit().catch(e => this.falha(e));
+    }
+    this.estado = navigator.onLine ? 'pendente' : 'sem-rede';
+    atualizarIndicadorNuvem();
+  },
+
+  async entrarGoogle() {
+    const F = this.fb;
+    const prov = new F.GoogleAuthProvider();
+    prov.setCustomParameters({ prompt: 'select_account' });
+    try { await F.signInWithPopup(this.auth, prov); }
+    catch (e) {
+      if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) {
+        await F.signInWithRedirect(this.auth, prov).catch(err => this.falha(err));
+      } else if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') this.falha(e);
+    }
+  },
+
+  async entrarEmail(email, senha, criar) {
+    const F = this.fb;
+    try {
+      if (criar) await F.createUserWithEmailAndPassword(this.auth, email, senha);
+      else await F.signInWithEmailAndPassword(this.auth, email, senha);
+      return true;
+    } catch (e) { this.falha(e); return false; }
+  },
+
+  async recuperarSenha(email) {
+    try { await this.fb.sendPasswordResetEmail(this.auth, email); toast('Enviámos uma mensagem para redefinir a palavra-passe'); }
+    catch (e) { this.falha(e); }
+  },
+
+  async sair() { this.desligar(); await this.fb.signOut(this.auth); },
+
+  falha(e) {
+    console.error(e);
+    const msgs = {
+      'auth/invalid-credential': 'E-mail ou palavra-passe incorretos.',
+      'auth/wrong-password': 'E-mail ou palavra-passe incorretos.',
+      'auth/user-not-found': 'Não existe conta com este e-mail.',
+      'auth/email-already-in-use': 'Já existe uma conta com este e-mail.',
+      'auth/weak-password': 'A palavra-passe deve ter pelo menos 6 caracteres.',
+      'auth/invalid-email': 'E-mail inválido.',
+      'auth/network-request-failed': 'Sem ligação à rede.',
+      'auth/unauthorized-domain': 'Este endereço não está autorizado no projeto Firebase.',
+      'auth/too-many-requests': 'Demasiadas tentativas. Tente mais tarde.',
+      'permission-denied': 'Acesso recusado pelas regras de segurança do Firestore.',
+    };
+    this.erro = msgs[e && e.code] || `Erro de sincronização${e && e.code ? ` (${e.code})` : ''}.`;
+    if (e && e.code === 'permission-denied') this.estado = 'erro';
+    toast(this.erro);
+    if (estado.tab === 'exportar') render(); else atualizarIndicadorNuvem();
+  },
+};
+
+window.addEventListener('offline', () => { if (Sync.user) { Sync.estado = 'sem-rede'; atualizarIndicadorNuvem(); } });
+window.addEventListener('online', () => { if (Sync.user && Sync.estado === 'sem-rede') { Sync.estado = 'pendente'; atualizarIndicadorNuvem(); } });
+
+const ROTULOS_SYNC = {
+  'desligado': ['Sem sessão iniciada', 'off'],
+  'a-ligar': ['A ligar…', 'pend'],
+  'sincronizado': ['Sincronizado', 'ok'],
+  'pendente': ['A enviar alterações…', 'pend'],
+  'sem-rede': ['Sem rede · as alterações serão enviadas quando houver ligação', 'off'],
+  'erro': ['Erro de sincronização', 'erro'],
+};
+
+function atualizarIndicadorNuvem() {
+  const b = document.getElementById('btnNuvem');
+  if (!b) return;
+  b.hidden = !Sync.disponivel;
+  if (!Sync.disponivel) return;
+  const [rot, cls] = ROTULOS_SYNC[Sync.user ? Sync.estado : 'desligado'];
+  b.className = `btn-nuvem ${cls}`;
+  b.title = rot;
+  b.setAttribute('aria-label', `Sincronização: ${rot}`);
+  const el = document.getElementById('estadoSync');
+  if (el) { el.textContent = rot; el.parentElement.className = `estado-sync ${cls}`; }
+}
+
+function blocoSincronizacao() {
+  if (!Sync.disponivel) return '';
+  const [rot, cls] = ROTULOS_SYNC[Sync.user ? Sync.estado : 'desligado'];
+  let corpo;
+  if (!Sync.pronto) corpo = '<p class="info">A preparar a sincronização…</p>';
+  else if (Sync.user) {
+    corpo = `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.user.email || Sync.user.displayName || 'utilizador')}</b>. Os registos são sincronizados automaticamente com os outros dispositivos onde inicie sessão com a mesma conta.</p>
+      <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
+      ${Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : ''}
+      <div class="botoes-linha"><button class="btn sec" data-acao="sync-sair">Terminar sessão</button></div>`;
+  } else {
+    corpo = `<p class="info" style="margin-top:0">Inicie sessão para guardar os registos na nuvem e aceder-lhes noutros dispositivos (telemóvel ou computador). Sem sessão, os dados ficam apenas neste aparelho.</p>
+      ${Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : ''}
+      <div class="botoes-linha"><button class="btn" data-acao="sync-google">Entrar com Google</button></div>
+      <form class="form-email" data-form="sync-email" autocomplete="on">
+        <p class="info">Ou com e-mail e palavra-passe:</p>
+        <label class="campo">E-mail<input type="email" name="email" autocomplete="username" required></label>
+        <label class="campo">Palavra-passe<input type="password" name="senha" autocomplete="current-password" minlength="6" required></label>
+        <div class="botoes-linha">
+          <button class="btn sec" type="submit" name="modo" value="entrar">Entrar</button>
+          <button class="btn sec" type="submit" name="modo" value="criar">Criar conta</button>
+        </div>
+        <button class="link" type="button" data-acao="sync-recuperar">Esqueci-me da palavra-passe</button>
+      </form>`;
+  }
+  return `<h2 class="tit-seccao" id="seccaoSync">Sincronização</h2><section class="cartao">${corpo}</section>`;
+}
+
 /* ---------- Renderização ---------- */
 const app = document.getElementById('app');
+let renderPendente = false;
 function render(manterScroll = true) {
+  renderPendente = false;
   const y = window.scrollY;
   document.querySelectorAll('.nav [data-tab]').forEach(b => b.classList.toggle('ativo', b.dataset.tab === estado.tab));
   app.innerHTML = estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : vistaExportar();
   if (estado.tab === 'registo') atualizarResumo();
+  atualizarIndicadorNuvem();
   window.scrollTo(0, manterScroll ? y : 0);
 }
+// Atualizações vindas de outro dispositivo: adia a renderização enquanto se escreve num campo.
+function renderRemoto() {
+  if (document.activeElement && document.activeElement.matches('input')) { renderPendente = true; return; }
+  render();
+}
+document.addEventListener('focusout', () => { setTimeout(() => { if (renderPendente && !(document.activeElement && document.activeElement.matches('input'))) render(); }, 50); });
 
 /* ---------- Eventos ---------- */
 document.addEventListener('click', async e => {
@@ -930,8 +1153,19 @@ document.addEventListener('click', async e => {
     case 'enf-todas': AREAS.filter(a => estado.exp.areas.has(a.id)).forEach(a => a.enf.forEach(([id]) => estado.exp.enf.add(id))); render(); break;
     case 'enf-nenhuma': estado.exp.enf.clear(); render(); break;
     case 'backup-exp': exportarCopia(); break;
+    case 'sync-google': Sync.entrarGoogle(); break;
+    case 'sync-sair':
+      if (await confirmar({ titulo: 'Terminar sessão', texto: 'Os registos continuam guardados neste aparelho, mas deixam de ser sincronizados até voltar a iniciar sessão.', ok: 'Terminar sessão' })) Sync.sair();
+      break;
+    case 'sync-recuperar': {
+      const email = document.querySelector('[data-form="sync-email"] input[name="email"]').value.trim();
+      if (!email) { toast('Escreva primeiro o seu e-mail'); break; }
+      Sync.recuperarSenha(email); break;
+    }
     case 'apagar-tudo': {
       if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
+        const agora = new Date().toISOString();
+        Sync.enviar([...dados.keys()].map(data => ({ data, apagado: true, atualizado: agora })));
         await BD.limpar(); dados.clear(); toast('Todos os dados foram apagados'); render();
       }
       break;
@@ -985,6 +1219,13 @@ document.addEventListener('keydown', e => {
 });
 
 document.addEventListener('submit', e => {
+  if (e.target.dataset.form === 'sync-email') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const modo = e.submitter && e.submitter.value;
+    Sync.entrarEmail(String(fd.get('email')).trim(), String(fd.get('senha')), modo === 'criar');
+    return;
+  }
   if (e.target.dataset.form === 'data-manual') {
     e.preventDefault();
     const inp = document.getElementById('dataTexto');
@@ -1001,6 +1242,11 @@ window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   pedidoInstalacao = e;
   document.getElementById('btnInstalar').hidden = false;
+});
+document.getElementById('btnNuvem').addEventListener('click', () => {
+  estado.tab = 'exportar'; render(false);
+  const el = document.getElementById('seccaoSync');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 document.getElementById('btnInstalar').addEventListener('click', async () => {
   if (!pedidoInstalacao) return;
@@ -1022,6 +1268,7 @@ document.getElementById('btnInstalar').addEventListener('click', async () => {
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render(false);
+  Sync.iniciar();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker não registado', err));
   }

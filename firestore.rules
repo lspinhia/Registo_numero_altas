@@ -1,0 +1,10 @@
+rules_version = '2';
+// Regras de segurança do Firestore para o Registo de Altas.
+// Cada utilizador só pode ler e escrever os seus próprios registos.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /utilizadores/{uid}/dias/{dia} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}

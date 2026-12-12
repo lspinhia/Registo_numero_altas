@@ -27,8 +27,23 @@ Aplicação web instalável (PWA) para registar diariamente o número de altas d
 
 ## Privacidade e dados
 
-Não há servidor nem dados de doentes: apenas contagens diárias, guardadas localmente no navegador do dispositivo (IndexedDB). Use **Exportar → Cópia de segurança** para guardar ou transferir os dados.
+Não há dados de doentes: apenas contagens diárias, guardadas no navegador do dispositivo (IndexedDB). Use **Exportar → Cópia de segurança** para guardar ou transferir os dados.
+
+## Sincronização entre dispositivos (opcional)
+
+Com sessão iniciada (Google ou e-mail e palavra-passe), os registos são sincronizados através do Firebase Firestore em `utilizadores/{uid}/dias/{AAAA-MM-DD}`. A app continua a funcionar sem rede: as alterações ficam em fila e são enviadas quando houver ligação. Em caso de conflito, prevalece a alteração mais recente de cada dia; os apagamentos são propagados por marcas de apagamento. As regras de acesso estão em [`firestore.rules`](firestore.rules) e a configuração do projeto em [`firebase-config.js`](firebase-config.js) (enquanto for `null`, a sincronização fica desativada).
+
+### Configuração do projeto Firebase
+
+1. Em https://console.firebase.google.com, criar um projeto (por exemplo, «registo-altas»); o Google Analytics é dispensável.
+2. **Authentication → Começar → Sign-in method:** ativar **Google** e **E-mail/palavra-passe**.
+3. **Authentication → Definições → Domínios autorizados:** adicionar `lspinhia.github.io`.
+4. **Firestore Database → Criar base de dados:** escolher uma localização na UE (por exemplo, `eur3` ou `europe-southwest1`, Madrid) e o modo de produção. A localização não pode ser alterada depois.
+5. **Firestore Database → Regras:** substituir o conteúdo pelo de `firestore.rules` e publicar.
+6. **Definições do projeto → As suas apps → Web (`</>`):** registar a app (sem Firebase Hosting) e copiar o objeto `firebaseConfig` para `firebase-config.js`.
+
+A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a partir de `src/firebase-entry.js` com `esbuild --bundle --minify --format=iife --global-name=FB`.
 
 ## Bibliotecas incluídas
 
-SheetJS (xlsx 0.18.5, Apache-2.0), jsPDF 3 (MIT) e jsPDF-AutoTable 5 (MIT), em `lib/`.
+SheetJS (xlsx 0.18.5, Apache-2.0), jsPDF 3 (MIT), jsPDF-AutoTable 5 (MIT) e Firebase JS SDK 13.5 (Apache-2.0), em `lib/`.

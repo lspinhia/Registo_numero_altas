@@ -21,7 +21,12 @@
           <p>Serviço de Medicina Interna</p>
         </div>
       </div>
-      <button id="btnInstalar" class="btn-instalar" hidden>Instalar</button>
+      <div class="topo-acoes">
+        <button id="btnNuvem" class="btn-nuvem off" hidden aria-label="Sincronização">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5Z"/></svg><i></i>
+        </button>
+        <button id="btnInstalar" class="btn-instalar" hidden>Instalar</button>
+      </div>
     </div>
   </header>
 
@@ -45,6 +50,7 @@
   <div id="toast" role="status"></div>
   <div id="modal" class="modal" hidden></div>
 
+  <script src="firebase-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

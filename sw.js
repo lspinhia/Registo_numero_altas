@@ -1,9 +1,10 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede. */
-const CACHE = 'registo-altas-v1.0.0';
+const CACHE = 'registo-altas-v1.1.0';
 const FICHEIROS = [
   './', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
   'lib/xlsx.full.min.js', 'lib/jspdf.umd.min.js', 'lib/jspdf.plugin.autotable.min.js',
+  'firebase-config.js', 'lib/firebase-bundle.js',
 ];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FICHEIROS)).then(() => self.skipWaiting()));
@@ -14,11 +15,16 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request).then(resp => {
-      if (resp.ok) { const copia = resp.clone(); caches.open(CACHE).then(c => c.put(e.request, copia)); }
-      return resp;
-    }).catch(() => caches.match('index.html')))
-  );
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  const guardar = resp => { if (resp.ok) { const c = resp.clone(); caches.open(CACHE).then(k => k.put(e.request, c)); } return resp; };
+  // Página e configuração: rede primeiro (para receber atualizações), cache se não houver rede.
+  if (e.request.mode === 'navigate' || url.pathname.endsWith('firebase-config.js')) {
+    e.respondWith(fetch(e.request).then(guardar).catch(() =>
+      caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
+    return;
+  }
+  // Restantes ficheiros: cache primeiro.
+  e.respondWith(caches.match(e.request, { ignoreSearch: true })
+    .then(r => r || fetch(e.request).then(guardar)));
 });

@@ -277,3 +277,16 @@ table.tab { width: 100%; border-collapse: collapse; font-size: .9rem; font-varia
 .modal-caixa .botoes-linha .btn { flex: 1 1 120px; }
 .btn.perigo-cheio { background: var(--perigo); color: #fff; }
 @media (min-width: 600px) { .modal { align-items: center; } }
+
+/* Sincronização */
+.topo-acoes { display: flex; align-items: center; gap: 8px; }
+.btn-nuvem { position: relative; width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .14); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
+.btn-nuvem svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.btn-nuvem i { position: absolute; right: 5px; bottom: 5px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #0f6672; background: #9aa9ae; }
+.btn-nuvem.ok i, .estado-sync.ok i { background: #22c55e; }
+.btn-nuvem.pend i, .estado-sync.pend i { background: #f59e0b; }
+.btn-nuvem.erro i, .estado-sync.erro i { background: #ef4444; }
+.estado-sync { display: flex; align-items: center; gap: 8px; font-weight: 700; margin: 8px 0; }
+.estado-sync i { width: 10px; height: 10px; border-radius: 50%; background: #9aa9ae; flex: none; }
+.estado-sync small { font-weight: 500; color: var(--suave); }
+.form-email { margin-top: 10px; border-top: 1px dashed var(--linha); padding-top: 4px; display: flex; flex-direction: column; gap: 8px; }
