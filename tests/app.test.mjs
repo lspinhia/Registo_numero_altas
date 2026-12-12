@@ -44,6 +44,8 @@ async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogi
 const valor = (X, c, data) => X.p.evaluate(([c, data]) => { const [t, id] = c.split(':'); const r = dados.get(data || estado.data); return r?.[t]?.[id] ?? null; }, [c, data]);
 const preencher = async (X, c, v) => { await X.p.fill(`input[data-campo="${c}"]`, String(v)); await X.p.evaluate(() => document.activeElement.blur()); };
 const dialogo = X => X.p.evaluate(() => { const d = document.getElementById('modal'); return d.open ? d.innerText.replace(/\s+/g, ' ') : null; });
+const esperarDialogo = (X, ms = 10000) => X.p.waitForFunction(() => document.getElementById('modal').open, null, { timeout: ms }).catch(() => {});
+const semDialogo = async X => { if (await dialogo(X)) await responder(X, true); };
 const responder = async (X, sim = true) => { await X.p.click(`#modal [data-r="${sim ? 1 : 0}"]`); await espera(300); };
 async function descarregar(X, seletor, nome) {
   const [d] = await Promise.all([X.p.waitForEvent('download'), X.p.click(seletor)]);
@@ -160,13 +162,15 @@ if (!emuladores) {
   await preencher(A, 'enf:3B', 4);
   await entrar(A, 'admin@exemplo.pt');
   verifica('sem configuração de acesso', (await acesso(A)) === 'sem-config');
-  await A.p.click('[data-tab="exportar"]'); await A.p.click('[data-acao="sync-admin"]'); await espera(2500);
+  await A.p.click('[data-tab="exportar"]'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
   verifica('alterações sem sessão: pergunta se envia (M2)', /sem sessão/.test(await dialogo(A) || ''));
   await responder(A, true); await espera(2000);
   verifica('primeira conta fica administradora', (await A.p.evaluate(() => Sync.admin)) === true);
   await entrar(C, 'intruso@exemplo.pt');
   verifica('intruso sem acesso', (await acesso(C)) === 'sem-acesso');
   await entrar(B, 'colega@exemplo.pt');
+  await semDialogo(A);
+  await A.p.waitForSelector('[data-form="add-emails"] button');
   await A.p.fill('[data-form="add-emails"] input', 'Colega@Exemplo.pt'); await A.p.click('[data-form="add-emails"] button'); await espera(1500);
   await B.p.click('[data-tab="exportar"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
   await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
@@ -183,7 +187,7 @@ if (!emuladores) {
   verifica('foco e valor mantidos com atualização remota; outros campos atualizados', focoA[0] === 'fda:1B' && focoA[1] === '7' && focoA[2] === '6', focoA.join(' | '));
   await A.p.evaluate(() => document.activeElement.blur());
   // Dia sem altas (36 campos → vários lotes de 6)
-  await A.p.click('[data-acao="sem-altas"]'); await responder(A, true); await espera(4000);
+  await A.p.click('[data-acao="sem-altas"]'); await esperarDialogo(A); await responder(A, true); await espera(4000);
   const zeros = await B.p.evaluate(() => { const r = dados.get(estado.data); return ['enf', 'ret', 'fda'].every(p => ORDEM_ENF.every(id => r[p][id] === 0)); });
   verifica('«Dia sem altas» sincronizado (36 campos em lotes)', zeros);
   // Histórico do dia (S1)
@@ -212,7 +216,7 @@ if (!emuladores) {
   ] };
   await A.p.click('[data-tab="exportar"]');
   await A.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
-  await espera(2500);
+  await esperarDialogo(A);
   const txtImp = await dialogo(A) || '';
   verifica('importação compara por campo (1 valor novo, 1 ignorado)', /1 valor mais recente/.test(txtImp) && /1 valor mais antigo/.test(txtImp), txtImp.slice(0, 140));
   if (txtImp) await responder(A, true);
