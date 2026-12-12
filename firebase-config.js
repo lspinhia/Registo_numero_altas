@@ -4,4 +4,11 @@
  * é assegurada pelas regras de segurança do Firestore e pelo início de sessão.
  * Enquanto for null, a app funciona apenas com armazenamento local.
  */
-window.FIREBASE_CONFIG = null;
+window.FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyAZKqLpVVT5j4ixI9BnQ_XRRo3HEHFCKX0',
+  authDomain: 'registo-altas.firebaseapp.com',
+  projectId: 'registo-altas',
+  storageBucket: 'registo-altas.firebasestorage.app',
+  messagingSenderId: '535988445390',
+  appId: '1:535988445390:web:f24a1989c2cf33f164b09f',
+};
