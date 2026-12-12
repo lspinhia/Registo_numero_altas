@@ -1,5 +1,5 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede. */
-const CACHE = 'registo-altas-v1.6.0-88dfa8de7c';
+const CACHE = 'registo-altas-v1.7.0-8ec9d0791d';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
@@ -30,4 +30,14 @@ self.addEventListener('fetch', e => {
   // Restantes ficheiros: cache primeiro.
   e.respondWith(caches.match(e.request, { ignoreSearch: true })
     .then(r => r || fetch(e.request).then(guardar)));
+});
+// Toque numa notificação de alterações: mostra a app aberta (ou abre-a) no dia alterado.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const dia = e.notification.data && e.notification.data.dia;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
+    const c = lista.find(x => new URL(x.url).origin === location.origin);
+    if (c) { c.postMessage({ tipo: 'abrir-dia', dia }); return c.focus(); }
+    return self.clients.openWindow(dia ? `./?dia=${dia}` : './');
+  }));
 });

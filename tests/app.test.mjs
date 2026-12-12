@@ -132,6 +132,12 @@ async function descarregar(X, seletor, nome) {
   await L.p.evaluate(() => { estado.exp.de = '2015-01-01'; render(); });
   verifica('período superior a cinco anos recusado', /cinco anos/.test(await L.p.textContent('main')));
   await L.p.evaluate(() => { estado.exp.de = somaDias(hojeIso(), -19); render(); });
+  verifica('separador Exportar só com exportação', (await L.p.locator('main [data-acao="backup-exp"], main .privacidade, main [data-tema-opcao]').count()) === 0);
+  // Definições
+  await L.p.click('[data-tab="definicoes"]');
+  verifica('Definições: aspeto, dados, privacidade e sobre', (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3 && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1);
+  const manual = await L.p.evaluate(async () => { const r = await fetch('docs/Manual_Registo_Altas.pdf'); const b = new Uint8Array(await r.arrayBuffer()); return r.ok && String.fromCharCode(...b.slice(0, 4)); });
+  verifica('manual em PDF disponível na app', manual === '%PDF');
   // Cópia de segurança (formato 2, com marcas temporais)
   const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
   verifica('cópia de segurança no formato 2 com meta', copia.formato === 2 && copia.dias.every(d => d.meta && d.meta.ts));
@@ -162,7 +168,7 @@ if (!emuladores) {
   await preencher(A, 'enf:3B', 4);
   await entrar(A, 'admin@exemplo.pt');
   verifica('sem configuração de acesso', (await acesso(A)) === 'sem-config');
-  await A.p.click('[data-tab="exportar"]'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
+  await A.p.click('[data-tab="definicoes"]'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
   verifica('alterações sem sessão: pergunta se envia (M2)', /sem sessão/.test(await dialogo(A) || ''));
   await responder(A, true); await espera(2000);
   verifica('primeira conta fica administradora', (await A.p.evaluate(() => Sync.admin)) === true);
@@ -174,12 +180,20 @@ if (!emuladores) {
   // Submissão direta do formulário: a página pode ser redesenhada por atualizações remotas durante o clique.
   await A.p.evaluate(() => { const f = document.querySelector('[data-form="add-emails"]'); f.email.value = 'Colega@Exemplo.pt'; f.requestSubmit(); });
   await A.p.waitForFunction(() => Sync.config?.emails?.includes('colega@exemplo.pt'), null, { timeout: 10000 }).catch(() => {});
-  await B.p.click('[data-tab="exportar"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
+  await B.p.click('[data-tab="definicoes"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
   await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
   await abrirAreas(A); await abrirAreas(B);
   verifica('colega autorizado recebe os dados', (await acesso(B)) === 'autorizado' && (await valor(B, 'enf:3B')) === 4);
   await Promise.all([preencher(A, 'enf:1A', 2), preencher(B, 'enf:2B', 3)]); await espera(2500);
   verifica('edições simultâneas em campos diferentes', (await valor(A, 'enf:2B')) === 3 && (await valor(B, 'enf:1A')) === 2);
+  const notifA = await A.p.evaluate(() => Notificacoes.recentes.map(a => `${a.por}|${a.c}|${Notificacoes.tipo(a)}`));
+  const toastA = await A.p.textContent('#toast');
+  verifica('notificação de alteração de outro utilizador (acrescentou)', notifA.includes('colega@exemplo.pt|enf_2B|acrescentou') && !notifA.some(x => x.startsWith('admin')) && /atualizou/.test(toastA), notifA.join(', '));
+  await preencher(B, 'enf:2B', ''); await espera(2500);
+  verifica('notificação de remoção de valor', await A.p.evaluate(() => Notificacoes.recentes[0] && Notificacoes.tipo(Notificacoes.recentes[0]) === 'removeu'));
+  await A.p.click('[data-tab="definicoes"]');
+  verifica('lista de alterações recebidas em Definições', /Alterações recebidas nesta sessão \(\d+\)/.test(await A.p.textContent('main')) && (await A.p.locator('[data-notif="app"]').count()) === 1);
+  await A.p.click('[data-tab="registo"]'); await abrirAreas(A);
   await preencher(A, 'enf:3C', 1); await espera(300); await preencher(B, 'enf:3C', 5); await espera(2500);
   verifica('mesmo campo: prevalece a edição mais recente', (await valor(A, 'enf:3C')) === 5);
   // Foco preservado durante atualização remota (B2)
@@ -216,7 +230,7 @@ if (!emuladores) {
     { data: dataHoje, enf: { '3C': 99 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_3C: antigo }, por: {} } },
     { data: '2026-01-15', enf: { '2F': 11 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_2F: antigo }, por: {} } },
   ] };
-  await A.p.click('[data-tab="exportar"]');
+  await A.p.click('[data-tab="definicoes"]');
   await A.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
   await esperarDialogo(A);
   const txtImp = await dialogo(A) || '';
@@ -227,7 +241,7 @@ if (!emuladores) {
   await B.p.evaluate(() => Sync.garantirPeriodo('2026-01-01', '2026-01-31')); await espera(1000);
   verifica('valor importado sincronizado (mês antigo obtido a pedido)', (await valor(B, 'enf:2F', '2026-01-15')) === 11);
   // Colega não pode importar
-  await B.p.click('[data-tab="exportar"]');
+  await B.p.click('[data-tab="definicoes"]');
   await B.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
   await espera(800);
   verifica('só administradores importam no modo partilhado', /só os administradores/.test(await B.p.textContent('#toast')));

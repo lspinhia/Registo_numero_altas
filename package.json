@@ -1,6 +1,6 @@
 {
   "name": "registo-altas-mi",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "Registo diário de altas do Serviço de Medicina Interna (PWA).",
   "license": "SEE LICENSE IN LICENSE",

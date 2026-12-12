@@ -26,11 +26,13 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas; um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
 - **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
-- Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Exportar → Aspeto**.
+- Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Aspeto**.
+- Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (conta e sincronização, notificações, instalação, aspeto, dados, privacidade e «Sobre», com o manual em `docs/Manual_Registo_Altas.pdf`).
+- **Notificações (registo partilhado):** com a app aberta, aviso quando outro utilizador acrescenta, altera ou remove valores; opcionalmente, notificações do sistema com a app em segundo plano (o toque abre o dia alterado). Não há notificações com a app fechada (exigiria Cloud Functions e o plano Blaze).
 
 ## Instalação (Windows, macOS, Android, iPhone/iPad)
 
-A app é uma aplicação web instalável (PWA): instala-se a partir do navegador, sem loja de aplicações, e funciona sem rede. A própria app mostra, em **Exportar → Instalar a aplicação** (e no botão **Instalar** do cabeçalho), os passos adequados ao dispositivo em uso.
+A app é uma aplicação web instalável (PWA): instala-se a partir do navegador, sem loja de aplicações, e funciona sem rede. A própria app mostra, em **Definições → Instalar a aplicação** (e no botão **Instalar** do cabeçalho), os passos adequados ao dispositivo em uso.
 
 | Sistema | Navegador | Como instalar |
 |---|---|---|
@@ -50,7 +52,7 @@ A app regista apenas contagens diárias agregadas; **não devem ser introduzidos
 
 Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Cloud Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (indicador de uma enfermaria ou total manual de área) guarda o valor, a marca temporal da edição (milissegundos, com relógio lógico híbrido, de modo que uma edição posterior prevalece mesmo que o relógio do dispositivo esteja ligeiramente atrasado) e o autor; em cada campo prevalece a edição mais recente. Edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. Sem rede, as alterações ficam em fila e são enviadas depois. Cada alteração é também acrescentada a `servicos/mi/historico` (só de acrescento), visível em **Registo → Histórico de alterações do dia**. Os dispositivos escutam continuamente os últimos 60 dias; os meses anteriores são obtidos a pedido (calendário, vista mensal, exportação).
 
-O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Exportar → Sincronização e acesso partilhado**). A primeira conta a configurar o acesso fica como administradora. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
+O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Definições → Conta e sincronização**). A primeira conta a configurar o acesso fica como administradora. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
 
 As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os 48 nomes de campo, valores inteiros 0–999, marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
 

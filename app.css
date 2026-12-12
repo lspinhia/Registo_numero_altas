@@ -344,6 +344,12 @@ table.tab { width: 100%; border-collapse: collapse; font-size: .9rem; font-varia
 
 .btn-tema { width: 40px; height: 40px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(255, 255, 255, .14); color: #fff; display: inline-flex; align-items: center; justify-content: center; }
 .btn-tema svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+a.btn { text-decoration: none; }
+.notif-lista { margin-top: 10px; }
+.notif-lista summary { cursor: pointer; font-weight: 600; font-size: .9rem; }
+.notif-lista ul { margin: 8px 0 0; padding-left: 18px; font-size: .85rem; }
+.notif-lista li { margin: 4px 0; overflow-wrap: anywhere; }
+.notif-quando { color: var(--suave); font-variant-numeric: tabular-nums; }
 .copyright { text-align: center; color: var(--suave); font-size: .75rem; margin: 18px 0 6px; opacity: 1; }
 
 /* Paleta cinzenta (alternativa ao azul petróleo) */

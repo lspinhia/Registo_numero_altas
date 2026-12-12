@@ -8,7 +8,7 @@
  * © 2026 Luís Santos Pinheiro · criado com Claude Code.
  */
 
-const VERSAO = '1.6.0';
+const VERSAO = '1.7.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -269,6 +269,13 @@ function irPara(data) {
   estado.manualAberto.clear();
   render();
   garantirMes(estado.mesCal);
+}
+// Abre o dia indicado numa notificação (toque na notificação do sistema).
+function abrirDiaNotificado(dia) {
+  if (document.getElementById('modal').open) return;
+  if (document.activeElement && document.activeElement.matches('input')) document.activeElement.blur();
+  estado.tab = 'registo';
+  irPara(dia);
 }
 // Com o registo partilhado, os meses fora da janela de escuta contínua são obtidos a pedido.
 function garantirMes({ ano, mes }) {
@@ -641,7 +648,12 @@ function vistaExportar() {
         <button class="btn" data-exportar="pdf">PDF<small>relatório</small></button>
       </div>
     </section>
-    ${blocoSincronizacao()}
+`;
+}
+
+function vistaDefinicoes() {
+  return `${blocoSincronizacao()}
+    ${blocoNotificacoes()}
     ${blocoInstalar()}
     <h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
@@ -654,8 +666,9 @@ function vistaExportar() {
         ${[['petroleo', 'Azul petróleo'], ['cinzento', 'Cinzento']].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? 'ativo' : ''}">${r}</button>`).join('')}
       </div>
     </section>
-    <h2 class="tit-seccao">Cópia de segurança</h2>
+    <h2 class="tit-seccao">Dados</h2>
     <section class="cartao">
+      <h2 class="tit">Cópia de segurança</h2>
       <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro dispositivo ou após reinstalar a app.'}</p>
       <div class="botoes-linha">
         <button class="btn sec" data-acao="backup-exp">Exportar cópia</button>
@@ -680,7 +693,15 @@ function vistaExportar() {
         </ul>
       </details>
     </section>
-    <p class="rodape">Registo de Altas · versão ${VERSAO}<br>Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no dispositivo'}.</p>`;
+    <h2 class="tit-seccao">Sobre</h2>
+    <section class="cartao sobre">
+      <p style="margin-top:0"><b>Registo de Altas</b> · versão ${VERSAO}</p>
+      <p class="info">Registo diário de altas, altas retidas e altas fora de área por enfermaria e por área do Serviço de Medicina Interna. Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no dispositivo'}.</p>
+      <div class="botoes-linha">
+        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utilização (PDF)</a>
+      </div>
+      <p class="info">© 2026 Luís Santos Pinheiro · criado com Claude Code. Todos os direitos reservados.</p>
+    </section>`;
 }
 
 /* ---------- Construção dos dados exportados ---------- */
@@ -1159,6 +1180,76 @@ function rotuloCampo(c) {
   return `${onde} (${ind.nome})`;
 }
 
+/* ---------- Notificações de alterações feitas por outros utilizadores ---------- */
+const Notificacoes = {
+  recentes: [], // alterações recebidas nesta sessão (mais recentes primeiro)
+  get app() { return localStorage.getItem('notifApp') !== '0'; },
+  get sistema() { return localStorage.getItem('notifSistema') === '1' && 'Notification' in window && Notification.permission === 'granted'; },
+  suportaSistema() { return 'Notification' in window && 'serviceWorker' in navigator; },
+  tipo(a) { return a.anterior === null || a.anterior === undefined ? 'acrescentou' : a.v === null ? 'removeu' : 'alterou'; },
+  descrever(a) {
+    const t = this.tipo(a);
+    return t === 'acrescentou' ? `${rotuloCampo(a.c)}: ${fmtNum(a.v)}`
+      : t === 'removeu' ? `${rotuloCampo(a.c)}: ${fmtNum(a.anterior)} removido`
+      : `${rotuloCampo(a.c)}: ${fmtNum(a.anterior)} → ${fmtNum(a.v)}`;
+  },
+  resumo(lista) {
+    const autores = [...new Set(lista.map(a => a.por))];
+    const dias = [...new Set(lista.map(a => a.data))].sort();
+    const quem = autores.length === 1 ? autores[0] : `${autores.length} utilizadores`;
+    const onde = dias.length === 1 ? `o dia ${fmtCurta(dias[0])}` : `${dias.length} dias`;
+    return { titulo: `${quem} atualizou ${onde}`, corpo: lista.slice(0, 4).map(a => this.descrever(a)).join('\n') + (lista.length > 4 ? `\n(e mais ${lista.length - 4})` : ''), dias };
+  },
+  registar(lista) {
+    const momento = Date.now();
+    lista.forEach(a => this.recentes.unshift({ ...a, recebido: momento }));
+    this.recentes.length = Math.min(this.recentes.length, 50);
+    const r = this.resumo(lista);
+    if (document.visibilityState === 'visible') {
+      if (this.app && !lista.avisoProprio) toast(`${r.titulo}: ${r.corpo.split('\n')[0]}${lista.length > 1 ? ` (+${lista.length - 1})` : ''}`, 5000);
+    } else if (this.sistema) {
+      this.mostrarSistema(r);
+    }
+    if (estado.tab === 'definicoes') renderRemoto();
+  },
+  async mostrarSistema(r) {
+    const opcoes = { body: r.corpo, tag: `altas-${r.dias[0]}`, renotify: true, icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', data: { dia: r.dias[0] } };
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.showNotification(r.titulo, opcoes);
+      else new Notification(r.titulo, opcoes);
+    } catch (e) { console.warn('Notificação não mostrada', e); }
+  },
+  async ativarSistema(ligar) {
+    if (!ligar) { localStorage.setItem('notifSistema', '0'); render(); return; }
+    if (!this.suportaSistema()) { toast('Este navegador não permite notificações do sistema'); render(); return; }
+    let perm = Notification.permission;
+    if (perm === 'default') perm = await Notification.requestPermission().catch(() => 'denied');
+    if (perm === 'granted') { localStorage.setItem('notifSistema', '1'); toast('Notificações do sistema ativadas'); }
+    else { localStorage.setItem('notifSistema', '0'); toast('O navegador recusou as notificações. Pode autorizá-las nas definições do navegador para este endereço.', 6000); }
+    render();
+  },
+};
+
+function blocoNotificacoes() {
+  if (!Sync.disponivel) return '';
+  const n = Notificacoes;
+  const plat = plataforma();
+  const negadas = 'Notification' in window && Notification.permission === 'denied';
+  const notaIos = plat.so === 'ios' && !instalada() ? '<p class="info">No iPhone e no iPad, as notificações do sistema só estão disponíveis com a aplicação instalada no ecrã principal (iOS 16.4 ou posterior).</p>' : '';
+  const lista = n.recentes.slice(0, 15).map(a => `<li><span class="notif-quando">${new Date(a.recebido).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span> <b>${esc(a.por)}</b> ${n.tipo(a)} ${esc(fmtCurta(a.data))} · ${esc(n.descrever(a))}</li>`).join('');
+  return `<h2 class="tit-seccao">Notificações</h2>
+    <section class="cartao">
+      <label class="interruptor"><input type="checkbox" data-notif="app" ${n.app ? 'checked' : ''}><span class="pista"></span><span>Avisar na aplicação quando outro utilizador acrescenta, altera ou remove valores</span></label>
+      ${n.suportaSistema() ? `<label class="interruptor" style="margin-top:10px"><input type="checkbox" data-notif="sistema" ${n.sistema ? 'checked' : ''}><span class="pista"></span><span>Notificações do sistema com a aplicação em segundo plano</span></label>` : ''}
+      <p class="info">Os avisos surgem enquanto a aplicação estiver aberta (incluindo noutra janela ou separador, com as notificações do sistema ativas). Com a aplicação fechada não há avisos; as alterações aparecem ao reabri-la.${negadas ? ' <b>O navegador bloqueou as notificações deste endereço</b>: autorize-as nas definições do navegador.' : ''}</p>
+      ${notaIos}
+      <details class="notif-lista"><summary>Alterações recebidas nesta sessão (${n.recentes.length})</summary>
+        ${lista ? `<ul>${lista}</ul>` : '<p class="info">Ainda não chegaram alterações de outros utilizadores desde que abriu a aplicação.</p>'}
+      </details>
+    </section>`;
+}
+
 const Sync = {
   disponivel: false,
   pronto: false,
@@ -1283,10 +1374,13 @@ const Sync = {
     const q = F.query(this.colDias(), F.where('data', '>=', this.corte));
     this.cancelarDias = F.onSnapshot(q, { includeMetadataChanges: true }, snap => {
       let mudou = false;
+      // Alterações de outros utilizadores recebidas em direto (não na carga inicial nem da cache).
+      const alteracoes = !this.primeiraSincronizacao && !snap.metadata.fromCache ? [] : null;
       snap.docChanges().forEach(ch => {
         if (ch.type === 'removed') return; // eliminações estão vedadas pelas regras
-        if (this.aplicarRemoto(ch.doc.data(), ch.doc.id)) mudou = true;
+        if (this.aplicarRemoto(ch.doc.data(), ch.doc.id, alteracoes)) mudou = true;
       });
+      if (alteracoes && alteracoes.length) Notificacoes.registar(alteracoes);
       if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
         this.primeiraSincronizacao = false;
         this.reconciliarTudo();
@@ -1340,7 +1434,7 @@ const Sync = {
   },
 
   // Aplica um dia vindo do servidor, campo a campo (prevalece o carimbo mais recente).
-  aplicarRemoto(d, id) {
+  aplicarRemoto(d, id, alteracoes = null) {
     if (!d || typeof d.data !== 'string' || lerDataTexto(d.data) !== d.data || (id && id !== d.data) || !d.campos) return false;
     const conhecidos = { ...(this.remoto.get(d.data) || {}) };
     const m = obterMeta(d.data);
@@ -1358,6 +1452,7 @@ const Sync = {
       if (ts > tsNum(m.ts[c])) {
         const anterior = valorCampo(atual, c);
         if (anterior !== v && this.email && m.por[c] === this.email && por && por !== this.email) avisos.push(`${rotuloCampo(c)}: ${fmtNum(anterior)} → ${fmtNum(v)}, por ${por}`);
+        if (alteracoes && anterior !== v && por && por !== this.email) alteracoes.push({ data: d.data, c, anterior, v, por, ts });
         definirValorCampo(rec, c, v);
         m.ts[c] = ts; m.por[c] = por;
         mudou = true;
@@ -1367,6 +1462,7 @@ const Sync = {
     if (mudou) {
       rec.atualizado = new Date(Math.max(...Object.values(m.ts).map(tsNum))).toISOString();
       guardarMeta(d.data, m); gravarLocal(rec);
+      if (avisos.length && alteracoes) alteracoes.avisoProprio = true;
       if (avisos.length) toast(`Valor que registou foi alterado: ${avisos[0]}${avisos.length > 1 ? ` (e mais ${avisos.length - 1})` : ''}`, 6000);
     }
     return mudou;
@@ -1527,7 +1623,7 @@ const Sync = {
     }
   },
 
-  atualizarUI() { if (estado.tab === 'exportar') renderRemoto(); else { atualizarIndicadorNuvem(); if (estado.tab === 'registo') atualizarResumo(); } },
+  atualizarUI() { if (estado.tab === 'definicoes') renderRemoto(); else { atualizarIndicadorNuvem(); if (estado.tab === 'registo') atualizarResumo(); } },
 
   falha(e) {
     console.error(e);
@@ -1678,7 +1774,7 @@ function blocoSincronizacao() {
         ${listaEmails('admins', 'Administradores')}</div>`;
     }
   }
-  return `<h2 class="tit-seccao" id="seccaoSync">Sincronização e acesso partilhado</h2><section class="cartao">${corpo}</section>`;
+  return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincronização</h2><section class="cartao">${corpo}</section>`;
 }
 
 /* ---------- Renderização ---------- */
@@ -1702,7 +1798,7 @@ function render(manterScroll = true) {
     b.classList.toggle('ativo', ativo);
     if (ativo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
-  app.innerHTML = (estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : vistaExportar())
+  app.innerHTML = (estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : estado.tab === 'definicoes' ? vistaDefinicoes() : vistaExportar())
     + '<footer class="copyright">© 2026 Luís Santos Pinheiro · criado com Claude Code</footer>';
   // Botões de alternância (filtros e opções): estado anunciado aos leitores de ecrã.
   app.querySelectorAll('.chip, .segmentado button').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('ativo')));
@@ -1904,6 +2000,10 @@ document.addEventListener('change', e => {
     estado.exp.vazios = el.checked; render();
   } else if (el.matches('[data-exp="excluirIncompletos"]')) {
     estado.exp.excluirIncompletos = el.checked; render();
+  } else if (el.matches('[data-notif="app"]')) {
+    localStorage.setItem('notifApp', el.checked ? '1' : '0');
+  } else if (el.matches('[data-notif="sistema"]')) {
+    Notificacoes.ativarSistema(el.checked);
   } else if (el.matches('[data-ficheiro="backup"]')) {
     const file = el.files[0]; el.value = '';
     if (file) importarCopia(file);
@@ -1942,7 +2042,7 @@ const SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8
 const mqEscuro = matchMedia('(prefers-color-scheme: dark)');
 function preferenciaTema() { return localStorage.getItem('tema') || 'auto'; }
 function preferenciaPaleta() { return localStorage.getItem('paleta') || 'petroleo'; }
-function definirPaleta(p) { localStorage.setItem('paleta', p); aplicarTema(); if (estado.tab === 'exportar') render(); }
+function definirPaleta(p) { localStorage.setItem('paleta', p); aplicarTema(); if (estado.tab === 'definicoes') render(); }
 function aplicarTema() {
   const t = preferenciaTema();
   const escuro = t === 'escuro' || (t === 'auto' && mqEscuro.matches);
@@ -1954,7 +2054,7 @@ function aplicarTema() {
   b.innerHTML = escuro ? SVG_SOL : SVG_LUA;
   b.title = escuro ? 'Mudar para tema claro' : 'Mudar para tema escuro';
 }
-function definirTema(t) { localStorage.setItem('tema', t); aplicarTema(); if (estado.tab === 'exportar') render(); }
+function definirTema(t) { localStorage.setItem('tema', t); aplicarTema(); if (estado.tab === 'definicoes') render(); }
 mqEscuro.addEventListener('change', aplicarTema);
 document.getElementById('btnTema').addEventListener('click', () => {
   definirTema(document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro');
@@ -2033,11 +2133,11 @@ window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   pedidoInstalacao = e;
   atualizarBotaoInstalar();
-  if (estado.tab === 'exportar') renderRemoto();
+  if (estado.tab === 'definicoes') renderRemoto();
 });
 window.addEventListener('appinstalled', () => { pedidoInstalacao = null; atualizarBotaoInstalar(); toast('Aplicação instalada'); });
 document.getElementById('btnNuvem').addEventListener('click', () => {
-  estado.tab = 'exportar'; render(false);
+  estado.tab = 'definicoes'; render(false);
   const el = document.getElementById('seccaoSync');
   if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
@@ -2061,6 +2161,11 @@ atualizarBotaoInstalar();
     return;
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const diaPedido = new URLSearchParams(location.search).get('dia');
+  if (diaPedido && lerDataTexto(diaPedido) === diaPedido) {
+    estado.data = diaPedido; estado.mesCal = { ano: deIso(diaPedido).getFullYear(), mes: deIso(diaPedido).getMonth() };
+    history.replaceState(null, '', location.pathname);
+  }
   render(false);
   Sync.iniciar();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
@@ -2082,6 +2187,11 @@ atualizarBotaoInstalar();
       if (!tinhaControlador || recarregado) return;
       if (seguro()) recarregar();
       else { toast('Nova versão disponível: será aplicada quando terminar a edição', 5000); setTimeout(recarregar, 2000); }
+    });
+    // Toque numa notificação: abre o dia alterado.
+    navigator.serviceWorker.addEventListener('message', e => {
+      const dia = e.data && e.data.tipo === 'abrir-dia' && lerDataTexto(e.data.dia) === e.data.dia ? e.data.dia : null;
+      if (dia) abrirDiaNotificado(dia);
     });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
       .then(reg => {
