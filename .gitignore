@@ -1,1 +1,3 @@
 node_modules/
+docs/manual/.manual-tmp.html
+firestore-debug.log

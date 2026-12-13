@@ -6,7 +6,10 @@ const AREAS = ['A', 'B', 'C', 'D'];
 const CAMPOS = [
   ...['enf', 'ret', 'fda'].flatMap(p => ENF.map(e => `${p}_${e}`)),
   ...['man', 'mret', 'mfda'].flatMap(p => AREAS.map(a => `${p}_${a}`)),
+  ...AREAS.map(a => `obs_${a}`),
 ];
+const MAX_OBS = 200; // tem de coincidir com MAX_OBS em app.js
+const MAX_NOME = 60; // tem de coincidir com MAX_NOME em app.js
 const MAX_CAMPOS = 6; // tem de coincidir com MAX_CAMPOS_ENVIO em app.js
 const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // As regras não têm ciclos: a aplicação indica em «alt» a lista dos campos alterados em cada escrita
@@ -14,7 +17,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v1.5 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v1.8 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -32,13 +35,19 @@ service cloud.firestore {
     }
     function campos() { return [${lista}]; }
     function dataValida(d) { return d is string && d.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
-    function valorOk(v) { return v == null || (v is int && v >= 0 && v <= 999); }
+    function valorOk(k, v) {
+      return v == null || (v is int && v >= 0 && v <= 999)
+        || (k.matches('^obs_[A-D]$') && v is string && v.size() > 0 && v.size() <= ${MAX_OBS});
+    }
+    function nomeOk(v) { return v is string && v.size() > 0 && v.size() <= ${MAX_NOME}; }
+    function nomesAntes() { return resource.data.get('nomes', {}); }
+    function nomesDepois() { return request.resource.data.get('nomes', {}); }
 
     function campoOk(n, o, k, lim, em) {
       let f = n[k];
       let p = o.get(k, null);
       return f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
-        && (f.v == null || (f.v is int && f.v >= 0 && f.v <= 999))
+        && valorOk(k, f.v)
         && f.ts is int && f.ts <= lim
         && (p == null || !(p.ts is int) || f.ts > p.ts)
         && f.por == em;
@@ -61,14 +70,22 @@ service cloud.firestore {
     match /servicos/mi/config/acesso {
       allow get: if verificado() && (resource == null || autorizado());
       allow create: if verificado()
-        && request.resource.data.keys().hasOnly(['admins', 'emails'])
+        && request.resource.data.keys().hasOnly(['admins', 'emails', 'nomes'])
         && request.resource.data.admins == [email()]
-        && request.resource.data.emails == [];
+        && request.resource.data.emails == []
+        && nomesDepois().keys().hasOnly([email()])
+        && (nomesDepois().size() == 0 || nomeOk(nomesDepois()[email()]));
       allow update: if admin()
-        && request.resource.data.keys().hasOnly(['admins', 'emails'])
+        && request.resource.data.keys().hasOnly(['admins', 'emails', 'nomes'])
         && request.resource.data.admins is list
         && request.resource.data.admins.size() > 0 && request.resource.data.admins.size() <= 20
-        && request.resource.data.emails is list && request.resource.data.emails.size() <= 300;
+        && request.resource.data.emails is list && request.resource.data.emails.size() <= 300
+        && nomesDepois() is map && nomesDepois().size() <= 320;
+      allow update: if autorizado()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nomes'])
+        && nomesDepois() is map
+        && nomesDepois().diff(nomesAntes()).affectedKeys().hasOnly([email()])
+        && (!(email() in nomesDepois()) || nomeOk(nomesDepois()[email()]));
       allow delete: if false;
     }
 
@@ -86,7 +103,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['data', 'campo', 'v', 'ts', 'por'])
         && dataValida(request.resource.data.data)
         && request.resource.data.campo in campos()
-        && valorOk(request.resource.data.v)
+        && valorOk(request.resource.data.campo, request.resource.data.v)
         && request.resource.data.ts is int
         && request.resource.data.ts <= request.time.toMillis() + 300000
         && request.resource.data.por == email();

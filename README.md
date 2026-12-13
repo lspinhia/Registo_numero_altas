@@ -15,7 +15,7 @@ Aplicação web instalável (PWA) para registar diariamente o número de altas d
 
 ## Indicadores
 
-Para cada enfermaria e para o total de cada área registam-se três contagens independentes: **Altas**, **Altas retidas** e **Fora de área**. As duas últimas não somam ao total de altas.
+Para cada enfermaria e para o total de cada área registam-se três contagens independentes: **Altas**, **Altas retidas** e **Fora de área**. As duas últimas não somam ao total de altas. Cada área tem ainda, por dia, um campo **Obs.** (uma linha de texto livre, até 200 caracteres), sincronizado e incluído nas exportações (coluna «Observações» no CSV e no XLSX; tabela própria no PDF). Um dia só com observações conta como «sem registo» para a completude e os totais.
 
 ## Regras de cálculo
 
@@ -25,6 +25,7 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - Quando o total manual difere da soma porque faltam enfermarias, a app indica «soma incompleta» e não uma divergência.
 - **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas; um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
 - **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
+- **Totais:** vistas Dia, Semana e Mês. A semana é a semana ISO 8601 (segunda-feira a domingo; semana 1 = a que contém a primeira quinta-feira do ano) que contém a data selecionada. Na exportação, os atalhos «Esta semana» (de segunda-feira até hoje) e «Semana anterior» (segunda-feira a domingo).
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
 - Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Aspeto**.
 - Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (conta e sincronização, notificações, instalação, aspeto, dados, privacidade e «Sobre», com o manual em `docs/Manual_Registo_Altas.pdf`).
@@ -52,9 +53,9 @@ A app regista apenas contagens diárias agregadas; **não devem ser introduzidos
 
 Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é partilhado por todos os utilizadores e sincronizado através do Cloud Firestore (`servicos/mi/dias/{AAAA-MM-DD}`). Cada campo (indicador de uma enfermaria ou total manual de área) guarda o valor, a marca temporal da edição (milissegundos, com relógio lógico híbrido, de modo que uma edição posterior prevalece mesmo que o relógio do dispositivo esteja ligeiramente atrasado) e o autor; em cada campo prevalece a edição mais recente. Edições simultâneas de campos diferentes nunca se perdem e os apagamentos também se propagam. Sem rede, as alterações ficam em fila e são enviadas depois. Cada alteração é também acrescentada a `servicos/mi/historico` (só de acrescento), visível em **Registo → Histórico de alterações do dia**. Os dispositivos escutam continuamente os últimos 60 dias; os meses anteriores são obtidos a pedido (calendário, vista mensal, exportação).
 
-O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`), gerida pelos administradores na própria app (**Definições → Conta e sincronização**). A primeira conta a configurar o acesso fica como administradora. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
+O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`, e o mapa opcional `nomes` = { e-mail: nome }), gerida pelos administradores na própria app (**Definições → Conta e sincronização**). A primeira conta a configurar o acesso fica como administradora. Os administradores definem o nome de cada utilizador; cada utilizador autorizado pode alterar apenas o próprio nome (as regras verificam-no). O nome de quem tem a sessão iniciada aparece no cabeçalho (na falta dele, o nome da conta Google) e os nomes substituem os e-mails nas notificações e no histórico. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
 
-As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os 48 nomes de campo, valores inteiros 0–999, marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
+As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os 52 nomes de campo, valores inteiros 0–999 (nas observações, `obs_A`…`obs_D`, texto com 1 a 200 caracteres), os nomes (texto até 60 caracteres), marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
 
 ### Configuração do projeto Firebase
 
@@ -62,7 +63,7 @@ As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** 
 2. **Authentication → Começar → Sign-in method:** ativar **Google**.
 3. **Authentication → Definições → Domínios autorizados:** adicionar `lspinhia.github.io`.
 4. **Firestore Database → Criar base de dados:** escolher uma localização na UE (por exemplo, `eur3` ou `europe-southwest1`, Madrid) e o modo de produção. A localização não pode ser alterada depois.
-5. **Firestore Database → Regras:** substituir todo o conteúdo pelo de `firestore.rules` e publicar (só depois de todos os dispositivos usarem a versão 1.5.0 ou posterior).
+5. **Firestore Database → Regras:** substituir todo o conteúdo pelo de `firestore.rules` e publicar (só depois de todos os dispositivos usarem a versão 1.5.0 ou posterior). As regras v1.8 aceitam os clientes 1.5 a 1.7 e são necessárias para as observações e os nomes da versão 1.8: publicá-las antes de atualizar a app (ou em simultâneo).
 6. **Definições do projeto → As suas apps → Web (`</>`):** registar a app (sem Firebase Hosting) e copiar o objeto `firebaseConfig` para `firebase-config.js`.
 
 A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a partir de `src/firebase-entry.js` (`npm run build:firebase`).
@@ -78,9 +79,10 @@ A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a part
 ```
 npm ci
 npm run emuladores        # noutro terminal: emuladores de autenticação e Firestore (requer Java)
-npm run test:regras       # 69 casos das regras de segurança
+npm run test:regras       # 88 casos das regras de segurança
 npm run test:app          # testes de ponta a ponta (Playwright) em modo local e partilhado
 npm run versao            # atualiza o nome da cache do service worker (impressão digital dos ficheiros)
+npm run manual            # gera docs/Manual_Registo_Altas.pdf a partir de docs/manual/manual.html (capturas com os emuladores)
 ```
 
 O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada envio para o GitHub. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.

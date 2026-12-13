@@ -392,3 +392,33 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .inst-passos { margin: 0 0 12px; padding-left: 20px; }
 .inst-passos li { margin-bottom: 6px; line-height: 1.45; }
 .tecla { display: inline-block; border: 1px solid var(--primaria-2); color: var(--primaria); border-radius: 6px; padding: 0 6px; font-weight: 600; font-size: .88em; white-space: nowrap; background: var(--cartao); }
+
+/* v1.8: observações por área, nome do utilizador no cabeçalho e nomes na gestão de acessos */
+.obs-linha { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--linha); }
+.obs-linha > span { font-weight: 600; font-size: .88rem; color: var(--suave); flex: none; }
+.obs-linha input { flex: 1; min-width: 0; height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); font: inherit; font-size: .92rem; }
+.obs-linha input:focus { outline: 2px solid var(--primaria-2); outline-offset: 1px; }
+.obs-mini { color: var(--primaria-2); font-weight: 700; }
+.obs-tot { margin: 8px 0 0; font-size: .86rem; overflow-wrap: anywhere; }
+.marca-obs { color: var(--primaria-2); font-weight: 700; }
+.lista-obs { list-style: none; margin: 0; padding: 0; font-size: .88rem; }
+.lista-obs li { padding: 7px 0; border-bottom: 1px solid var(--linha); cursor: pointer; overflow-wrap: anywhere; }
+.lista-obs li:last-child { border-bottom: 0; }
+.obs-quando { color: var(--suave); font-variant-numeric: tabular-nums; }
+.nome-utilizador { flex: 0 1 auto; min-width: 72px; max-width: 30vw; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; line-height: 1.2; text-align: right; font-size: .85rem; font-weight: 600; color: #fff; opacity: .95; }
+.topo-in { min-width: 0; }
+.marca { min-width: 0; flex: 0 6 auto; }
+.marca > div { min-width: 0; }
+.marca h1, .marca p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topo-acoes { min-width: 0; flex: 0 1 auto; justify-content: flex-end; }
+.topo-acoes > button { flex: none; }
+/* Em ecrãs estreitos, com o nome do utilizador visível, o subtítulo dá lugar ao nome. */
+@media (max-width: 520px) { .topo-in:has(#nomeUtilizador:not([hidden])) .marca p, .topo-in:has(#nomeUtilizador:not([hidden])) .marca img { display: none; } .nome-utilizador { font-size: .8rem; max-width: 30vw; } }
+@media (max-width: 380px) { .marca img { display: none; } }
+.lista-acesso li .ua { display: flex; flex-direction: column; min-width: 0; }
+.ua-nome { font-weight: 600; word-break: normal; overflow-wrap: anywhere; }
+.ua-nome.sem { font-weight: 400; font-style: italic; color: var(--suave); }
+.ua-email { font-size: .82rem; color: var(--suave); }
+.ua-acoes { display: flex; gap: 10px; flex: none; }
+.linha-add { flex-wrap: wrap; }
+.linha-add input[name="nome"] { flex-basis: 100%; }
