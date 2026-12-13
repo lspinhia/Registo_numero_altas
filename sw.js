@@ -1,4 +1,5 @@
-/* Service worker: guarda a aplicação em cache para funcionar sem rede. */
+/* Service worker: guarda a aplicação em cache para funcionar sem rede.
+   O domínio lspinhia.github.io é partilhado com outras aplicações: só se mexe nas caches «registo-altas-…». */
 const CACHE = 'registo-altas-v1.8.1-335881e70a';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
@@ -14,7 +15,7 @@ self.addEventListener('install', e => {
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(ks => Promise.all(ks.filter(k => k.startsWith('registo-altas-') && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
@@ -36,7 +37,8 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   const dia = e.notification.data && e.notification.data.dia;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(lista => {
-    const c = lista.find(x => new URL(x.url).origin === location.origin);
+    // Só janelas desta aplicação (o domínio lspinhia.github.io é partilhado com outras aplicações).
+    const c = lista.find(x => x.url.startsWith(self.registration.scope));
     if (c) { c.postMessage({ tipo: 'abrir-dia', dia }); return c.focus(); }
     return self.clients.openWindow(dia ? `./?dia=${dia}` : './');
   }));
