@@ -177,6 +177,8 @@ async function descarregar(X, seletor, nome) {
   const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
   verifica('cópia de segurança no formato 2 com meta', copia.formato === 2 && copia.dias.every(d => d.meta && d.meta.ts));
   verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
+  const rodape = await L.p.evaluate(() => [document.querySelector('footer.copyright').textContent, VERSAO, DATA_VERSAO]);
+  verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · criado com Claude Code`, rodape[0]);
   await L.p.click('[data-tema-opcao="escuro"]');
   await L.p.click('[data-tab="registo"]');
   await L.p.screenshot({ path: join(SAIDA, 'registo-escuro.png'), fullPage: true });
