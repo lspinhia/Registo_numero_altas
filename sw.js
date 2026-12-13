@@ -1,6 +1,6 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede.
    O domínio lspinhia.github.io é partilhado com outras aplicações: só se mexe nas caches «registo-altas-…». */
-const CACHE = 'registo-altas-v1.8.1-335881e70a';
+const CACHE = 'registo-altas-v1.8.1-1de2fada15';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
