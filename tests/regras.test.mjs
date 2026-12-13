@@ -57,6 +57,16 @@ await caso('administrador deixa lista sem administradores', false, () => updateD
 await caso('administrador acrescenta campo estranho', false, () => updateDoc(acesso(adm.db), { outro: 1 }));
 await caso('administrador apaga configuração', false, () => deleteDoc(acesso(adm.db)));
 await caso('colega lê configuração', true, () => getDoc(acesso(col.db)));
+// Nomes dos utilizadores (v1.8)
+await caso('administrador define nome de colega', true, () => setDoc(acesso(adm.db), { nomes: { 'colega@exemplo.pt': 'Ana Colega' } }, { merge: true }));
+await caso('colega define o próprio nome', true, () => setDoc(acesso(col.db), { nomes: { 'colega@exemplo.pt': 'Ana' } }, { merge: true }));
+await caso('colega altera o nome de outro', false, () => setDoc(acesso(col.db), { nomes: { 'admin@exemplo.pt': 'X' } }, { merge: true }));
+await caso('colega altera o próprio nome e a lista', false, () => setDoc(acesso(col.db), { emails: ['colega@exemplo.pt', 'intruso@exemplo.pt'], nomes: { 'colega@exemplo.pt': 'Ana' } }, { merge: true }));
+await caso('colega usa nome com mais de 60 caracteres', false, () => setDoc(acesso(col.db), { nomes: { 'colega@exemplo.pt': 'x'.repeat(61) } }, { merge: true }));
+await caso('colega usa nome numérico', false, () => setDoc(acesso(col.db), { nomes: { 'colega@exemplo.pt': 5 } }, { merge: true }));
+await caso('colega retira o próprio nome', true, () => setDoc(acesso(col.db), { nomes: { 'colega@exemplo.pt': deleteField() } }, { merge: true }));
+await caso('intruso define o próprio nome', false, () => setDoc(acesso(intr.db), { nomes: { 'intruso@exemplo.pt': 'Intruso' } }, { merge: true }));
+await caso('administrador define o próprio nome', true, () => setDoc(acesso(adm.db), { nomes: { 'admin@exemplo.pt': 'Luís' } }, { merge: true }));
 
 // Dias
 const D = '2026-12-01';
@@ -85,28 +95,36 @@ await caso('apagar documento do dia', false, () => deleteDoc(dia(adm.db, D)));
 await caso('substituir dia sem merge (perde campos)', false, () => escrever(dia(col.db, D), { data: D, campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt') } }));
 await caso('«alt» omite um campo alterado (validação contornada)', false, () => escrever(dia(col.db, D), { alt: ['enf_3C'], campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt'), enf_2B: C(-5, agora() + 3000, 'colega@exemplo.pt') } }, { merge: true }));
 await caso('«alt» com campo não alterado', false, () => escrever(dia(col.db, D), { alt: ['enf_3C', 'enf_1A'], campos: { enf_3C: C(1, agora() + 3000, 'colega@exemplo.pt') } }, { merge: true }));
+// Observações por área (v1.8)
+await caso('observação de área (texto)', true, () => escrever(dia(col.db, D), { campos: { obs_C: C('Obras na 2-A', agora() + 3000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('observação com mais de 200 caracteres', false, () => escrever(dia(col.db, D), { campos: { obs_C: C('x'.repeat(201), agora() + 3100, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('observação vazia (usar null)', false, () => escrever(dia(col.db, D), { campos: { obs_C: C('', agora() + 3100, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('observação apagada (null)', true, () => escrever(dia(col.db, D), { campos: { obs_C: C(null, agora() + 3200, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('observação de área inexistente', false, () => escrever(dia(col.db, D), { campos: { obs_E: C('x', agora() + 3300, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('texto num campo numérico', false, () => escrever(dia(col.db, D), { campos: { man_C: C('x', agora() + 3300, 'colega@exemplo.pt') } }, { merge: true }));
 await caso('campo com chave a mais', false, () => escrever(dia(col.db, D), { campos: { enf_3C: { v: 1, ts: agora() + 3000, por: 'colega@exemplo.pt', x: 1 } } }, { merge: true }));
 {
   // Escritas grandes: até 6 campos por escrita (limite de avaliação das regras); a aplicação divide os envios.
   const todos = [];
   for (const p of ['enf', 'ret', 'fda']) for (const e of ['3B', '3C', '1A', '1B', '1C', '1D', '2A', '2C', 'UCIMI', '2B', '2D', '2F']) todos.push(`${p}_${e}`);
   for (const p of ['man', 'mret', 'mfda']) for (const a of ['A', 'B', 'C', 'D']) todos.push(`${p}_${a}`);
+  for (const a of ['A', 'B', 'C', 'D']) todos.push(`obs_${a}`);
   let ts = agora() + 5000;
-  const bloco = (lista, v, t) => Object.fromEntries(lista.map(k => [k, C(v, t, 'colega@exemplo.pt')]));
+  const bloco = (lista, v, t) => Object.fromEntries(lista.map(k => [k, C(k.startsWith('obs_') ? `obs ${v}` : v, t, 'colega@exemplo.pt')]));
   await caso('7 campos numa só escrita (acima do limite)', false, () => escrever(dia(col.db, '2026-12-04'), { data: '2026-12-04', campos: bloco(todos.slice(0, 7), 1, ts) }, { merge: true }));
-  for (let i = 0; i < 48; i += 6) {
+  for (let i = 0; i < 52; i += 6) {
     await caso(`dia novo, campos ${i + 1}–${i + 6} (lote com histórico)`, true, () => {
       const b = writeBatch(col.db);
       const lista = todos.slice(i, i + 6);
       b.set(dia(col.db, '2026-12-05'), comAlt({ data: '2026-12-05', campos: bloco(lista, 1, ts) }), { merge: true });
-      for (const k of lista) b.set(doc(collection(col.db, 'servicos', 'mi', 'historico')), { data: '2026-12-05', campo: k, v: 1, ts, por: 'colega@exemplo.pt' });
+      for (const k of lista) b.set(doc(collection(col.db, 'servicos', 'mi', 'historico')), { data: '2026-12-05', campo: k, v: k.startsWith('obs_') ? 'obs 1' : 1, ts, por: 'colega@exemplo.pt' });
       return b.commit();
     });
   }
   ts += 10;
-  for (let i = 0; i < 48; i += 6) await caso(`reescrita dos campos ${i + 1}–${i + 6}`, true, () => escrever(dia(col.db, '2026-12-05'), { data: '2026-12-05', campos: bloco(todos.slice(i, i + 6), 3, ts) }, { merge: true }));
-  await caso('dia com 48 campos: alteração de 1 campo', true, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(0, ts + 10, 'admin@exemplo.pt') } }, { merge: true }));
-  await caso('dia com 48 campos: valor inválido num campo', false, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(-3, ts + 20, 'admin@exemplo.pt') } }, { merge: true }));
+  for (let i = 0; i < 52; i += 6) await caso(`reescrita dos campos ${i + 1}–${i + 6}`, true, () => escrever(dia(col.db, '2026-12-05'), { data: '2026-12-05', campos: bloco(todos.slice(i, i + 6), 3, ts) }, { merge: true }));
+  await caso('dia com 52 campos: alteração de 1 campo', true, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(0, ts + 10, 'admin@exemplo.pt') } }, { merge: true }));
+  await caso('dia com 52 campos: valor inválido num campo', false, () => escrever(dia(adm.db, '2026-12-05'), { campos: { fda_2F: C(-3, ts + 20, 'admin@exemplo.pt') } }, { merge: true }));
 }
 // Dia antigo com marcas temporais em texto (formato até à v1.4) pode ser corrigido.
 await caso('administrador cria dia no formato antigo? (texto recusado)', false, () => escrever(dia(adm.db, '2026-11-01'), { data: '2026-11-01', campos: { enf_3B: C(1, '2026-11-01T10:00:00Z', 'admin@exemplo.pt') } }));
@@ -115,6 +133,8 @@ await caso('administrador cria dia no formato antigo? (texto recusado)', false, 
 const H = db => collection(db, 'servicos', 'mi', 'historico');
 await caso('colega acrescenta ao histórico', true, () => addDoc(H(col.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'colega@exemplo.pt' }));
 await caso('histórico com autoria falsa', false, () => addDoc(H(col.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'admin@exemplo.pt' }));
+await caso('histórico de observação (texto)', true, () => addDoc(H(col.db), { data: D, campo: 'obs_A', v: 'Obras', ts: agora(), por: 'colega@exemplo.pt' }));
+await caso('histórico com texto em campo numérico', false, () => addDoc(H(col.db), { data: D, campo: 'enf_3B', v: 'x', ts: agora(), por: 'colega@exemplo.pt' }));
 await caso('histórico com campo desconhecido', false, () => addDoc(H(col.db), { data: D, campo: 'xx', v: 3, ts: agora(), por: 'colega@exemplo.pt' }));
 await caso('intruso acrescenta ao histórico', false, () => addDoc(H(intr.db), { data: D, campo: 'enf_3B', v: 3, ts: agora(), por: 'intruso@exemplo.pt' }));
 await caso('colega lê histórico do dia', true, () => getDocs(query(H(col.db), where('data', '==', D))));

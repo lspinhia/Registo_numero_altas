@@ -76,11 +76,21 @@ async function descarregar(X, seletor, nome) {
   verifica('divergência verdadeira assinalada', !(await L.p.isHidden('[data-aviso-mini="B"]')));
   await preencher(L, 'enf:1A', '');
   verifica('soma incompleta não é divergência', await L.p.isHidden('[data-aviso-mini="B"]'), await L.p.textContent('[data-origem-area="B"]'));
+  // Observações por área (v1.8): uma linha de texto livre abaixo do total manual
+  verifica('campo «Obs.» em cada área, abaixo do total manual', (await L.p.locator('.area .manual + .obs-linha input[data-campo^="obs:"]').count()) === 4);
+  await preencher(L, 'obs:C', '  Duas altas  tardias  ');
+  verifica('observação guardada e aparada', (await valor(L, 'obs:C')) === 'Duas altas  tardias', JSON.stringify(await valor(L, 'obs:C')));
+  verifica('indicador «Obs.» no resumo da área', !(await L.p.isHidden('[data-obs-mini="C"]')));
+  await L.p.fill('input[data-campo="obs:D"]', 'x'.repeat(250)); await L.p.evaluate(() => document.activeElement.blur());
+  verifica('observação limitada a 200 caracteres', (await valor(L, 'obs:D'))?.length === 200);
+  await preencher(L, 'obs:D', '');
+  verifica('observação apagada', (await valor(L, 'obs:D')) === null);
   // Dia sem altas (M7): todos os indicadores a 0, com confirmação
   await L.p.click('[data-acao="sem-altas"]');
   verifica('«Dia sem altas» pede confirmação quando há valores', /Dia sem altas/.test(await dialogo(L) || ''));
   await responder(L, true);
   verifica('«Dia sem altas» põe a 0 as altas, retidas e fora de área', (await valor(L, 'enf:3B')) === 0 && (await valor(L, 'ret:3B')) === 0 && (await valor(L, 'fda:2F')) === 0 && (await valor(L, 'man:B')) === null);
+  verifica('«Dia sem altas» mantém as observações', (await valor(L, 'obs:C')) === 'Duas altas  tardias');
   // Data futura (B12)
   await L.p.click('[data-acao="dia-seg"]');
   await L.p.fill('input[data-campo="enf:3B"]', '4');
@@ -95,7 +105,24 @@ async function descarregar(X, seletor, nome) {
   await L.p.evaluate(() => {
     for (let i = 1; i < 20; i++) editar(somaDias(hojeIso(), -i), r => { ORDEM_ENF.forEach((id, k) => { if (i % 4 === 0 && k > 6) return; r.enf[id] = (i + k) % 5; r.ret[id] = i % 2; r.fda[id] = (i + 1) % 3; }); }, true);
   });
-  await L.p.click('[data-tab="totais"]'); await L.p.click('[data-seg="mes"]');
+  await L.p.click('[data-tab="totais"]');
+  // Semana ISO (v1.8): segunda a domingo, entre «Dia» e «Mês»
+  const segs = await L.p.$$eval('[data-seg]', bs => bs.map(b => b.dataset.seg).join(','));
+  verifica('totais: Dia, Semana, Mês (por esta ordem)', segs === 'dia,semana,mes', segs);
+  await L.p.click('[data-seg="semana"]');
+  const sem = await L.p.evaluate(() => {
+    const linhas = [...document.querySelectorAll('.tab tbody tr')].map(tr => tr.dataset.dia);
+    return { linhas, seg: inicioSemana(estado.data), fim: somaDias(inicioSemana(estado.data), 6), titulo: document.querySelector('.cal-cab h2').textContent, w: [semanaIso('2026-12-13').n, semanaIso('2026-12-14').n, semanaIso('2027-01-01').n, semanaIso('2027-01-04').n, semanaIso('2026-01-01').n] };
+  });
+  verifica('semana começa à segunda-feira e tem até 7 dias', sem.linhas.length >= 1 && sem.linhas.length <= 7 && sem.linhas.every(d => d >= sem.seg && d <= sem.fim) && new Date(sem.seg + 'T12:00').getDay() === 1, sem.seg);
+  verifica('número da semana ISO 8601', sem.w.join(',') === '50,51,53,1,1', sem.w.join(','));
+  verifica('vista semanal com observações', /Observações da semana/.test(await L.p.textContent('main')) && /Duas altas/.test(await L.p.textContent('main')));
+  await L.p.screenshot({ path: join(SAIDA, 'semana.png'), fullPage: true });
+  const antesSem = await L.p.evaluate(() => estado.data);
+  await L.p.click('[data-acao="sem-ant"]');
+  verifica('navegar para a semana anterior', (await L.p.evaluate(() => estado.data)) === (await L.p.evaluate(d => somaDias(d, -7), antesSem)) && (await L.p.getAttribute('[data-seg="semana"]', 'aria-pressed')) === 'true');
+  await L.p.click('[data-acao="sem-seg"]');
+  await L.p.click('[data-seg="mes"]');
   await L.p.screenshot({ path: join(SAIDA, 'mes.png'), fullPage: true });
   verifica('vista mensal com área e enfermaria', (await L.p.locator('.tit-seccao', { hasText: 'Por área no mês' }).count()) === 1);
   verifica('vista mensal marca dias incompletos', (await L.p.locator('.marca-inc').count()) > 0);
@@ -110,11 +137,17 @@ async function descarregar(X, seletor, nome) {
   verifica('média por coluna usa só dias com valor', medias[0] === medias[1], medias.join(' = '));
   // Exportações
   await L.p.click('[data-tab="exportar"]');
-  await L.p.click('[data-atalho="2"]'); // este mês
+  // Atalhos de semana nas exportações (v1.8)
+  await L.p.click('.chip[data-atalho]:text("Semana anterior")');
+  const expSem = await L.p.evaluate(() => [estado.exp.de, estado.exp.ate, inicioSemana(hojeIso())]);
+  verifica('exportação: atalho «Semana anterior» (segunda a domingo)', expSem[1] === (await L.p.evaluate(s => somaDias(s, -1), expSem[2])) && expSem[0] === (await L.p.evaluate(s => somaDias(s, -7), expSem[2])), expSem.join(' '));
+  await L.p.click('.chip[data-atalho]:text("Esta semana")');
+  verifica('exportação: atalho «Esta semana»', (await L.p.evaluate(() => estado.exp.de === inicioSemana(hojeIso()) && estado.exp.ate === hojeIso())));
   await L.p.evaluate(() => { estado.exp.de = somaDias(hojeIso(), -19); estado.exp.ate = hojeIso(); render(); });
   const csv = await readFile(await descarregar(L, '[data-exportar="csv"]', 'altas.csv'), 'utf8');
   verifica('CSV com coluna «Estado do registo»', csv.split('\r\n')[0].includes('Estado do registo'));
   verifica('CSV assinala incompletos', /Incompleto \(\d\/4 áreas\)/.test(csv));
+  verifica('CSV com coluna «Observações»', csv.split('\r\n')[0].endsWith('Observações') && csv.includes('Área C: Duas altas  tardias'));
   await descarregar(L, '[data-exportar="xlsx"]', 'altas.xlsx');
   const pdf = await readFile(await descarregar(L, '[data-exportar="pdf"]', 'altas.pdf'));
   verifica('PDF gerado', pdf.subarray(0, 4).toString() === '%PDF' && pdf.length > 5000, `${pdf.length} bytes`);
@@ -127,6 +160,8 @@ async function descarregar(X, seletor, nome) {
     return textoVazio;
   });
   verifica('XLSX sem células de texto vazio (B3)', xlsxVazios === 0);
+  const pdfObs = await L.p.evaluate(async () => { const b = await gerarPDF(estado.exp, construirTabelas(estado.exp)); return b.size; });
+  verifica('PDF com observações gerado', pdfObs > 5000);
   await L.p.check('[data-exp="excluirIncompletos"]', { force: true });
   verifica('opção «Excluir dias com registo incompleto»', /incompletos? excluídos?/.test(await L.p.textContent('.cartao p.info >> nth=4').catch(() => '')) || /excluíd/.test(await L.p.textContent('main')));
   await L.p.evaluate(() => { estado.exp.de = '2015-01-01'; render(); });
@@ -178,12 +213,32 @@ if (!emuladores) {
   await semDialogo(A);
   await A.p.waitForSelector('[data-form="add-emails"] button');
   // Submissão direta do formulário: a página pode ser redesenhada por atualizações remotas durante o clique.
-  await A.p.evaluate(() => { const f = document.querySelector('[data-form="add-emails"]'); f.email.value = 'Colega@Exemplo.pt'; f.requestSubmit(); });
+  await A.p.evaluate(() => { const f = document.querySelector('[data-form="add-emails"]'); f.email.value = 'Colega@Exemplo.pt'; f.nome.value = 'Dra. Ana Colega'; f.requestSubmit(); });
   await A.p.waitForFunction(() => Sync.config?.emails?.includes('colega@exemplo.pt'), null, { timeout: 10000 }).catch(() => {});
   await B.p.click('[data-tab="definicoes"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
   await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
   await abrirAreas(A); await abrirAreas(B);
   verifica('colega autorizado recebe os dados', (await acesso(B)) === 'autorizado' && (await valor(B, 'enf:3B')) === 4);
+  // Nomes (v1.8): definido pelo administrador ao autorizar; mostrado no cabeçalho
+  verifica('nome do utilizador no cabeçalho, à esquerda do botão claro/escuro', (await B.p.textContent('#nomeUtilizador')) === 'Dra. Ana Colega'
+    && await B.p.evaluate(() => document.getElementById('nomeUtilizador').nextElementSibling.id === 'btnTema'));
+  verifica('sem nome definido: cabeçalho usa o nome da conta Google', (await A.p.textContent('#nomeUtilizador')) === 'admin@exemplo.pt' && !(await A.p.isHidden('#nomeUtilizador')));
+  verifica('intruso (sem acesso) também vê o próprio nome', (await C.p.textContent('#nomeUtilizador')) === 'intruso@exemplo.pt');
+  await B.p.click('[data-tab="definicoes"]');
+  await B.p.click('[data-editar-nome="colega@exemplo.pt"]'); await esperarDialogo(B);
+  await B.p.fill('#nomeNovo', 'Ana Colega'); await responder(B, true); await espera(2500);
+  verifica('utilizador altera o próprio nome', (await B.p.textContent('#nomeUtilizador')) === 'Ana Colega' && (await A.p.evaluate(() => Sync.nomes['colega@exemplo.pt'])) === 'Ana Colega');
+  const tentaOutro = await B.p.evaluate(async () => { try { await Sync.fb.setDoc(Sync.refConfig(), { nomes: { 'admin@exemplo.pt': 'Outro' } }, { merge: true }); return 'gravou'; } catch (e) { return e.code; } });
+  verifica('utilizador não altera o nome de outro', tentaOutro === 'permission-denied', tentaOutro);
+  await A.p.click('[data-tab="definicoes"]');
+  await A.p.click('[data-editar-nome="admin@exemplo.pt"]'); await esperarDialogo(A);
+  await A.p.fill('#nomeNovo', 'Luís (admin)'); await responder(A, true); await espera(2500);
+  verifica('lista de acessos mostra nome e e-mail', /Ana Colega/.test(await A.p.textContent('.admin-acesso')) && /colega@exemplo\.pt/.test(await A.p.textContent('.admin-acesso')) && (await A.p.textContent('#nomeUtilizador')) === 'Luís (admin)');
+  await A.p.click('[data-tab="registo"]'); await B.p.click('[data-tab="registo"]');
+  await abrirAreas(A); await abrirAreas(B);
+  await preencher(B, 'obs:A', 'Enfermaria 3-B com obras'); await espera(2500);
+  verifica('observação sincronizada entre utilizadores', (await valor(A, 'obs:A')) === 'Enfermaria 3-B com obras');
+  verifica('notificação mostra o nome do autor', await A.p.evaluate(() => /Ana Colega/.test(document.getElementById('toast').textContent) || Notificacoes.recentes.some(a => a.c === 'obs_A')));
   await Promise.all([preencher(A, 'enf:1A', 2), preencher(B, 'enf:2B', 3)]); await espera(2500);
   verifica('edições simultâneas em campos diferentes', (await valor(A, 'enf:2B')) === 3 && (await valor(B, 'enf:1A')) === 2);
   const notifA = await A.p.evaluate(() => Notificacoes.recentes.map(a => `${a.por}|${a.c}|${Notificacoes.tipo(a)}`));
@@ -209,7 +264,7 @@ if (!emuladores) {
   // Histórico do dia (S1)
   await B.p.click('[data-acao="historico-dia"]'); await espera(1500);
   const hist = await dialogo(B) || '';
-  verifica('histórico do dia mostra alterações e autores', /Histórico/.test(hist) && /admin/.test(hist) && /colega/.test(hist));
+  verifica('histórico do dia mostra alterações e autores (por nome)', /Histórico/.test(hist) && /Luís \(admin\)/.test(hist) && /Ana Colega/.test(hist) && /Enfermaria 3-B com obras/.test(hist));
   await responder(B, true);
   // Relógio atrasado 10 min (A1): a edição mais recente continua a prevalecer
   const D = await pagina('colega-relogio-atrasado', { cfg, desvioRelogio: -10 * 60000 });
@@ -248,6 +303,7 @@ if (!emuladores) {
   // Revogação
   await A.p.click('[data-remover="emails"][data-email="colega@exemplo.pt"]'); await responder(A, true); await espera(3000);
   verifica('acesso retirado ao colega', (await acesso(B)) === 'sem-acesso');
+  verifica('nome apagado ao retirar o acesso', (await A.p.evaluate(() => Sync.nomes['colega@exemplo.pt'])) === undefined);
   await A.p.screenshot({ path: join(SAIDA, 'partilha-admin.png'), fullPage: true });
 }
 

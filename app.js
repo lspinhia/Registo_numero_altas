@@ -8,7 +8,7 @@
  * © 2026 Luís Santos Pinheiro · criado com Claude Code.
  */
 
-const VERSAO = '1.7.0';
+const VERSAO = '1.8.0';
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -39,6 +39,25 @@ const diaSemana = s => DIAS_SEMANA[deIso(s).getDay()];
 const diaAbrev = s => DIAS_ABREV[deIso(s).getDay()];
 const nomeMes = (ano, mes) => `${MESES[mes]} de ${ano}`;
 const ultimoDiaMes = (ano, mes) => new Date(ano, mes + 1, 0).getDate();
+// Semana ISO 8601: de segunda-feira a domingo; a semana 1 é a que contém a primeira quinta-feira do ano.
+const inicioSemana = s => somaDias(s, -((deIso(s).getDay() + 6) % 7));
+function semanaIso(s) {
+  const qui = deIso(somaDias(inicioSemana(s), 3));
+  const ano = qui.getFullYear();
+  const n = Math.round((qui - new Date(ano, 0, 1)) / 86400000) / 7;
+  return { ano, n: Math.floor(n) + 1 };
+}
+function rotuloSemana(s) {
+  const de = inicioSemana(s), ate = somaDias(de, 6);
+  const d1 = deIso(de), d2 = deIso(ate);
+  const intervalo = d1.getMonth() === d2.getMonth()
+    ? `${d1.getDate()} a ${d2.getDate()} de ${MESES[d2.getMonth()]} de ${d2.getFullYear()}`
+    : d1.getFullYear() === d2.getFullYear()
+      ? `${d1.getDate()} de ${MESES[d1.getMonth()]} a ${d2.getDate()} de ${MESES[d2.getMonth()]} de ${d2.getFullYear()}`
+      : `${d1.getDate()} de ${MESES[d1.getMonth()]} de ${d1.getFullYear()} a ${d2.getDate()} de ${MESES[d2.getMonth()]} de ${d2.getFullYear()}`;
+  const w = semanaIso(s);
+  return { de, ate, titulo: `Semana ${w.n} de ${w.ano}`, intervalo };
+}
 
 function lerDataTexto(t) {
   t = (t || '').trim();
@@ -154,22 +173,45 @@ const INDICADORES = [
 const IND = Object.fromEntries(INDICADORES.map(i => [i.k, i]));
 const PROPS_ENF = INDICADORES.map(i => i.enf);
 const PROPS_AREA = INDICADORES.map(i => i.man);
-const PROPS = [...PROPS_ENF, ...PROPS_AREA];
+const PROPS = [...PROPS_ENF, ...PROPS_AREA];           // propriedades numéricas
+const PROPS_REC = [...PROPS, 'obs'];                    // todas as propriedades de um registo diário
+const MAX_OBS = 200; // caracteres da observação de cada área; tem de coincidir com MAX_OBS em scripts/gerar-regras.mjs
+const MAX_NOME = 60; // caracteres do nome de cada utilizador; tem de coincidir com MAX_NOME em scripts/gerar-regras.mjs
 const TODOS_CAMPOS = [
   ...PROPS_ENF.flatMap(p => ORDEM_ENF.map(id => `${p}_${id}`)),
   ...PROPS_AREA.flatMap(p => AREAS.map(a => `${p}_${a.id}`)),
+  ...AREAS.map(a => `obs_${a.id}`),
 ];
 
-const dados = new Map(); // data ISO -> { data, enf, ret, fda, man, mret, mfda, atualizado }
+const dados = new Map(); // data ISO -> { data, enf, ret, fda, man, mret, mfda, obs, atualizado }
 
 function novoRec(data, base) {
   const r = { data };
-  PROPS.forEach(p => { r[p] = { ...(base?.[p] || {}) }; });
+  PROPS_REC.forEach(p => { r[p] = { ...(base?.[p] || {}) }; });
   if (base?.atualizado) r.atualizado = base.atualizado;
   return r;
 }
+// Registo sem qualquer valor (nem contagens nem observações): não é guardado.
 function registoVazio(rec) {
+  return !rec || PROPS_REC.every(p => !Object.keys(rec[p] || {}).length);
+}
+// Registo sem contagens (pode ter observações): conta como «sem registo» nos totais e no calendário.
+function semContagens(rec) {
   return !rec || PROPS.every(p => !Object.keys(rec[p] || {}).length);
+}
+// Observação: uma linha de texto livre, sem caracteres de controlo, com o máximo de MAX_OBS caracteres.
+function limparObs(t, aparar = true) {
+  if (typeof t !== 'string') return null;
+  let v = t.replace(/[\u0000-\u001f\u007f]+/g, ' ');
+  if (aparar) v = v.trim();
+  v = v.slice(0, MAX_OBS);
+  return v.trim() ? v : null;
+}
+function obsArea(rec, area) { const v = rec?.obs?.[area.id]; return typeof v === 'string' && v.trim() ? v : null; }
+function limparNome(t) {
+  if (typeof t !== 'string') return null;
+  const v = t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NOME).trim();
+  return v || null;
 }
 
 function editar(data, fn, silencioso = false) {
@@ -232,7 +274,7 @@ function divergeReal(rec, area, ind = 'alt') { return divergeArea(rec, area, ind
  * de altas ou todas as enfermarias com valor; o dia está completo quando as quatro áreas o estão. */
 function areaCompleta(rec, a) { return manualArea(rec, a) !== null || enfComValor(rec, a) === a.enf.length; }
 function estadoRegisto(rec) {
-  if (registoVazio(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
+  if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
   const n = AREAS.filter(a => areaCompleta(rec, a)).length;
   return n === AREAS.length
     ? { cls: 'completo', completo: true, n, txt: 'Completo' }
@@ -281,6 +323,10 @@ function abrirDiaNotificado(dia) {
 function garantirMes({ ano, mes }) {
   const de = `${ano}-${pad(mes + 1)}-01`, ate = `${ano}-${pad(mes + 1)}-${pad(ultimoDiaMes(ano, mes))}`;
   Sync.garantirPeriodo(de, ate).then(mudou => { if (mudou) renderRemoto(); });
+}
+function garantirSemana(data) {
+  const de = inicioSemana(data);
+  Sync.garantirPeriodo(de, somaDias(de, 6)).then(mudou => { if (mudou) renderRemoto(); });
 }
 // Mudança de dia com a aplicação aberta (p. ex. turno da noite): atualiza «hoje» e avisa.
 function verificarMudancaDia() {
@@ -388,6 +434,7 @@ function cartaoArea(a, rec) {
     <div class="area-mini">
       <span>Retidas <b data-tot-ret="${a.id}">—</b></span><span>Fora de área <b data-tot-fda="${a.id}">—</b></span>
       <span class="aviso-mini" data-aviso-mini="${a.id}" hidden>⚠ divergência</span>
+      <span class="obs-mini" data-obs-mini="${a.id}" ${obsArea(rec, a) ? '' : 'hidden'} title="Tem observação">Obs.</span>
     </div>
     <div class="area-corpo" id="corpo-${a.id}" ${desenrolada ? '' : 'hidden'}>
       <div class="aviso" data-aviso-area="${a.id}" hidden></div>
@@ -397,6 +444,7 @@ function cartaoArea(a, rec) {
         <label class="interruptor"><input type="checkbox" data-manual-toggle="${a.id}" ${aberto ? 'checked' : ''}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>
         <div data-manual-linha="${a.id}" ${aberto ? '' : 'hidden'}>${linha(`Total ${a.id}`, 'man', 'mret', 'mfda', a.id, `total manual da ${a.nome}`)}</div>
       </div>
+      <label class="obs-linha"><span>Obs.</span><input type="text" data-campo="obs:${a.id}" maxlength="${MAX_OBS}" value="${esc(obsArea(rec, a) ?? '')}" placeholder="Observações da área (opcional)" autocomplete="off" enterkeyhint="next" aria-label="Observações, ${a.nome}"></label>
     </div>
   </section>`;
 }
@@ -438,13 +486,14 @@ function atualizarResumo() {
       : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias está incompleta (${enfComValor(rec, a, i.k)}/${a.enf.length}).`).join(' ') + (div.length ? ' Prevalece o total manual.' : '');
     elA.classList.toggle('suave', !div.some(i => divergeReal(rec, a, i.k)));
     q(`[data-aviso-mini="${a.id}"]`).hidden = !INDICADORES.some(i => divergeReal(rec, a, i.k));
+    q(`[data-obs-mini="${a.id}"]`).hidden = !obsArea(rec, a);
   }
   const ts = totalServico(rec);
   q('#resumoTotal').textContent = fmtNum(ts);
   q('#resumoInd').textContent = rec ? `Retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))} · Fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}` : '';
   const nAreas = AREAS.filter(a => totalArea(rec, a) !== null).length;
   const ult = ultimaAlteracao(estado.data);
-  const txtUlt = rec && ult && ult.por ? ` · última alteração: ${ult.por}, ${new Date(ult.ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
+  const txtUlt = rec && ult && ult.por ? ` · última alteração: ${nomeDe(ult.por)}, ${new Date(ult.ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
   q('#resumoSub').textContent = rec
     ? `${estadoRegisto(rec).completo ? 'Registo completo' : `Registo incompleto: ${nAreas} de 4 áreas com total`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias${txtUlt}`
     : 'Ainda sem registo';
@@ -459,6 +508,13 @@ function atualizarResumo() {
 
 function definirCampo(campo, texto) {
   const [tipo, id] = campo.split(':');
+  if (tipo === 'obs') {
+    if (!AREA_POR_ID[id]) return;
+    const v = limparObs(texto, false);
+    editar(estado.data, rec => { if (v === null) delete rec.obs[id]; else rec.obs[id] = v; }, true);
+    atualizarResumo();
+    return;
+  }
   if (!PROPS.includes(tipo)) return;
   let v = texto === '' || texto === null ? null : parseInt(texto, 10);
   if (v !== null && (isNaN(v) || v < 0)) v = v < 0 ? 0 : null;
@@ -490,7 +546,7 @@ const itemEnf = (rec, id, ponto = false) => ({ nome: ENF[id].nome, cor: ENF[id].
 
 function vistaTotaisDia() {
   const rec = dados.get(estado.data);
-  if (!rec) {
+  if (semContagens(rec) && !AREAS.some(a => obsArea(rec, a))) {
     return `<section class="cartao vazio"><div class="grande">📋</div><p>Não existe registo para ${fmtLonga(estado.data)}.</p>
       <button class="btn" data-tab="registo">Registar este dia</button></section>`;
   }
@@ -512,6 +568,7 @@ function vistaTotaisDia() {
       <span class="selo ${real ? 'aviso-selo' : ''}">${origemArea(rec, a)}</span>
       <div class="area-mini" style="margin-bottom:4px"><span>Retidas <b>${fmtNum(totalArea(rec, a, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalArea(rec, a, 'fda'))}</b></span></div>
       ${grelhaInd(a.enf.map(([id]) => itemEnf(rec, id)), maxEnf)}${nota}
+      ${obsArea(rec, a) ? `<p class="obs-tot"><b>Obs.:</b> ${esc(obsArea(rec, a))}</p>` : ''}
     </section>`;
   }).join('');
   const porEnf = ORDEM_ENF.map(id => itemEnf(rec, id, true)).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
@@ -522,9 +579,8 @@ function vistaTotaisDia() {
     <section class="cartao">${grelhaInd(porEnf, maxEnf)}</section>`;
 }
 
-function vistaTotaisMes() {
-  const { ano, mes } = estado.mesCal;
-  const n = ultimoDiaMes(ano, mes);
+// Totais de um período (semana ISO ou mês civil): dias = datas ISO do período, por ordem.
+function vistaTotaisPeriodo(dias, cabecalho, txt) {
   const linhas = [];
   // Somas e número de dias com valor, por coluna (médias = soma ÷ dias com valor nessa coluna).
   const acc = () => ({ s: 0, n: 0 });
@@ -533,9 +589,11 @@ function vistaTotaisMes() {
   const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(ORDEM_ENF.map(id => [id, acc()]))]));
   const somaT = Object.fromEntries(INDICADORES.map(i => [i.k, acc()]));
   let nDias = 0, nInc = 0;
-  for (let d = 1; d <= n; d++) {
-    const s = `${ano}-${pad(mes + 1)}-${pad(d)}`;
+  let nObs = 0;
+  for (const s of dias) {
     const rec = dados.get(s);
+    const obsDia = AREAS.filter(a => obsArea(rec, a));
+    nObs += obsDia.length;
     const er = estadoRegisto(rec);
     if (er.cls === 'vazio') continue;
     nDias++;
@@ -546,18 +604,18 @@ function vistaTotaisMes() {
       AREAS.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
       ORDEM_ENF.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
     });
-    linhas.push(`<tr data-dia="${s}"><td>${pad(d)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+    linhas.push(`<tr data-dia="${s}"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
-  const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
-      <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
-      <h2>${nomeMes(ano, mes)}<small>${pl(nDias, 'dia de registo', 'dias de registo')}${nInc ? ` (${nInc} ${nInc === 1 ? 'incompleto' : 'incompletos'})` : ''}</small></h2>
-      <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button></div>`;
-  if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos neste mês.</p></section>`;
+  const cab = cabecalho(`${pl(nDias, 'dia de registo', 'dias de registo')}${nInc ? ` (${nInc} ${nInc === 1 ? 'incompleto' : 'incompletos'})` : ''}`);
+  // Observações do período (por dia e por área)
+  const obs = dias.flatMap(s => AREAS.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}"><span class="obs-quando">${fmtCurta(s)}</span> <b style="color:${a.cor}">${a.nome}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
+  const blocoObs = obs.length ? `<h2 class="tit-seccao">Observações ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join('')}</ul></section>` : '';
+  if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
   const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
   const maxE = Math.max(1, ...Object.values(somaE.alt).map(o => o.s));
   const maxA = Math.max(1, ...Object.values(somaA.alt).map(o => o.s));
   return `${cab}
-    <section class="cartao heroi"><div class="rot">Total de altas do Serviço no mês</div><div class="n">${somaT.alt.s}</div>
+    <section class="cartao heroi"><div class="rot">Total de altas do Serviço ${txt.noPeriodo}</div><div class="n">${somaT.alt.s}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de área <b>${somaT.fda.s}</b></span></div>
       <div class="sub">média de ${media(somaT.alt)} altas por dia com registo</div>
       <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${somaA.alt[a.id].s}</span>`).join('')}</div></section>
@@ -567,20 +625,42 @@ function vistaTotaisMes() {
       <tbody>${linhas.join('')}</tbody>
       <tfoot><tr><td>Total</td>${AREAS.map(a => `<td>${somaA.alt[a.id].s}</td>`).join('')}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
       <tr><td>Média/dia</td>${AREAS.map(a => `<td>${media(somaA.alt[a.id])}</td>`).join('')}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
-    </table></div><p class="info">Colunas A a D: altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias com valor nessa coluna. Toque ou clique num dia para o abrir.</p></section>
-    <h2 class="tit-seccao">Por área no mês</h2>
+    </table></div><p class="info">Colunas A a D: altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias com valor nessa coluna. ${nObs ? ' ✎ dia com observações.' : ''} Toque ou clique num dia para o abrir.</p></section>
+    <h2 class="tit-seccao">Por área ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(AREAS.map(a => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
       <p class="info">Soma dos totais diários de cada área (incluindo totais introduzidos manualmente).</p></section>
-    <h2 class="tit-seccao">Por enfermaria no mês</h2>
+    <h2 class="tit-seccao">Por enfermaria ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(ORDEM_ENF.map(id => ({ nome: ENF[id].nome, cor: ENF[id].area.cor, ponto: true, alt: somaE.alt[id].s, ret: somaE.ret[id].s, fda: somaE.fda[id].s })), maxE)}
-      <p class="info">Soma dos valores registados por enfermaria (não inclui totais de área introduzidos apenas manualmente).</p></section>`;
+      <p class="info">Soma dos valores registados por enfermaria (não inclui totais de área introduzidos apenas manualmente).</p></section>${blocoObs}`;
+}
+
+function vistaTotaisMes() {
+  const { ano, mes } = estado.mesCal;
+  const dias = Array.from({ length: ultimoDiaMes(ano, mes) }, (_, i) => `${ano}-${pad(mes + 1)}-${pad(i + 1)}`);
+  return vistaTotaisPeriodo(dias, sub => `<div class="cal-cab cartao" style="margin-bottom:12px">
+      <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
+      <h2>${nomeMes(ano, mes)}<small>${sub}</small></h2>
+      <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button></div>`,
+  { rotDia: s => s.slice(8), noPeriodo: 'no mês', nestePeriodo: 'neste mês', doPeriodo: 'do mês' });
+}
+
+function vistaTotaisSemana() {
+  const sem = rotuloSemana(estado.data);
+  const dias = Array.from({ length: 7 }, (_, i) => somaDias(sem.de, i));
+  return vistaTotaisPeriodo(dias, sub => `<div class="cal-cab cartao" style="margin-bottom:12px">
+      <button class="icone" data-acao="sem-ant" aria-label="Semana anterior">${SVG.esq}</button>
+      <h2>${sem.titulo}<small>${sem.intervalo} · ${sub}</small></h2>
+      <button class="icone" data-acao="sem-seg" aria-label="Semana seguinte">${SVG.dir}</button></div>`,
+  { rotDia: s => `${s.slice(8)}/${s.slice(5, 7)}`, noPeriodo: 'na semana', nestePeriodo: 'nesta semana', doPeriodo: 'da semana' });
 }
 
 function vistaTotais() {
   const seg = `<div class="segmentado" role="group" aria-label="Período dos totais">
     <button data-seg="dia" class="${estado.vistaTotais === 'dia' ? 'ativo' : ''}">Dia</button>
+    <button data-seg="semana" class="${estado.vistaTotais === 'semana' ? 'ativo' : ''}">Semana</button>
     <button data-seg="mes" class="${estado.vistaTotais === 'mes' ? 'ativo' : ''}">Mês</button></div>`;
   if (estado.vistaTotais === 'mes') return seg + vistaTotaisMes();
+  if (estado.vistaTotais === 'semana') return seg + vistaTotaisSemana();
   return seg + blocoData() + blocoCalendario() + vistaTotaisDia();
 }
 
@@ -594,9 +674,12 @@ function atalhosPeriodo() {
   const h = deIso(hoje);
   const y = h.getFullYear(), m = h.getMonth();
   const pm = new Date(y, m - 1, 1);
+  const seg = inicioSemana(hoje);
   return [
     ['Hoje', hoje, hoje],
     ['Ontem', somaDias(hoje, -1), somaDias(hoje, -1)],
+    ['Esta semana', seg, hoje],
+    ['Semana anterior', somaDias(seg, -7), somaDias(seg, -1)],
     ['Este mês', `${y}-${pad(m + 1)}-01`, hoje],
     ['Mês anterior', iso(pm), iso(new Date(y, m, 0))],
     ['Últimos 30 dias', somaDias(hoje, -29), hoje],
@@ -724,12 +807,14 @@ function construirTabela(f, ind = 'alt') {
     for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) {
       const rec0 = dados.get(d);
       const er = estadoRegisto(rec0);
-      const rec = er.cls === 'vazio' ? null : rec0;
-      if (rec) nComRegisto++;
+      const obs = areas.filter(a => obsArea(rec0, a)).map(a => `${a.nome}: ${obsArea(rec0, a)}`).join('; ');
+      // Um dia só com observações (sem contagens) é exportado como «Sem registo», com as observações.
+      const rec = er.cls === 'vazio' && !obs ? null : rec0;
+      if (er.cls !== 'vazio') nComRegisto++;
       if (!rec && !f.vazios) continue;
-      if (rec && !er.completo && f.excluirIncompletos) { nExcluidos++; continue; }
+      if (er.cls === 'parcial' && f.excluirIncompletos) { nExcluidos++; continue; }
       const valores = colunas.map(c => {
-        if (!rec) return null;
+        if (!rec || er.cls === 'vazio') return null;
         if (c.tipo === 'enf') return valorEnf(rec, c.id, ind);
         if (c.tipo === 'area') return totalArea(rec, c.area, ind);
         return totalServico(rec, areas, ind);
@@ -739,7 +824,7 @@ function construirTabela(f, ind = 'alt') {
         const s = somaArea(rec, a, ind);
         return `${a.nome} (${nomeInd.toLowerCase()}): total introduzido manualmente${s !== null && s !== manualArea(rec, a, ind) ? ` (soma das enfermarias: ${s})` : ''}`;
       }).join('; ');
-      linhas.push({ data: d, valores, manuais, notas, estado: er });
+      linhas.push({ data: d, valores, manuais, notas, obs, estado: er });
     }
   }
   const agrega = media => colunas.map((_, i) => {
@@ -750,7 +835,8 @@ function construirTabela(f, ind = 'alt') {
   const somas = agrega(false), medias = agrega(true);
   const temNotas = linhas.some(l => l.notas);
   const temIncompletos = linhas.some(l => l.estado.cls === 'parcial');
-  return { ind, nomeInd, areas, grupos, colunas, linhas, somas, medias, rotTotal, temNotas, nComRegisto, nExcluidos, temIncompletos };
+  const temObs = linhas.some(l => l.obs);
+  return { ind, nomeInd, areas, grupos, colunas, linhas, somas, medias, rotTotal, temNotas, temObs, nComRegisto, nExcluidos, temIncompletos };
 }
 const MAX_DIAS_PERIODO = 5 * 366;
 function periodoValido(f) { return (deIso(f.ate) - deIso(f.de)) / 86400000 < MAX_DIAS_PERIODO; }
@@ -805,10 +891,12 @@ function gerarCSV(f, ts) {
   const temNotas = ts.some(t => t.temNotas);
   const cab = ['Data', 'Dia da semana', 'Estado do registo', ...inter((t, i) => varios ? `${base.colunas[i].rot} — ${t.nomeInd}` : base.colunas[i].rot)];
   if (temNotas) cab.push('Notas');
+  if (base.temObs) cab.push('Observações');
   const L = [cab.map(q).join(sep)];
   base.linhas.forEach((l, j) => {
     const r = [fmtCurta(l.data), diaSemana(l.data), rotEstado(l), ...inter((t, i) => num(t.linhas[j].valores[i]))];
     if (temNotas) r.push(notasCombinadas(ts, j));
+    if (base.temObs) r.push(l.obs);
     L.push(r.map(q).join(sep));
   });
   L.push(['Total do período', '', '', ...inter((t, i) => num(t.somas[i]))].map(q).join(sep));
@@ -836,11 +924,13 @@ function serialExcel(d) {
 function folhaDiaria(X, t) {
   const cab = ['Data', 'Dia da semana', 'Estado do registo', ...t.colunas.map(c => c.rot)];
   if (t.temNotas) cab.push('Notas');
+  if (t.temObs) cab.push('Observações');
   const aoa = [cab];
   // Valores em falta ficam como células vazias (null), e não como texto vazio, para não afetar fórmulas.
   t.linhas.forEach(l => {
     const r = [serialExcel(l.data), diaSemana(l.data), rotEstado(l), ...l.valores];
     if (t.temNotas) r.push(l.notas || null);
+    if (t.temObs) r.push(l.obs || null);
     aoa.push(r);
   });
   aoa.push([]);
@@ -856,7 +946,7 @@ function folhaDiaria(X, t) {
     const ref = X.utils.encode_cell({ r: rMed, c });
     if (ws[ref] && ws[ref].t === 'n') ws[ref].z = '0.0';
   }
-  ws['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 22 }, ...t.colunas.map(c => ({ wch: Math.max(9, c.rot.length + 2) })), ...(t.temNotas ? [{ wch: 60 }] : [])];
+  ws['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 22 }, ...t.colunas.map(c => ({ wch: Math.max(9, c.rot.length + 2) })), ...(t.temNotas ? [{ wch: 60 }] : []), ...(t.temObs ? [{ wch: 60 }] : [])];
   ws['!autofilter'] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(1, t.linhas.length), c: cab.length - 1 } }) };
   return ws;
 }
@@ -995,6 +1085,24 @@ async function gerarPDF(f, ts) {
     }
   });
 
+  // Observações das áreas selecionadas (uma vez, independentemente do indicador)
+  if (base.temObs) {
+    if (y > H - 40) { doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...PRIM);
+    doc.text('Observações', 10, y);
+    autoTable(doc, {
+      startY: y + 3,
+      head: [['Data', 'Dia', 'Área', 'Observação']],
+      body: base.linhas.flatMap(l => base.areas.filter(a => obsArea(dados.get(l.data), a)).map(a => [fmtCurta(l.data), diaAbrev(l.data), a.nome, obsArea(dados.get(l.data), a)])),
+      theme: 'striped',
+      margin: { left: 10, right: 10, bottom: 14 },
+      styles: { fontSize: 8.5, cellPadding: 1.4 },
+      headStyles: { fillColor: PRIM },
+      columnStyles: { 0: { cellWidth: 20 }, 1: { cellWidth: 11 }, 2: { cellWidth: 18 } },
+    });
+    y = doc.lastAutoTable.finalY + 8;
+  }
+
   // Resumo do período
   const resumo = linhasResumo(ts);
   const cabR = cabResumo(ts);
@@ -1092,6 +1200,7 @@ function sanear(r) {
   const ok = v => Number.isInteger(v) && v >= 0 && v <= 999;
   for (const p of PROPS_ENF) for (const id of ORDEM_ENF) { const v = r[p]?.[id]; if (ok(v)) out[p][id] = v; }
   for (const p of PROPS_AREA) for (const a of AREAS) { const v = r[p]?.[a.id]; if (ok(v)) out[p][a.id] = v; }
+  for (const a of AREAS) { const v = limparObs(r.obs?.[a.id]); if (v !== null) out.obs[a.id] = v; }
   return registoVazio(out) ? null : out;
 }
 
@@ -1162,8 +1271,11 @@ async function importarCopia(file) {
  * Um valor apagado é guardado como v = null, para que o apagamento também se propague.
  */
 const SERVICO = 'mi';
-const CAMPO_RE = /^(enf|ret|fda|man|mret|mfda)_([A-Z0-9]+)$/;
+const CAMPO_RE = /^(enf|ret|fda|man|mret|mfda|obs)_([A-Z0-9]+)$/;
 const campoValido = c => { const m = CAMPO_RE.exec(c); return !!m && (PROPS_ENF.includes(m[1]) ? !!ENF[m[2]] : !!AREA_POR_ID[m[2]]); };
+const ehObs = c => c.startsWith('obs_');
+// Valor de um campo recebido do servidor ou de uma cópia (inválido → null).
+const valorValido = (c, v) => ehObs(c) ? limparObs(v) : (Number.isInteger(v) && v >= 0 && v <= 999 ? v : null);
 const JANELA_DIAS = 60;           // dias recentes mantidos em escuta contínua
 const ATRASO_ENVIO = 800;          // ms de pausa antes de enviar (agrupa teclas)
 const MAX_CAMPOS_ENVIO = 6;        // campos por escrita; tem de coincidir com MAX_CAMPOS em scripts/gerar-regras.mjs
@@ -1175,6 +1287,7 @@ function verTs(t) { if (t > ultimoTsVisto && t <= Date.now() + 10 * 60000) ultim
 
 function rotuloCampo(c) {
   const [, tipo, id] = CAMPO_RE.exec(c);
+  if (tipo === 'obs') return `Obs. ${AREA_POR_ID[id].nome}`;
   const ind = INDICADORES.find(i => i.enf === tipo || i.man === tipo);
   const onde = PROPS_ENF.includes(tipo) ? ENF[id].nome : `Total ${AREA_POR_ID[id].nome}`;
   return `${onde} (${ind.nome})`;
@@ -1196,7 +1309,7 @@ const Notificacoes = {
   resumo(lista) {
     const autores = [...new Set(lista.map(a => a.por))];
     const dias = [...new Set(lista.map(a => a.data))].sort();
-    const quem = autores.length === 1 ? autores[0] : `${autores.length} utilizadores`;
+    const quem = autores.length === 1 ? nomeDe(autores[0]) : `${autores.length} utilizadores`;
     const onde = dias.length === 1 ? `o dia ${fmtCurta(dias[0])}` : `${dias.length} dias`;
     return { titulo: `${quem} atualizou ${onde}`, corpo: lista.slice(0, 4).map(a => this.descrever(a)).join('\n') + (lista.length > 4 ? `\n(e mais ${lista.length - 4})` : ''), dias };
   },
@@ -1237,7 +1350,7 @@ function blocoNotificacoes() {
   const plat = plataforma();
   const negadas = 'Notification' in window && Notification.permission === 'denied';
   const notaIos = plat.so === 'ios' && !instalada() ? '<p class="info">No iPhone e no iPad, as notificações do sistema só estão disponíveis com a aplicação instalada no ecrã principal (iOS 16.4 ou posterior).</p>' : '';
-  const lista = n.recentes.slice(0, 15).map(a => `<li><span class="notif-quando">${new Date(a.recebido).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span> <b>${esc(a.por)}</b> ${n.tipo(a)} ${esc(fmtCurta(a.data))} · ${esc(n.descrever(a))}</li>`).join('');
+  const lista = n.recentes.slice(0, 15).map(a => `<li><span class="notif-quando">${new Date(a.recebido).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span> <b>${esc(nomeDe(a.por))}</b> ${n.tipo(a)} ${esc(fmtCurta(a.data))} · ${esc(n.descrever(a))}</li>`).join('');
   return `<h2 class="tit-seccao">Notificações</h2>
     <section class="cartao">
       <label class="interruptor"><input type="checkbox" data-notif="app" ${n.app ? 'checked' : ''}><span class="pista"></span><span>Avisar na aplicação quando outro utilizador acrescenta, altera ou remove valores</span></label>
@@ -1271,6 +1384,10 @@ const Sync = {
   tentativas: new Map(),   // data -> n.º de reconciliações após recusa
 
   get email() { return (this.user?.email || '').toLowerCase(); },
+  get nomes() { const n = this.config?.nomes; return n && typeof n === 'object' ? n : {}; },
+  // Nome a apresentar do utilizador com sessão iniciada: o definido no registo partilhado,
+  // senão o nome da conta Google, senão o e-mail.
+  get nomeProprio() { return limparNome(this.nomes[this.email]) || limparNome(this.user?.displayName || '') || this.email; },
   get admin() { return this.acesso === 'autorizado' && !!this.config?.admins?.includes(this.email); },
   get ativo() { return !!this.user && this.acesso === 'autorizado'; },
   get corte() { return somaDias(hojeIso(), -JANELA_DIAS); },
@@ -1341,16 +1458,33 @@ const Sync = {
     } catch (e) { this.falha(e); }
   },
 
-  async alterarLista(lista, email, adicionar) {
+  async alterarLista(lista, email, adicionar, nome = null) {
     email = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('E-mail inválido'); return; }
     const atual = (this.config?.[lista] || []).map(x => String(x).toLowerCase());
     if (adicionar && atual.includes(email)) { toast('Esse e-mail já consta da lista'); return; }
     if (!adicionar && lista === 'admins' && atual.filter(x => x !== email).length === 0) { toast('Tem de existir pelo menos um administrador'); return; }
     const F = this.fb;
+    const corpo = { [lista]: adicionar ? F.arrayUnion(email) : F.arrayRemove(email) };
+    nome = limparNome(nome);
+    if (adicionar && nome) corpo.nomes = { [email]: nome };
+    // Ao retirar o acesso por completo (de ambas as listas), apaga também o nome.
+    const outra = lista === 'admins' ? 'emails' : 'admins';
+    if (!adicionar && !(this.config?.[outra] || []).map(x => String(x).toLowerCase()).includes(email) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
     try {
-      await F.setDoc(this.refConfig(), { [lista]: adicionar ? F.arrayUnion(email) : F.arrayRemove(email) }, { merge: true });
+      await F.setDoc(this.refConfig(), corpo, { merge: true });
       toast(adicionar ? 'Acesso concedido' : 'Acesso retirado');
+    } catch (e) { this.falha(e); }
+  },
+
+  // Define (ou retira, com nome vazio) o nome de um utilizador. Os administradores podem alterar
+  // qualquer nome; os restantes utilizadores apenas o próprio (garantido pelas regras).
+  async definirNome(email, nome) {
+    const F = this.fb;
+    nome = limparNome(nome);
+    try {
+      await F.setDoc(this.refConfig(), { nomes: { [email]: nome ?? F.deleteField() } }, { merge: true });
+      toast(nome ? 'Nome guardado' : 'Nome removido');
     } catch (e) { this.falha(e); }
   },
 
@@ -1445,13 +1579,13 @@ const Sync = {
     for (const [c, info] of Object.entries(d.campos)) {
       if (!campoValido(c) || !info) continue;
       const ts = tsNum(info.ts);
-      const v = Number.isInteger(info.v) && info.v >= 0 && info.v <= 999 ? info.v : null;
+      const v = valorValido(c, info.v);
       const por = typeof info.por === 'string' ? info.por : '';
       conhecidos[c] = { v, ts, por };
       verTs(ts);
       if (ts > tsNum(m.ts[c])) {
         const anterior = valorCampo(atual, c);
-        if (anterior !== v && this.email && m.por[c] === this.email && por && por !== this.email) avisos.push(`${rotuloCampo(c)}: ${fmtNum(anterior)} → ${fmtNum(v)}, por ${por}`);
+        if (anterior !== v && this.email && m.por[c] === this.email && por && por !== this.email) avisos.push(`${rotuloCampo(c)}: ${fmtNum(anterior)} → ${fmtNum(v)}, por ${nomeDe(por)}`);
         if (alteracoes && anterior !== v && por && por !== this.email) alteracoes.push({ data: d.data, c, anterior, v, por, ts });
         definirValorCampo(rec, c, v);
         m.ts[c] = ts; m.por[c] = por;
@@ -1658,10 +1792,12 @@ function guardarMeta(data, m) {
 function valorCampo(rec, c) {
   const [, tipo, id] = CAMPO_RE.exec(c);
   const v = rec?.[tipo]?.[id];
+  if (tipo === 'obs') return typeof v === 'string' && v.trim() ? v : null;
   return ehInteiro(v) ? v : null;
 }
 function definirValorCampo(rec, c, v) {
   const [, tipo, id] = CAMPO_RE.exec(c);
+  rec[tipo] ||= {};
   if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
 }
 function gravarLocal(rec) {
@@ -1720,7 +1856,18 @@ function chaveEstadoSync() {
   return Sync.estado;
 }
 
+// Nome do utilizador com sessão iniciada, no cabeçalho (à esquerda do botão claro/escuro).
+function atualizarNomeCabecalho() {
+  const el = document.getElementById('nomeUtilizador');
+  if (!el) return;
+  const nome = Sync.user ? Sync.nomeProprio : '';
+  el.hidden = !nome;
+  el.textContent = nome;
+  el.title = Sync.user ? `Sessão iniciada: ${nome}${nome !== Sync.email ? ` (${Sync.email})` : ''}` : '';
+}
+
 function atualizarIndicadorNuvem() {
+  atualizarNomeCabecalho();
   const b = document.getElementById('btnNuvem');
   if (!b) return;
   b.hidden = !Sync.disponivel;
@@ -1733,22 +1880,49 @@ function atualizarIndicadorNuvem() {
   if (el) { el.textContent = rot; el.parentElement.className = `estado-sync ${cls}`; }
 }
 
+// Nome a apresentar para um e-mail (autoria de alterações, listas): o nome definido, senão o e-mail.
+function nomeDe(email) {
+  const e = String(email || '').toLowerCase();
+  return limparNome(Sync.nomes[e]) || e;
+}
+
 function listaEmails(lista, rotulo) {
   const itens = Sync.config?.[lista] || [];
   return `<div class="lista-acesso">
     <h3>${rotulo}</h3>
-    ${itens.length ? `<ul>${itens.map(e => `<li><span>${esc(e)}</span>${lista === 'admins' && itens.length === 1 ? '' : `<button class="link perigo-link" data-remover="${lista}" data-email="${esc(e)}" aria-label="Retirar ${esc(e)}">Retirar</button>`}</li>`).join('')}</ul>` : '<p class="info">Nenhum.</p>'}
+    ${itens.length ? `<ul>${itens.map(e => {
+      const nome = limparNome(Sync.nomes[String(e).toLowerCase()]);
+      return `<li><span class="ua"><span class="ua-nome ${nome ? '' : 'sem'}">${nome ? esc(nome) : 'Sem nome'}</span><span class="ua-email">${esc(e)}</span></span>
+        <span class="ua-acoes"><button class="link" data-editar-nome="${esc(e)}" aria-label="Alterar o nome de ${esc(e)}">Nome</button>${lista === 'admins' && itens.length === 1 ? '' : `<button class="link perigo-link" data-remover="${lista}" data-email="${esc(e)}" aria-label="Retirar ${esc(e)}">Retirar</button>`}</span></li>`;
+    }).join('')}</ul>` : '<p class="info">Nenhum.</p>'}
     <form class="linha-add" data-form="add-${lista}" autocomplete="off">
+      <input type="text" name="nome" maxlength="${MAX_NOME}" placeholder="Nome (p. ex. Dr. Luís Pinheiro)" aria-label="Nome do utilizador a adicionar">
       <input type="email" name="email" placeholder="nome@gmail.com" required aria-label="E-mail a adicionar">
       <button class="btn sec pequeno" type="submit">Adicionar</button>
     </form></div>`;
+}
+
+async function editarNome(email) {
+  email = String(email).toLowerCase();
+  const proprio = email === Sync.email;
+  const atual = limparNome(Sync.nomes[email]) || '';
+  const ok = await confirmar({
+    titulo: proprio ? 'O meu nome' : 'Nome do utilizador',
+    texto: `${proprio ? 'Nome apresentado no cabeçalho e na autoria das suas alterações' : `Nome de ${email}, apresentado no cabeçalho e na autoria das alterações`}. Deixe vazio para usar ${proprio ? 'o nome da conta Google' : 'o e-mail'}.`,
+    html: `<label class="campo" style="margin:4px 0 16px">Nome<input type="text" id="nomeNovo" maxlength="${MAX_NOME}" value="${esc(atual)}" autocomplete="name"></label>`,
+    ok: 'Guardar',
+  });
+  if (!ok) return;
+  const novo = limparNome(confirmar.campos.nomeNovo || '');
+  if ((novo || '') === atual) return;
+  Sync.definirNome(email, novo);
 }
 
 function blocoSincronizacao() {
   if (!Sync.disponivel) return '';
   const [rot, cls] = ROTULOS_SYNC[chaveEstadoSync()];
   const erro = Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : '';
-  const quem = Sync.user ? `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.email || Sync.user.displayName || 'utilizador')}</b>.</p>` : '';
+  const quem = Sync.user ? `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.nomeProprio || 'utilizador')}</b>${Sync.nomeProprio !== Sync.email ? ` (${esc(Sync.email)})` : ''}.${Sync.acesso === 'autorizado' ? ` <button class="link" data-editar-nome="${esc(Sync.email)}">Alterar o meu nome</button>` : ''}</p>` : '';
   const sair = '<div class="botoes-linha"><button class="btn sec" data-acao="sync-sair">Terminar sessão</button></div>';
   let corpo;
   if (!Sync.pronto) corpo = '<p class="info">A preparar a sincronização…</p>';
@@ -1769,7 +1943,7 @@ function blocoSincronizacao() {
       ${erro}${sair}`;
     if (Sync.admin) {
       corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gestão de acessos</h3>
-        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas.</p>
+        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas e os nomes. Cada utilizador pode alterar o próprio nome.</p>
         ${listaEmails('emails', 'Utilizadores autorizados')}
         ${listaEmails('admins', 'Administradores')}</div>`;
     }
@@ -1820,8 +1994,7 @@ function atualizarCamposNoLocal() {
   app.querySelectorAll('input[data-campo]').forEach(inp => {
     if (inp === document.activeElement) return;
     const [tipo, id] = inp.dataset.campo.split(':');
-    const v = rec?.[tipo]?.[id];
-    inp.value = ehInteiro(v) ? v : '';
+    inp.value = valorCampo(rec, `${tipo}_${id}`) ?? '';
   });
   atualizarResumo();
 }
@@ -1839,6 +2012,8 @@ document.addEventListener('focusout', () => { setTimeout(() => { if (renderPende
 
 /* ---------- Eventos ---------- */
 document.addEventListener('click', async e => {
+  const nm = e.target.closest('[data-editar-nome]');
+  if (nm) { editarNome(nm.dataset.editarNome); return; }
   const rem = e.target.closest('[data-remover]');
   if (rem) {
     if (await confirmar({ titulo: 'Retirar acesso', texto: `A conta ${rem.dataset.email} deixa de poder aceder ao registo partilhado.`, ok: 'Retirar', perigo: true }))
@@ -1862,7 +2037,7 @@ document.addEventListener('click', async e => {
   if (el.dataset.tab) { estado.tab = el.dataset.tab; render(false); return; }
   if (el.dataset.dia) {
     irPara(el.dataset.dia);
-    if (el.tagName === 'TR') { estado.vistaTotais = 'dia'; render(false); }
+    if (el.tagName === 'TR' || el.tagName === 'LI') { estado.vistaTotais = 'dia'; render(false); }
     return;
   }
   if (el.dataset.passo) {
@@ -1876,7 +2051,12 @@ document.addEventListener('click', async e => {
     if (navigator.vibrate) navigator.vibrate(8);
     return;
   }
-  if (el.dataset.seg) { estado.vistaTotais = el.dataset.seg; render(); if (el.dataset.seg === 'mes') garantirMes(estado.mesCal); return; }
+  if (el.dataset.seg) {
+    estado.vistaTotais = el.dataset.seg; render();
+    if (el.dataset.seg === 'mes') garantirMes(estado.mesCal);
+    if (el.dataset.seg === 'semana') garantirSemana(estado.data);
+    return;
+  }
   if (el.dataset.atalho) { const [, de, ate] = atalhosPeriodo()[+el.dataset.atalho]; estado.exp.de = de; estado.exp.ate = ate; render(); return; }
   if (el.dataset.toggleArea) {
     const a = AREA_POR_ID[el.dataset.toggleArea];
@@ -1894,6 +2074,9 @@ document.addEventListener('click', async e => {
 
   switch (el.dataset.acao) {
     case 'dia-ant': irPara(somaDias(estado.data, -1)); break;
+    case 'sem-ant': case 'sem-seg':
+      irPara(somaDias(estado.data, el.dataset.acao === 'sem-ant' ? -7 : 7));
+      garantirSemana(estado.data); break;
     case 'dia-seg': irPara(somaDias(estado.data, 1)); break;
     case 'hoje': irPara(hojeIso()); break;
     case 'toggle-cal': estado.calAberto = !estado.calAberto; render(); break;
@@ -1917,7 +2100,7 @@ document.addEventListener('click', async e => {
     case 'limpar-dia': {
       if (!dados.has(estado.data)) { toast('Este dia não tem registo'); break; }
       if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(estado.data)}.${Sync.ativo ? ' O registo partilhado é alterado para todos os utilizadores; os valores anteriores ficam no histórico de alterações.' : ''}`, ok: 'Apagar', perigo: true })) {
-        editar(estado.data, r => { PROPS.forEach(p => { r[p] = {}; }); });
+        editar(estado.data, r => { PROPS_REC.forEach(p => { r[p] = {}; }); });
         estado.manualAberto.clear();
         render();
       }
@@ -1929,7 +2112,7 @@ document.addEventListener('click', async e => {
       catch (e) { toast('Não foi possível obter o histórico (sem rede?)'); break; }
       const hora = ts => new Date(ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const corpo = itens.length
-        ? `<table class="hist"><thead><tr><th>Quando</th><th>Campo</th><th>Valor</th><th>Por</th></tr></thead><tbody>${itens.slice(0, 200).map(h => `<tr><td>${esc(hora(h.ts))}</td><td>${esc(rotuloCampo(h.campo))}</td><td class="n">${h.v === null ? 'apagado' : esc(String(h.v))}</td><td>${esc(String(h.por || '').split('@')[0])}</td></tr>`).join('')}</tbody></table>${itens.length > 200 ? '<p>Mostram-se as 200 alterações mais recentes.</p>' : ''}`
+        ? `<table class="hist"><thead><tr><th>Quando</th><th>Campo</th><th>Valor</th><th>Por</th></tr></thead><tbody>${itens.slice(0, 200).map(h => `<tr><td>${esc(hora(h.ts))}</td><td>${esc(rotuloCampo(h.campo))}</td><td class="n">${h.v === null ? 'apagado' : esc(String(h.v))}</td><td>${esc(h.por ? (limparNome(Sync.nomes[String(h.por).toLowerCase()]) || String(h.por).split('@')[0]) : '')}</td></tr>`).join('')}</tbody></table>${itens.length > 200 ? '<p>Mostram-se as 200 alterações mais recentes.</p>' : ''}`
         : '<p>Não há alterações registadas no histórico para este dia (o histórico existe desde a versão 1.5.0).</p>';
       await confirmar({ titulo: `Histórico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
       break;
@@ -1959,11 +2142,11 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (!el.matches('input[data-campo]')) return;
+  if (el.dataset.campo.startsWith('obs:')) el.dataset.sujo = '1';
   if (estado.data > hoje && !estado.futuroOk.has(estado.data)) {
     const [tipo, id] = el.dataset.campo.split(':');
-    const v = dados.get(estado.data)?.[tipo]?.[id];
     const tentado = el.value;
-    el.value = ehInteiro(v) ? v : '';
+    el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
     podeEditar().then(ok => { if (ok) { el.value = tentado; definirCampo(el.dataset.campo, tentado); el.focus(); } });
     return;
   }
@@ -1973,10 +2156,16 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.matches('input[data-campo]')) {
-    // normaliza a apresentação (p. ex. valores negativos ou decimais)
+    // normaliza a apresentação (p. ex. valores negativos ou decimais; espaços nas observações)
     const [tipo, id] = el.dataset.campo.split(':');
-    const v = dados.get(estado.data)?.[tipo]?.[id];
-    el.value = ehInteiro(v) ? v : '';
+    if (tipo === 'obs') {
+      const antes = valorCampo(dados.get(estado.data), `obs_${id}`);
+      const v = limparObs(el.value);
+      if (v !== antes) editar(estado.data, r => { if (v === null) delete r.obs[id]; else r.obs[id] = v; }, true);
+      if (el.dataset.sujo) { delete el.dataset.sujo; toast('Guardado'); }
+      atualizarResumo();
+    }
+    el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
     Sync.enviarAgora(); // o campo foi concluído: envia já, sem esperar pelo atraso de agrupamento
   } else if (el.matches('[data-manual-toggle]')) {
     const id = el.dataset.manualToggle;
@@ -2023,7 +2212,8 @@ document.addEventListener('submit', e => {
   const add = /^add-(emails|admins)$/.exec(e.target.dataset.form || '');
   if (add) {
     e.preventDefault();
-    Sync.alterarLista(add[1], String(new FormData(e.target).get('email') || ''), true);
+    const fd = new FormData(e.target);
+    Sync.alterarLista(add[1], String(fd.get('email') || ''), true, String(fd.get('nome') || ''));
     return;
   }
   if (e.target.dataset.form === 'data-manual') {

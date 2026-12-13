@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+<meta charset="utf-8">
+<title>Registo de Altas — Manual do utilizador</title>
+<!-- Fonte do manual. Gerar o PDF com «npm run manual» (scripts/gerar-manual.mjs); {{VERSAO}} é substituído pela versão da app. -->
+<style>
+  @page { size: A4; margin: 0; }
+  :root { --p: #0b4f5c; --p2: #12808f; --claro: #e0f2f4; --texto: #1d2b30; --suave: #5b6b70; --linha: #d6e1e4; --aviso: #b45309; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: Inter, "DejaVu Sans", sans-serif; color: var(--texto); font-size: 9.6pt; line-height: 1.5; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .pagina { width: 210mm; height: 297mm; padding: 18mm 17mm 20mm; position: relative; overflow: hidden; page-break-after: always; break-after: page; }
+  .pagina:last-child { page-break-after: auto; break-after: auto; }
+  h2 { display: flex; align-items: center; gap: 9px; font-size: 15pt; color: var(--p); margin: 0 0 9px; font-weight: 700; letter-spacing: -.2px; }
+  h2 .n { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--p); color: #fff; font-size: 10pt; flex: none; }
+  h2 + p { margin-top: 0; }
+  h3 { font-size: 10.5pt; color: var(--p2); margin: 13px 0 4px; }
+  p { margin: 0 0 7px; text-align: justify; hyphens: auto; }
+  ul, ol { margin: 0 0 8px; padding-left: 17px; }
+  li { margin: 2px 0; }
+  b { font-weight: 650; }
+  .seccao { margin-bottom: 15px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 8.8pt; }
+  th { background: var(--p); color: #fff; text-align: left; padding: 5px 8px; font-weight: 600; }
+  td { padding: 5px 8px; border-bottom: 1px solid var(--linha); vertical-align: top; }
+  tr:nth-child(even) td { background: #f6fafb; }
+  .duas { display: grid; grid-template-columns: 1fr 62mm; gap: 7mm; align-items: start; }
+  .duas.larga { grid-template-columns: 1fr 70mm; }
+  figure { margin: 0 0 8px; text-align: center; }
+  figure img { width: 100%; border-radius: 10px; box-shadow: 0 1px 6px rgba(0, 0, 0, .18); border: 1px solid var(--linha); }
+  figcaption { font-size: 7.6pt; color: var(--suave); margin-top: 4px; }
+  .nota { border-left: 3px solid var(--p2); background: var(--claro); padding: 7px 10px; border-radius: 0 8px 8px 0; margin: 8px 0; font-size: 9pt; }
+  .nota.aviso { border-color: var(--aviso); background: #fdf3e7; }
+  .nota p:last-child { margin-bottom: 0; }
+  .tecla { display: inline-block; border: 1px solid #9fb1b6; border-radius: 4px; padding: 0 4px; font-size: 8.2pt; line-height: 1.35; background: #fff; }
+  .novo { display: inline-block; font-size: 6.8pt; font-weight: 700; color: #fff; background: var(--aviso); border-radius: 4px; padding: 0 4px; margin-left: 5px; vertical-align: 2px; letter-spacing: .3px; }
+  .indice { columns: 2; column-gap: 12mm; margin: 4px 0 18px; padding: 0; list-style: none; }
+  .indice li { display: flex; gap: 10px; border-bottom: 1px solid var(--linha); padding: 5px 0; margin: 0; break-inside: avoid; }
+  .indice li span { color: var(--p2); font-weight: 700; width: 16px; }
+  .faq h3 { color: var(--texto); font-size: 9.8pt; margin: 9px 0 2px; }
+  /* Capa */
+  .capa { background: linear-gradient(150deg, #0b4f5c 0%, #0e6b78 55%, #16909c 100%); color: #fff; padding: 26mm 20mm; }
+  .capa .icone { width: 26mm; height: 26mm; border-radius: 7mm; background: rgba(255, 255, 255, .14); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
+  .capa .icone img { width: 21mm; height: 21mm; border-radius: 5mm; }
+  .capa h1 { font-size: 34pt; margin: 22mm 0 4mm; letter-spacing: -.6px; line-height: 1.1; }
+  .capa .sub { font-size: 13pt; opacity: .9; line-height: 1.55; }
+  .capa .versao { display: inline-block; margin-top: 13mm; border: 1.5px solid rgba(255, 255, 255, .8); border-radius: 30px; padding: 2.4mm 6mm; font-weight: 600; font-size: 10.5pt; }
+  .capa .endereco { margin-top: 12mm; font-size: 10pt; }
+  .capa .endereco b { display: block; margin-bottom: 1mm; }
+  .capa .endereco a { color: #fff; }
+  .capa .telemovel { position: absolute; right: 17mm; bottom: 36mm; width: 66mm; border-radius: 9mm; padding: 2.6mm; background: #10272c; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+  .capa .telemovel img { width: 100%; border-radius: 6.6mm; display: block; }
+  .capa .rodape { position: absolute; left: 20mm; bottom: 20mm; width: 92mm; font-size: 8.2pt; opacity: .9; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<!-- ============ Capa ============ -->
+<section class="pagina capa">
+  <div class="icone"><img src="../../icons/icon-192.png" alt=""></div>
+  <h1>Registo de Altas</h1>
+  <div class="sub">Serviço de Medicina Interna<br>Manual do utilizador</div>
+  <div class="versao">Versão {{VERSAO}} · dezembro de 2026</div>
+  <div class="endereco"><b>Endereço da aplicação</b><a href="https://lspinhia.github.io/Registo_numero_altas/">https://lspinhia.github.io/Registo_numero_altas/</a></div>
+  <div class="telemovel"><img src="img/capa.png" alt=""></div>
+  <div class="rodape">© 2026 Luís Santos Pinheiro · criado com Claude Code<br>Documento de distribuição interna. Não contém nem se destina a conter dados de doentes.</div>
+</section>
+
+<!-- ============ Índice e 1 ============ -->
+<section class="pagina">
+  <h2>Índice</h2>
+  <ol class="indice">
+    <li><span>1</span>O que é a aplicação</li>
+    <li><span>2</span>Instalação</li>
+    <li><span>3</span>Início de sessão e acesso</li>
+    <li><span>4</span>Registar um dia</li>
+    <li><span>5</span>O calendário</li>
+    <li><span>6</span>Consultar totais</li>
+    <li><span>7</span>Exportar dados</li>
+    <li><span>8</span>Trabalho partilhado</li>
+    <li><span>9</span>Funções de administrador</li>
+    <li><span>10</span>Aspeto e cópias de segurança</li>
+    <li><span>11</span>Privacidade e boas práticas</li>
+    <li><span>12</span>Perguntas frequentes</li>
+  </ol>
+
+  <div class="seccao">
+    <h2><span class="n">1</span>O que é a aplicação</h2>
+    <p>O <b>Registo de Altas</b> serve para registar, todos os dias, o número de altas do Serviço de Medicina Interna, por enfermaria e por área, e para consultar e exportar os totais diários, semanais e mensais. Funciona no telemóvel e no computador, pode ser instalada como uma aplicação e tem quatro separadores: <b>Registo</b>, <b>Totais</b>, <b>Exportar</b> e <b>Definições</b>. Os registos ficam partilhados entre todos os utilizadores autorizados: o que um colega regista surge, em segundos, nos dispositivos dos restantes.</p>
+    <p>Para cada enfermaria, e para o total de cada área, registam-se três contagens <b>independentes</b>; cada área tem ainda um campo de observações:</p>
+    <table>
+      <tr><th style="width:32%">Campo</th><th>Significado na aplicação</th></tr>
+      <tr><td><b>Altas</b></td><td>Número de altas do dia. É o indicador principal e o que determina os totais do Serviço.</td></tr>
+      <tr><td><b>Altas retidas</b></td><td>Contagem própria, segundo os critérios do Serviço. Não se soma às altas.</td></tr>
+      <tr><td><b>Fora de área</b></td><td>Contagem própria, segundo os critérios do Serviço. Não se soma às altas.</td></tr>
+      <tr><td><b>Obs.</b> <span class="novo">NOVO</span></td><td>Uma linha de texto livre por área e por dia (até 200 caracteres), para registar circunstâncias relevantes. Não se destina a dados de doentes.</td></tr>
+    </table>
+    <p>O Serviço está organizado em quatro áreas:</p>
+    <table>
+      <tr><th style="width:32%">Área</th><th>Enfermarias</th></tr>
+      <tr><td style="color:#0e7490"><b>Área A</b></td><td>Med. 3-B · Med. 3-C</td></tr>
+      <tr><td style="color:#4f46e5"><b>Área B</b></td><td>Med. 1-A · Med. 1-B · Med. 1-C</td></tr>
+      <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
+      <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
+    </table>
+    <div class="nota"><p><b>Novidades da versão {{VERSAO}}.</b> Vista <b>Semana</b> nos totais (secção 6); atalhos de semana nas exportações (secção 7); campo <b>Obs.</b> em cada área (secção 4); <b>nome</b> de cada utilizador, visível no cabeçalho e na autoria das alterações (secções 3, 8 e 9).</p></div>
+  </div>
+</section>
+
+<!-- ============ 2 e 3 ============ -->
+<section class="pagina">
+  <div class="seccao">
+    <h2><span class="n">2</span>Instalação</h2>
+    <p>A aplicação abre-se num navegador, no endereço <b>https://lspinhia.github.io/Registo_numero_altas/</b>. Recomenda-se instalá-la, para que passe a abrir a partir de um ícone próprio («Altas MI»), como qualquer outra aplicação.</p>
+    <table>
+      <tr><th style="width:22%">Dispositivo</th><th>Como instalar</th></tr>
+      <tr><td><b>Windows</b></td><td>No Chrome ou no Edge, clicar em <b>Instalar</b> no cabeçalho da aplicação ou no ícone de instalação à direita da barra de endereço. A aplicação fica no menu Iniciar.</td></tr>
+      <tr><td><b>Mac</b></td><td>No Safari (macOS 14 ou posterior): menu <b>Ficheiro → Adicionar à Dock…</b>. No Chrome ou no Edge: como no Windows; a aplicação fica no Launchpad.</td></tr>
+      <tr><td><b>Android</b></td><td>No Chrome, tocar em <b>Instalar</b> no cabeçalho da aplicação ou, no menu ⋮, em <b>Instalar aplicação</b>.</td></tr>
+      <tr><td><b>iPhone / iPad</b></td><td>No Safari, tocar em <b>Partilhar</b> e depois em <b>Adicionar ao ecrã principal</b>.</td></tr>
+    </table>
+    <p>A própria aplicação mostra os passos adequados ao dispositivo em uso: toque em <b>Instalar</b> no cabeçalho ou consulte <b>Definições → Instalar a aplicação</b>. O Firefox para computador pode não permitir a instalação; nesse caso, use o Chrome, o Edge ou o Safari.</p>
+    <div class="nota"><p><b>Atualizações.</b> A aplicação atualiza-se sozinha. Quando há uma versão nova, é aplicada ao reabrir a aplicação (ou logo que termine a edição em curso). A versão instalada vê-se em <b>Definições → Sobre</b>.</p></div>
+  </div>
+  <div class="seccao duas">
+    <div>
+      <h2><span class="n">3</span>Início de sessão e acesso</h2>
+      <p>Para ver e preencher o registo partilhado do Serviço é necessário iniciar sessão com uma conta Google que tenha sido autorizada por um administrador.</p>
+      <ol>
+        <li>Comunique ao administrador do registo o endereço de e-mail da sua conta Google (e o nome que pretende ver associado às suas alterações).</li>
+        <li>Abra o separador <b>Definições</b> e, na secção <b>Conta e sincronização</b>, toque em <b>Entrar com Google</b>.</li>
+        <li>Escolha a conta autorizada. A partir desse momento, os dados do Serviço surgem no dispositivo e as suas alterações são partilhadas.</li>
+      </ol>
+      <p>Se a conta ainda não estiver autorizada, a aplicação indica-o. Depois de o administrador a acrescentar, toque em <b>Verificar novamente</b> ou reabra a aplicação.</p>
+      <h3>O seu nome <span class="novo">NOVO</span></h3>
+      <p>Com sessão iniciada, o seu nome surge no cabeçalho, à esquerda do botão claro/escuro. É o nome definido pelo administrador ou, na falta dele, o da conta Google. Pode alterá-lo em <b>Definições → Conta e sincronização → Alterar o meu nome</b>; deixar o campo vazio repõe o nome da conta Google.</p>
+      <div class="nota aviso"><p><b>Janelas pop-up.</b> O início de sessão abre uma janela da Google. Se o navegador a bloquear, autorize janelas pop-up para este endereço.</p></div>
+    </div>
+    <figure><img src="img/entrar.png" alt=""><figcaption>Antes de iniciar sessão</figcaption>
+      <img src="img/conta.png" alt="" style="margin-top:10px"><figcaption>Sessão iniciada: nome, estado e «Alterar o meu nome»</figcaption></figure>
+  </div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="pagina">
+  <h2><span class="n">4</span>Registar um dia</h2>
+  <div class="duas">
+    <div>
+      <h3>Escolher a data</h3>
+      <p>No separador <b>Registo</b>, a data em uso aparece no topo. Pode mudá-la de quatro formas:</p>
+      <ul>
+        <li>com as setas <span class="tecla">‹</span> <span class="tecla">›</span> (dia anterior ou seguinte);</li>
+        <li>escrevendo a data no formato <b>dd/mm/aaaa</b> e tocando em <span class="tecla">Ir</span>;</li>
+        <li>tocando num dia do <b>calendário</b> mensal;</li>
+        <li>com o botão <span class="tecla">Hoje</span>.</li>
+      </ul>
+      <p>O registo numa data futura pede confirmação, para evitar enganos.</p>
+      <h3>Resumo do dia</h3>
+      <p>Por baixo do calendário, uma faixa mostra o total de altas do Serviço nesse dia, as altas retidas e as fora de área, e indica se o registo do dia está <b>completo</b> ou <b>incompleto</b> (ver secção 5), bem como o autor e a hora da última alteração.</p>
+    </div>
+    <figure><img src="img/registo.png" alt=""><figcaption>Separador Registo: data, calendário e resumo do dia</figcaption></figure>
+  </div>
+  <div class="duas larga" style="margin-top:4px">
+    <div>
+      <h3>Introduzir os valores das enfermarias</h3>
+      <p>Cada área surge como um cartão com o respetivo total. Toque ou clique no <b>título da área</b> para mostrar ou ocultar as enfermarias.</p>
+      <p>Em cada enfermaria há três colunas: <b>Altas</b>, <b>Retidas</b> e <b>Fora de área</b>. Escreva o número diretamente ou, nas altas, use os botões <span class="tecla">−</span> e <span class="tecla">+</span>. A tecla <span class="tecla">Enter</span> passa ao campo seguinte.</p>
+      <p><b>Os valores são guardados automaticamente</b>, à medida que se escreve; não há botão «Guardar».</p>
+      <div class="nota"><p><b>Vazio não é zero.</b> Um campo vazio («—») significa «ainda não registado». Para indicar que não houve altas, escreva <b>0</b>.</p></div>
+    </div>
+    <figure><img src="img/area.png" alt=""><figcaption>Área expandida, com as três colunas e o campo «Obs.»</figcaption></figure>
+  </div>
+</section>
+
+<!-- ============ 4 (cont.) e 5 ============ -->
+<section class="pagina">
+  <div class="duas larga">
+    <div>
+      <h3 style="margin-top:0">Observações da área <span class="novo">NOVO</span></h3>
+      <p>Na última linha de cada área, abaixo de «Introduzir os totais da área manualmente», o campo <b>Obs.</b> aceita uma linha de texto livre (até 200 caracteres) sobre esse dia e essa área, por exemplo camas bloqueadas ou uma enfermaria encerrada. É guardado e partilhado como os restantes valores e surge na vista de totais e nas exportações. Quando uma área tem observação, o resumo da área (mesmo recolhida) mostra a indicação <b>Obs.</b></p>
+      <div class="nota aviso"><p>Não escreva nas observações nomes, números de processo ou outros elementos que identifiquem doentes.</p></div>
+      <h3>Total manual de uma área</h3>
+      <p>O total de cada área é, por defeito, a soma das suas enfermarias. Se apenas souber o total da área, ative <b>Introduzir os totais da área manualmente</b> e preencha a linha «Total». O total manual prevalece sobre a soma.</p>
+      <p>Se o total manual for diferente da soma de todas as enfermarias, a aplicação assinala uma <b>divergência ⚠</b>. Se faltarem enfermarias por preencher, indica apenas «soma incompleta».</p>
+      <h3>Ações sobre o dia</h3>
+      <ul>
+        <li><b>Expandir / Recolher todas as áreas.</b></li>
+        <li><b>Dia sem altas</b>: põe a 0 os três indicadores em todas as enfermarias (pede confirmação se já existirem valores). As observações mantêm-se.</li>
+        <li><b>Histórico de alterações do dia</b>: mostra quem alterou o quê e quando (secção 8).</li>
+        <li><b>Apagar registo do dia</b>: apaga todos os valores e observações desse dia, para todos os utilizadores.</li>
+      </ul>
+    </div>
+    <figure><img src="img/manual.png" alt=""><figcaption>Total manual ativado na Área A</figcaption>
+      <img src="img/acoes.png" alt="" style="margin-top:8px"><figcaption>Ações sobre o dia</figcaption></figure>
+  </div>
+  <div class="seccao" style="margin-top:8px">
+    <h2><span class="n">5</span>O calendário</h2>
+    <p>O calendário mensal mostra, em cada dia com registo, o total de altas do Serviço. As cores indicam o estado do registo:</p>
+    <table>
+      <tr><th style="width:30%">Aspeto</th><th>Significado</th></tr>
+      <tr><td>Fundo azul-claro</td><td><b>Registo completo</b>: as quatro áreas têm total (todas as enfermarias preenchidas ou total manual de altas).</td></tr>
+      <tr><td>Riscado, com contorno</td><td><b>Registo incompleto</b>: há pelo menos uma área sem total completo.</td></tr>
+      <tr><td>Contorno</td><td>Dia de hoje.</td></tr>
+      <tr><td>Fundo escuro</td><td>Dia selecionado.</td></tr>
+    </table>
+    <p>O botão do calendário junto à data mostra-o ou oculta-o; as setas do cabeçalho do calendário mudam de mês. Um dia que tenha apenas observações, sem contagens, conta como «sem registo».</p>
+  </div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="pagina">
+  <h2><span class="n">6</span>Consultar totais</h2>
+  <div class="duas">
+    <div>
+      <p>O separador <b>Totais</b> tem três vistas, escolhidas no topo: <b>Dia</b>, <b>Semana</b> e <b>Mês</b>.</p>
+      <h3>Dia</h3>
+      <p>Total do Serviço no dia, com altas retidas e fora de área; o total e a origem de cada área (soma das enfermarias ou total manual), com a discriminação por enfermaria e a observação da área, se existir; e a lista das enfermarias ordenada pelo número de altas.</p>
+      <h3>Semana <span class="novo">NOVO</span></h3>
+      <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
+      <h3>Mês</h3>
+      <p>Total mensal do Serviço; tabela com uma linha por dia e colunas por área, altas, retidas e fora de área; totais e médias do período; e somas por área e por enfermaria. Toque numa linha para abrir esse dia.</p>
+      <h3>Observações do período</h3>
+      <p>Nas vistas de semana e de mês, os dias com observações estão marcados com ✎ e as observações surgem, por dia e por área, numa lista no fim da página. Toque numa observação para abrir o dia.</p>
+      <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
+    </div>
+    <figure><img src="img/totais-semana.png" alt=""><figcaption>Totais: vista semanal</figcaption></figure>
+  </div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section class="pagina">
+  <h2><span class="n">7</span>Exportar dados</h2>
+  <div class="duas">
+    <div>
+      <p>No separador <b>Exportar</b>, escolha o que pretende incluir:</p>
+      <ol>
+        <li><b>Período</b>: datas «De» e «Até», ou um atalho (Hoje, Ontem, <b>Esta semana</b>, <b>Semana anterior</b>, Este mês, Mês anterior, Últimos 30 dias, Este ano, Ano anterior). «Esta semana» vai de segunda-feira até hoje; «Semana anterior», de segunda-feira a domingo da semana passada. Para outra semana, indique as datas de segunda-feira e de domingo. O período máximo é de cinco anos.</li>
+        <li><b>Indicadores</b>: Altas, Altas retidas e/ou Fora de área.</li>
+        <li><b>Áreas e enfermarias</b> a incluir. O ficheiro tem sempre o total de cada área selecionada.</li>
+        <li><b>Opções</b>: incluir dias sem registo; excluir dias com registo incompleto.</li>
+        <li>Escolha o <b>formato</b>. No telemóvel pode ainda optar entre <b>Descarregar</b> e <b>Partilhar</b> (por exemplo, por e-mail).</li>
+      </ol>
+      <table>
+        <tr><th style="width:18%">Formato</th><th>Conteúdo</th></tr>
+        <tr><td><b>CSV</b></td><td>Texto separado por ponto e vírgula, para Excel ou outros programas; indicadores lado a lado.</td></tr>
+        <tr><td><b>XLSX</b></td><td>Livro Excel com uma folha por indicador e uma folha «Resumo».</td></tr>
+        <tr><td><b>PDF</b></td><td>Relatório paginado e pronto a imprimir, com uma secção por indicador, as observações e o resumo do período.</td></tr>
+      </table>
+      <p>Todos os formatos incluem a coluna <b>Estado do registo</b> (no PDF, os dias incompletos estão marcados com †), os totais e as médias do período. Quando há observações das áreas selecionadas, o CSV e o XLSX têm uma coluna <b>Observações</b> e o PDF uma tabela própria. <span class="novo">NOVO</span></p>
+      <figure style="margin-top:6px"><img src="img/exportar-botoes.png" alt="" style="width:80%"><figcaption>Botões de exportação</figcaption></figure>
+    </div>
+    <figure><img src="img/exportar.png" alt=""><figcaption>Período (com os atalhos de semana), indicadores e áreas</figcaption></figure>
+  </div>
+</section>
+
+<!-- ============ 8 ============ -->
+<section class="pagina">
+  <h2><span class="n">8</span>Trabalho partilhado</h2>
+  <div class="duas">
+    <div>
+      <p>Todos os utilizadores autorizados trabalham sobre o <b>mesmo registo</b>. Cada valor (cada indicador de cada enfermaria, cada total manual e cada observação) é tratado separadamente:</p>
+      <ul>
+        <li>se dois colegas alterarem <b>campos diferentes</b> ao mesmo tempo, ambas as alterações ficam guardadas;</li>
+        <li>se alterarem o <b>mesmo campo</b>, prevalece a <b>edição mais recente</b>; se outro utilizador alterar um valor que registou, a aplicação avisa-o.</li>
+      </ul>
+      <h3>Cabeçalho: nome e sincronização</h3>
+      <p>O cabeçalho mostra o <b>nome</b> de quem tem a sessão iniciada e o ícone de nuvem com o estado da sincronização: <b>Sincronizado</b>, <b>A enviar alterações…</b>, <b>Sem rede</b> ou erro. Toque na nuvem para ver os pormenores.</p>
+      <h3>Sem rede</h3>
+      <p>A aplicação continua a funcionar sem ligação: os valores ficam guardados no dispositivo e são enviados automaticamente quando a rede voltar.</p>
+      <div class="nota aviso"><p><b>Data e hora do dispositivo.</b> A partilha depende de o relógio do dispositivo estar certo. Mantenha ativo o acerto automático da data e da hora. Se a aplicação indicar que alterações foram recusadas, verifique o relógio e volte a editar os valores.</p></div>
+      <h3>Notificações</h3>
+      <p>Quando outro utilizador acrescenta, altera ou remove um valor, a aplicação mostra um aviso com o <b>nome</b> do autor e o dia. Em <b>Definições → Notificações</b> pode desligar os avisos, ativar as <b>notificações do sistema</b> (com a aplicação aberta em segundo plano; tocar na notificação abre o dia alterado) e rever as alterações recebidas. Com a aplicação fechada não há avisos.</p>
+      <h3>Histórico de alterações</h3>
+      <p>No separador Registo, o botão <b>Histórico de alterações do dia</b> mostra cada alteração desse dia, com a hora, o campo, o novo valor e o autor (pelo nome, quando definido).</p>
+    </div>
+    <figure><img src="img/cabecalho.png" alt=""><figcaption>Cabeçalho: nome do utilizador, tema e sincronização</figcaption>
+      <img src="img/historico.png" alt="" style="margin-top:10px"><figcaption>Histórico de alterações do dia</figcaption></figure>
+  </div>
+</section>
+
+<!-- ============ 9 e 10 ============ -->
+<section class="pagina">
+  <div class="seccao duas larga">
+    <div>
+      <h2><span class="n">9</span>Funções de administrador</h2>
+      <p>Os administradores gerem quem pode aceder ao registo, em <b>Definições → Conta e sincronização → Gestão de acessos</b>:</p>
+      <ul>
+        <li><b>Utilizadores autorizados</b>: podem ver e preencher o registo. Para acrescentar, escreva o <b>nome</b> e o <b>e-mail</b> da conta Google e toque em <b>Adicionar</b>. O nome é opcional.</li>
+        <li><b>Administradores</b>: podem, além disso, gerir as listas e os nomes e importar cópias de segurança.</li>
+        <li><b>Nome</b> <span class="novo">NOVO</span>: altera o nome de um utilizador (o nome surge no cabeçalho desse utilizador, nas notificações e no histórico). Um nome vazio passa a mostrar o e-mail. Cada utilizador pode também alterar o próprio nome.</li>
+        <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar de ambas as listas). Tem de existir sempre pelo menos um administrador.</li>
+      </ul>
+      <div class="nota"><p><b>Importar cópias.</b> No registo partilhado, só administradores podem importar uma cópia de segurança. A importação compara campo a campo e só aplica valores mais recentes do que os atuais; nunca apaga valores que não constem da cópia.</p></div>
+    </div>
+    <figure><img src="img/acessos.png" alt=""><figcaption>Gestão de acessos, com nome e e-mail (vista de administrador)</figcaption></figure>
+  </div>
+  <div class="seccao">
+    <h2><span class="n">10</span>Aspeto e cópias de segurança</h2>
+    <p><b>Tema:</b> o botão com a lua ou o sol, no cabeçalho, alterna entre claro e escuro. Em <b>Definições → Aspeto</b> pode escolher <b>Automático</b> (segue o dispositivo), <b>Claro</b> ou <b>Escuro</b>, e a cor <b>Azul petróleo</b> ou <b>Cinzento</b>.</p>
+    <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos, incluindo as observações. Com o registo partilhado, os dados já estão guardados na nuvem; a cópia serve para arquivo próprio.</p>
+  </div>
+</section>
+
+<!-- ============ 11 e 12 ============ -->
+<section class="pagina">
+  <div class="seccao">
+    <h2><span class="n">11</span>Privacidade e boas práticas</h2>
+    <div class="nota aviso"><p><b>Não introduza dados de doentes.</b> A aplicação destina-se apenas a contagens diárias agregadas e a observações de natureza organizativa. Nunca escreva nomes, números de processo ou quaisquer outros elementos que identifiquem doentes, nem nas observações.</p></div>
+    <ul>
+      <li>Os registos partilhados ficam num serviço da Google (Firebase), em servidores na União Europeia, num projeto gerido pelo responsável do registo.</li>
+      <li>Cada alteração fica associada ao e-mail de quem a fez. Esse e-mail, e o nome definido para cada utilizador, são visíveis aos restantes utilizadores autorizados.</li>
+      <li>Num computador partilhado, termine sempre a sessão (<b>Definições → Terminar sessão</b>) e assinale <b>Apagar também os dados guardados neste dispositivo</b>.</li>
+      <li>Preencha o registo, de preferência, no próprio dia, e complete os dias assinalados como incompletos.</li>
+      <li>Antes de exportar para reuniões ou relatórios, confirme que o período não tem dias incompletos, ou use a opção que os exclui.</li>
+    </ul>
+  </div>
+  <div class="seccao faq">
+    <h2><span class="n">12</span>Perguntas frequentes</h2>
+    <h3>Escrevi um valor errado. Como corrijo?</h3>
+    <p>Basta escrever o valor correto no mesmo campo; para o deixar «não registado», apague o número. A alteração é guardada e partilhada automaticamente.</p>
+    <h3>Os valores de um colega não aparecem.</h3>
+    <p>Verifique o indicador de nuvem no cabeçalho. Se estiver «Sem rede», os dados chegam quando houver ligação. Confirme também que iniciou sessão com a conta autorizada.</p>
+    <h3>A aplicação diz que a minha conta não tem acesso.</h3>
+    <p>Peça ao administrador que acrescente o e-mail da sua conta Google e toque em «Verificar novamente».</p>
+    <h3>Qual a diferença entre «0» e um campo vazio?</h3>
+    <p>«0» significa que não houve altas; o campo vazio significa que a enfermaria ainda não foi registada. Só o «0» conta como registo completo.</p>
+    <h3>O nome no cabeçalho não é o meu, ou está errado.</h3>
+    <p>Confirme que iniciou sessão com a sua conta. Para corrigir o nome, use <b>Definições → Alterar o meu nome</b> ou peça ao administrador.</p>
+    <h3>A que semana pertence o dia 1 de janeiro?</h3>
+    <p>Depende do dia da semana: segundo a norma ISO 8601, se 1 de janeiro calhar de sexta-feira a domingo, pertence à última semana do ano anterior. O título da vista semanal indica sempre o número da semana, o ano e as datas.</p>
+    <h3>Posso usar a aplicação sem iniciar sessão?</h3>
+    <p>Sim, mas os dados ficam apenas nesse dispositivo e não são partilhados com o Serviço.</p>
+    <h3>A quem me dirijo em caso de dúvida ou problema?</h3>
+    <p>Ao administrador do registo no Serviço.</p>
+  </div>
+</section>
+
+</body>
+</html>
