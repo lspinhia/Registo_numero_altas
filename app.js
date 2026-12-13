@@ -5,10 +5,12 @@
  * agregadas (sem dados de doentes). Ficam no dispositivo (IndexedDB) e, com sessão
  * Google autorizada, no registo partilhado do Serviço (Firebase/Cloud Firestore),
  * com o e-mail do autor de cada alteração.
- * © 2026 Luís Santos Pinheiro · criado com Claude Code.
+ * © Luís Santos Pinheiro · criado com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
  */
 
-const VERSAO = '1.8.0';
+const VERSAO = '1.8.1';
+const DATA_VERSAO = '2026-12-13'; // data de publicação da versão (o ano do copyright é o desta data)
+const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · criado com Claude Code`;
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -783,7 +785,7 @@ function vistaDefinicoes() {
       <div class="botoes-linha">
         <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utilização (PDF)</a>
       </div>
-      <p class="info">© 2026 Luís Santos Pinheiro · criado com Claude Code. Todos os direitos reservados.</p>
+      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
     </section>`;
 }
 
@@ -1138,9 +1140,9 @@ async function gerarPDF(f, ts) {
     doc.setPage(p);
     // Rodapé em duas linhas, para não haver sobreposição em formato vertical
     doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(120);
-    doc.text(`Gerado em ${gerado} · Registo de Altas v${VERSAO}`, 10, H - 9);
+    doc.text(`Gerado em ${gerado} · Registo de Altas`, 10, H - 9);
     doc.text(`Página ${p} de ${nPag}`, W - 10, H - 9, { align: 'right' });
-    doc.text('© 2026 Luís Santos Pinheiro · criado com Claude Code', W / 2, H - 5, { align: 'center' });
+    doc.text(COPYRIGHT, W / 2, H - 5, { align: 'center' });
   }
   return doc.output('blob');
 }
@@ -1973,7 +1975,7 @@ function render(manterScroll = true) {
     if (ativo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   app.innerHTML = (estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : estado.tab === 'definicoes' ? vistaDefinicoes() : vistaExportar())
-    + '<footer class="copyright">© 2026 Luís Santos Pinheiro · criado com Claude Code</footer>';
+    + `<footer class="copyright">${COPYRIGHT}</footer>`;
   // Botões de alternância (filtros e opções): estado anunciado aos leitores de ecrã.
   app.querySelectorAll('.chip, .segmentado button').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('ativo')));
   if (estado.tab === 'registo') atualizarResumo();

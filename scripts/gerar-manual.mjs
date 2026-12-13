@@ -15,8 +15,13 @@ const RAIZ = fileURLToPath(new URL('../', import.meta.url));
 const DIR = join(RAIZ, 'docs/manual');
 const IMG = join(DIR, 'img');
 await mkdir(IMG, { recursive: true });
-const VERSAO = (await readFile(join(RAIZ, 'app.js'), 'utf8')).match(/const VERSAO = '([^']+)'/)[1];
-const VCURTA = VERSAO.split('.').slice(0, 2).join('.');
+const FONTE_APP = await readFile(join(RAIZ, 'app.js'), 'utf8');
+const VERSAO = FONTE_APP.match(/const VERSAO = '([^']+)'/)[1];
+const DATA_VERSAO = FONTE_APP.match(/const DATA_VERSAO = '([^']+)'/)[1];
+const ANO = DATA_VERSAO.slice(0, 4);
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const DATA_CAPA = `${MESES[+DATA_VERSAO.slice(5, 7) - 1]} de ${ANO}`;
+const COPYRIGHT = `© ${ANO} Luís Santos Pinheiro · versão ${VERSAO} · criado com Claude Code`;
 
 const TIPOS = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.pdf': 'application/pdf' };
 const servidor = createServer(async (req, res) => {
@@ -126,7 +131,7 @@ async function capturas() {
 
 /* ---------- 2. Impressão e montagem ---------- */
 async function imprimir() {
-  const html = (await readFile(join(DIR, 'manual.html'), 'utf8')).replaceAll('{{VERSAO}}', VCURTA);
+  const html = (await readFile(join(DIR, 'manual.html'), 'utf8')).replaceAll('{{VERSAO}}', VERSAO).replaceAll('{{DATA}}', DATA_CAPA).replaceAll('{{COPYRIGHT}}', COPYRIGHT);
   const tmp = join(DIR, '.manual-tmp.html');
   await writeFile(tmp, html);
   const ctx = await browser.newContext();
@@ -148,20 +153,20 @@ async function imprimir() {
     if (i === 0) return;
     const { width } = pg.getSize();
     const cor = rgb(0.45, 0.5, 0.52);
-    const t1 = `Registo de Altas · Manual do utilizador · v${VCURTA}`;
-    const t2 = '© 2026 Luís Santos Pinheiro · criado com Claude Code';
+    const t1 = 'Registo de Altas · Manual do utilizador';
+    const t2 = COPYRIGHT;
     const t3 = `${i + 1}/${n}`;
     pg.drawText(t1, { x: 48, y: 26, size: 7.5, font: fonte, color: cor });
-    pg.drawText(t2, { x: (width - fonte.widthOfTextAtSize(t2, 7.5)) / 2 + 40, y: 26, size: 7.5, font: fonte, color: cor });
+    pg.drawText(t2, { x: (width - fonte.widthOfTextAtSize(t2, 7.5)) / 2 + 30, y: 26, size: 7.5, font: fonte, color: cor });
     pg.drawText(t3, { x: width - 48 - fonte.widthOfTextAtSize(t3, 7.5), y: 26, size: 7.5, font: fonte, color: cor });
   });
-  final.setTitle(`Registo de Altas — Manual do utilizador (versão ${VCURTA})`);
+  final.setTitle(`Registo de Altas — Manual do utilizador (versão ${VERSAO})`);
   final.setAuthor('Luís Santos Pinheiro');
   final.setLanguage('pt-PT');
   final.setProducer('Registo de Altas');
   final.setCreator('scripts/gerar-manual.mjs');
   await writeFile(join(RAIZ, 'docs/Manual_Registo_Altas.pdf'), await final.save());
-  console.log(`Manual gerado: docs/Manual_Registo_Altas.pdf (${n} páginas, versão ${VCURTA}).`);
+  console.log(`Manual gerado: docs/Manual_Registo_Altas.pdf (${n} páginas, versão ${VERSAO}).`);
 }
 
 try {
