@@ -8,7 +8,7 @@
  * © Luís Santos Pinheiro · desenvolvido com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
  */
 
-const VERSAO = '1.9.0';
+const VERSAO = '1.9.1';
 const DATA_VERSAO = '2026-12-18'; // data de publicação da versão (o ano do copyright é o desta data)
 const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · desenvolvido com Claude Code`;
 
@@ -379,11 +379,11 @@ function blocoData() {
   </section>`;
 }
 
-// Linha «AR:x / FA:x» do quadrado do calendário (altas retidas e fora de área do Serviço);
+// Linha «x/x» (altas retidas/fora de área) do quadrado do calendário (altas retidas e fora de área do Serviço);
 // vazia quando nenhum dos dois indicadores está preenchido nesse dia.
 function textoArFa(rec) {
   const ar = totalServico(rec, AREAS, 'ret'), fa = totalServico(rec, AREAS, 'fda');
-  return ar === null && fa === null ? '' : `AR:${fmtNum(ar)} / FA:${fmtNum(fa)}`;
+  return ar === null && fa === null ? '' : `${fmtNum(ar)}/${fmtNum(fa)}`;
 }
 function ariaArFa(rec) {
   return `altas retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))}, fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}`;
@@ -445,7 +445,7 @@ function blocoCalendario() {
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button>
     </div>
     <div class="cal-grelha">${cel}</div>
-    <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>o número indica o total de altas; AR: altas retidas; FA: fora de área</span></div>
+    <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>em cada dia: total de altas e, por baixo, altas retidas/fora de área</span></div>
   </section>`;
 }
 
