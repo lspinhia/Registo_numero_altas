@@ -5,12 +5,12 @@
  * agregadas (sem dados de doentes). Ficam no dispositivo (IndexedDB) e, com sessão
  * Google autorizada, no registo partilhado do Serviço (Firebase/Cloud Firestore),
  * com o e-mail do autor de cada alteração.
- * © Luís Santos Pinheiro · criado com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
+ * © Luís Santos Pinheiro · desenvolvido com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
  */
 
-const VERSAO = '1.8.1';
-const DATA_VERSAO = '2026-12-13'; // data de publicação da versão (o ano do copyright é o desta data)
-const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · criado com Claude Code`;
+const VERSAO = '1.9.0';
+const DATA_VERSAO = '2026-12-18'; // data de publicação da versão (o ano do copyright é o desta data)
+const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · desenvolvido com Claude Code`;
 
 /* ---------- Estrutura do Serviço ---------- */
 const AREAS = [
@@ -273,8 +273,12 @@ function origemArea(rec, area, ind = 'alt') {
 function divergeReal(rec, area, ind = 'alt') { return divergeArea(rec, area, ind) && enfComValor(rec, area, ind) === area.enf.length; }
 
 /* Completude do registo de um dia (indicador Altas): uma área está completa quando tem total manual
- * de altas ou todas as enfermarias com valor; o dia está completo quando as quatro áreas o estão. */
-function areaCompleta(rec, a) { return manualArea(rec, a) !== null || enfComValor(rec, a) === a.enf.length; }
+ * de altas ou todas as enfermarias obrigatórias com valor; o dia está completo quando as quatro áreas
+ * o estão. As enfermarias de ENF_OPCIONAIS (UCIMI) contam para os totais, mas não para a completude. */
+const ENF_OPCIONAIS = new Set(['UCIMI']);
+function areaCompleta(rec, a) {
+  return manualArea(rec, a) !== null || a.enf.every(([id]) => ENF_OPCIONAIS.has(id) || valorEnf(rec, id) !== null);
+}
 function estadoRegisto(rec) {
   if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
   const n = AREAS.filter(a => areaCompleta(rec, a)).length;
@@ -360,7 +364,7 @@ const SVG = {
 
 function blocoData() {
   const rel = rotuloRelativo(estado.data);
-  return `<section class="cartao">
+  return `<section class="cartao caixa-data">
     <div class="data-nav">
       <button class="icone" data-acao="dia-ant" aria-label="Dia anterior">${SVG.esq}</button>
       <div class="data-txt"><div class="data-longa">${fmtLonga(estado.data)}</div><div class="data-sub">${rel}</div></div>
@@ -374,6 +378,44 @@ function blocoData() {
     </form>
   </section>`;
 }
+
+// Linha «AR:x / FA:x» do quadrado do calendário (altas retidas e fora de área do Serviço);
+// vazia quando nenhum dos dois indicadores está preenchido nesse dia.
+function textoArFa(rec) {
+  const ar = totalServico(rec, AREAS, 'ret'), fa = totalServico(rec, AREAS, 'fda');
+  return ar === null && fa === null ? '' : `AR:${fmtNum(ar)} / FA:${fmtNum(fa)}`;
+}
+function ariaArFa(rec) {
+  return `altas retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))}, fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}`;
+}
+
+/* Barra de data compacta (uma linha, setas laterais): aparece fixa sob o cabeçalho quando a caixa
+ * da data sai do ecrã ao fazer scroll no Registo. */
+const maiusc = t => t.charAt(0).toUpperCase() + t.slice(1);
+function blocoDataFixa() {
+  const rel = rotuloRelativo(estado.data);
+  return `<div class="data-fixa" id="dataFixa" aria-hidden="true" inert>
+    <button class="icone" data-acao="dia-ant" aria-label="Dia anterior">${SVG.esq}</button>
+    <div class="df-txt"><span class="df-longa">${maiusc(fmtLonga(estado.data))}</span><span class="df-curta">${maiusc(diaAbrev(estado.data))} ${fmtCurta(estado.data)}</span>${rel ? `<span class="df-rel"> · ${rel}</span>` : ''}</div>
+    <button class="icone" data-acao="dia-seg" aria-label="Dia seguinte">${SVG.dir}</button>
+  </div>`;
+}
+function atualizarDataFixa() {
+  const barra = document.getElementById('dataFixa');
+  if (!barra) return;
+  const caixa = app.querySelector('.cartao.caixa-data');
+  const topo = document.querySelector('.topo').getBoundingClientRect().bottom;
+  document.documentElement.style.setProperty('--topo-fim', `${Math.max(0, Math.round(topo))}px`);
+  const mostrar = !!caixa && caixa.getBoundingClientRect().bottom <= topo;
+  if (mostrar === barra.classList.contains('visivel')) return;
+  barra.classList.toggle('visivel', mostrar);
+  barra.toggleAttribute('inert', !mostrar);
+  barra.setAttribute('aria-hidden', String(!mostrar));
+}
+let dataFixaPedida = false;
+const pedirDataFixa = () => { if (dataFixaPedida) return; dataFixaPedida = true; requestAnimationFrame(() => { dataFixaPedida = false; atualizarDataFixa(); }); };
+window.addEventListener('scroll', pedirDataFixa, { passive: true });
+window.addEventListener('resize', pedirDataFixa);
 
 function blocoCalendario() {
   if (!estado.calAberto) return '';
@@ -393,7 +435,8 @@ function blocoCalendario() {
     if (t !== null) totalMes += t;
     const dow = deIso(s).getDay();
     const cls = ['cal-dia', er.cls !== 'vazio' ? 'com' : '', er.cls === 'parcial' ? 'parcial' : '', s === estado.data ? 'sel' : '', s === hoje ? 'hoje' : '', (dow === 0 || dow === 6) ? 'fds' : ''].join(' ');
-    cel += `<button class="${cls}" data-dia="${s}" ${s === estado.data ? 'aria-current="date"' : ''} aria-label="${fmtLonga(s)}${t !== null ? `, ${pl(t, 'alta', 'altas')}` : ''}${er.cls === 'parcial' ? ', registo incompleto' : ''}"><span>${d}</span><small>${t !== null ? t : ''}</small></button>`;
+    const arfa = textoArFa(rec);
+    cel += `<button class="${cls}" data-dia="${s}" ${s === estado.data ? 'aria-current="date"' : ''} aria-label="${fmtLonga(s)}${t !== null ? `, ${pl(t, 'alta', 'altas')}` : ''}${arfa ? `, ${ariaArFa(rec)}` : ''}${er.cls === 'parcial' ? ', registo incompleto' : ''}"><span>${d}</span><small>${t !== null ? t : ''}</small><em class="cal-arfa">${arfa}</em></button>`;
   }
   return `<section class="cartao">
     <div class="cal-cab">
@@ -402,7 +445,7 @@ function blocoCalendario() {
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button>
     </div>
     <div class="cal-grelha">${cel}</div>
-    <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>o número indica o total de altas</span></div>
+    <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>o número indica o total de altas; AR: altas retidas; FA: fora de área</span></div>
   </section>`;
 }
 
@@ -454,7 +497,7 @@ function cartaoArea(a, rec) {
 /* ---------- Vista: Registo ---------- */
 function vistaRegisto() {
   const rec = dados.get(estado.data);
-  return `${blocoData()}${blocoCalendario()}
+  return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Serviço neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">—</div>
@@ -494,10 +537,8 @@ function atualizarResumo() {
   q('#resumoTotal').textContent = fmtNum(ts);
   q('#resumoInd').textContent = rec ? `Retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))} · Fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}` : '';
   const nAreas = AREAS.filter(a => totalArea(rec, a) !== null).length;
-  const ult = ultimaAlteracao(estado.data);
-  const txtUlt = rec && ult && ult.por ? ` · última alteração: ${nomeDe(ult.por)}, ${new Date(ult.ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : '';
   q('#resumoSub').textContent = rec
-    ? `${estadoRegisto(rec).completo ? 'Registo completo' : `Registo incompleto: ${nAreas} de 4 áreas com total`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias${txtUlt}`
+    ? `${estadoRegisto(rec).completo ? 'Registo completo' : `Registo incompleto: ${nAreas} de 4 áreas com total`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`
     : 'Ainda sem registo';
   const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
@@ -505,6 +546,7 @@ function atualizarResumo() {
     cel.classList.toggle('com', er.cls !== 'vazio');
     cel.classList.toggle('parcial', er.cls === 'parcial');
     cel.querySelector('small').textContent = ts !== null ? ts : '';
+    cel.querySelector('.cal-arfa').textContent = textoArFa(rec);
   }
 }
 
@@ -1817,13 +1859,6 @@ function migrarMeta() {
     guardarMeta(rec.data, m);
   }
 }
-function ultimaAlteracao(data) {
-  const m = meta.get(data);
-  if (!m) return null;
-  let melhor = null;
-  for (const [c, t] of Object.entries(m.ts)) { const ts = tsNum(t); if (!melhor || ts > melhor.ts) melhor = { ts, por: m.por[c] || '' }; }
-  return melhor;
-}
 
 /* Vários separadores abertos no mesmo dispositivo: propaga as alterações locais. */
 const canal = 'BroadcastChannel' in window ? new BroadcastChannel('registo-altas-mi') : null;
@@ -1981,6 +2016,7 @@ function render(manterScroll = true) {
   if (estado.tab === 'registo') atualizarResumo();
   atualizarIndicadorNuvem();
   window.scrollTo(0, manterScroll ? y : 0);
+  atualizarDataFixa();
   if (foco) {
     const el = app.querySelector(foco);
     if (el) {

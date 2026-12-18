@@ -68,8 +68,27 @@ async function descarregar(X, seletor, nome) {
   verifica('resumo indica registo incompleto', /incompleto/i.test(await L.p.textContent('#resumoSub')));
   verifica('calendário assinala dia incompleto', await L.p.evaluate(() => document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
   // dia completo: as restantes áreas
-  for (const id of ['1A', '1B', '1C', '1D', '2A', '2C', 'UCIMI', '2B', '2D', '2F']) await preencher(L, `enf:${id}`, 1);
+  // a UCIMI não é necessária para o registo estar completo
+  for (const id of ['1A', '1B', '1C', '1D', '2A', '2C', '2B', '2D', '2F']) await preencher(L, `enf:${id}`, 1);
+  verifica('dia completo sem a UCIMI', await L.p.evaluate(() => !document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
+  verifica('resumo indica registo completo sem a UCIMI', /^Registo completo/.test(await L.p.textContent('#resumoSub')));
+  verifica('resumo sem «última alteração»', !/última alteração/.test(await L.p.textContent('#resumoSub')));
+  await preencher(L, 'enf:UCIMI', 1);
   verifica('dia completo deixa de estar assinalado', await L.p.evaluate(() => !document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
+  verifica('calendário mostra «AR:x / FA:x»', (await L.p.textContent(`.cal-dia[aria-current="date"] .cal-arfa`)) === 'AR:1 / FA:2');
+  verifica('calendário sem AR/FA nos dias sem esses valores', (await L.p.evaluate(() => [...document.querySelectorAll('.cal-dia .cal-arfa')].filter(e => e.textContent).length)) === 1);
+  // barra de data compacta ao fazer scroll
+  await L.p.evaluate(() => window.scrollTo(0, 0)); await espera(200);
+  verifica('barra de data compacta oculta no topo', !(await L.p.evaluate(() => document.getElementById('dataFixa').classList.contains('visivel'))));
+  await L.p.evaluate(() => window.scrollTo(0, 900)); await espera(200);
+  verifica('barra de data compacta visível após scroll', await L.p.evaluate(() => document.getElementById('dataFixa').classList.contains('visivel')));
+  const dAntes = await L.p.evaluate(() => estado.data);
+  await L.p.click('#dataFixa [data-acao="dia-ant"]'); await espera(200);
+  verifica('seta da barra compacta muda o dia', await L.p.evaluate(d => estado.data === somaDias(d, -1), dAntes));
+  verifica('barra compacta continua visível após mudar o dia', await L.p.evaluate(() => document.getElementById('dataFixa').classList.contains('visivel')));
+  await L.p.click('#dataFixa [data-acao="dia-seg"]'); await espera(200);
+  await L.p.evaluate(() => window.scrollTo(0, 0)); await espera(200);
+  verifica('rodapé «desenvolvido com Claude Code»', /desenvolvido com Claude Code/.test(await L.p.textContent('footer.copyright')));
   // soma incompleta versus divergência (B14)
   await L.p.check('input[data-manual-toggle="B"]', { force: true });
   await preencher(L, 'man:B', 9);
@@ -178,7 +197,7 @@ async function descarregar(X, seletor, nome) {
   verifica('cópia de segurança no formato 2 com meta', copia.formato === 2 && copia.dias.every(d => d.meta && d.meta.ts));
   verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
   const rodape = await L.p.evaluate(() => [document.querySelector('footer.copyright').textContent, VERSAO, DATA_VERSAO]);
-  verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · criado com Claude Code`, rodape[0]);
+  verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · desenvolvido com Claude Code`, rodape[0]);
   await L.p.click('[data-tema-opcao="escuro"]');
   await L.p.click('[data-tab="registo"]');
   await L.p.screenshot({ path: join(SAIDA, 'registo-escuro.png'), fullPage: true });

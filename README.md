@@ -23,7 +23,7 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - Em cada indicador, o total de cada área é a soma das enfermarias registadas, salvo se for introduzido um total manual, que prevalece; havendo divergência face à soma, a app assinala-a.
 - O total do Serviço é a soma dos totais das áreas.
 - Quando o total manual difere da soma porque faltam enfermarias, a app indica «soma incompleta» e não uma divergência.
-- **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas; um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
+- **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas (a UCIMI é facultativa: conta para os totais, mas não para a completude); um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
 - **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
 - **Totais:** vistas Dia, Semana e Mês. A semana é a semana ISO 8601 (segunda-feira a domingo; semana 1 = a que contém a primeira quinta-feira do ano) que contém a data selecionada. Na exportação, os atalhos «Esta semana» (de segunda-feira até hoje) e «Semana anterior» (segunda-feira a domingo).
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
