@@ -75,7 +75,7 @@ async function descarregar(X, seletor, nome) {
   verifica('resumo sem «última alteração»', !/última alteração/.test(await L.p.textContent('#resumoSub')));
   await preencher(L, 'enf:UCIMI', 1);
   verifica('dia completo deixa de estar assinalado', await L.p.evaluate(() => !document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
-  verifica('calendário mostra «AR:x / FA:x»', (await L.p.textContent(`.cal-dia[aria-current="date"] .cal-arfa`)) === 'AR:1 / FA:2');
+  verifica('calendário mostra «retidas/fora de área»', (await L.p.textContent(`.cal-dia[aria-current="date"] .cal-arfa`)) === '1/2');
   verifica('calendário sem AR/FA nos dias sem esses valores', (await L.p.evaluate(() => [...document.querySelectorAll('.cal-dia .cal-arfa')].filter(e => e.textContent).length)) === 1);
   // barra de data compacta ao fazer scroll
   await L.p.evaluate(() => window.scrollTo(0, 0)); await espera(200);
