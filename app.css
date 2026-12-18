@@ -116,6 +116,22 @@ main { max-width: 600px; margin: 0 auto; padding: 14px 12px 8px; }
 .data-longa { font-weight: 700; font-size: 1.05rem; }
 .data-longa::first-letter { text-transform: uppercase; }
 .data-sub { font-size: .82rem; color: var(--suave); min-height: 1.1em; }
+/* Barra de data compacta, fixa sob o cabeçalho quando a caixa da data sai do ecrã */
+.data-fixa {
+  position: fixed; z-index: 19; top: var(--topo-fim, 64px); left: 50%;
+  width: min(576px, calc(100% - 24px)); transform: translate(-50%, -8px);
+  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+  background: var(--cartao, var(--fundo)); border: 1px solid var(--linha); border-top: 0;
+  border-radius: 0 0 14px 14px; box-shadow: 0 4px 12px rgba(0, 0, 0, .12);
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .15s, transform .15s, visibility .15s;
+}
+.data-fixa.visivel { opacity: 1; visibility: visible; pointer-events: auto; transform: translate(-50%, 0); }
+.data-fixa .icone { width: 38px; height: 38px; border-radius: 10px; }
+.df-txt { flex: 1; min-width: 0; text-align: center; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.df-rel { font-weight: 500; color: var(--suave); }
+.df-curta { display: none; }
+@media (max-width: 460px) { .df-longa { display: none; } .df-curta { display: inline; } }
+@media (prefers-reduced-motion: reduce) { .data-fixa { transition: none; } }
 .data-manual { display: flex; gap: 8px; margin-top: 12px; align-items: center; }
 .data-manual input {
   flex: 1; min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--linha);
@@ -135,7 +151,13 @@ main { max-width: 600px; margin: 0 auto; padding: 14px 12px 8px; }
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 0;
   font-weight: 600; font-size: .92rem; position: relative;
 }
+.cal-dia > span { font-size: 1.04rem; line-height: 1.1; }
 .cal-dia small { font-size: .68rem; font-weight: 700; color: var(--primaria); min-height: .9em; line-height: 1; }
+/* «AR:x / FA:x» (altas retidas / fora de área); vazio quando não há valores */
+.cal-arfa { font-style: normal; font-size: .5rem; max-width: 100%; overflow: hidden; font-weight: 600; line-height: 1; color: var(--suave); white-space: nowrap; letter-spacing: -.2px; min-height: 1em; }
+.cal-arfa:empty { visibility: hidden; }
+.cal-dia.sel .cal-arfa { color: inherit; opacity: .85; }
+@media (max-width: 400px) { .cal-arfa { font-size: .44rem; letter-spacing: -.3px; } }
 .cal-dia.com { background: var(--realce); }
 .cal-dia.fds { color: var(--suave); }
 .cal-dia.hoje { box-shadow: inset 0 0 0 2px var(--primaria-2); }

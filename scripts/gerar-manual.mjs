@@ -21,7 +21,7 @@ const DATA_VERSAO = FONTE_APP.match(/const DATA_VERSAO = '([^']+)'/)[1];
 const ANO = DATA_VERSAO.slice(0, 4);
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const DATA_CAPA = `${MESES[+DATA_VERSAO.slice(5, 7) - 1]} de ${ANO}`;
-const COPYRIGHT = `© ${ANO} Luís Santos Pinheiro · versão ${VERSAO} · criado com Claude Code`;
+const COPYRIGHT = `© ${ANO} Luís Santos Pinheiro · versão ${VERSAO} · desenvolvido com Claude Code`;
 
 const TIPOS = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.pdf': 'application/pdf' };
 const servidor = createServer(async (req, res) => {
