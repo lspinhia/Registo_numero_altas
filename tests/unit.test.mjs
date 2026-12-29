@@ -34,6 +34,26 @@ function carregarApp() {
     parentElement: { className: '', querySelector: () => makeEl() },
   });
   const storage = new Map();
+  const modalListeners = new Map();
+  const modalEl = {
+    innerHTML: '',
+    open: false,
+    addEventListener: (ev, fn) => {
+      if (!modalListeners.has(ev)) modalListeners.set(ev, []);
+      modalListeners.get(ev).push(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      if (!modalListeners.has(ev)) return;
+      modalListeners.set(ev, modalListeners.get(ev).filter(x => x !== fn));
+    },
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    showModal() { this.open = true; },
+    close() {
+      this.open = false;
+      for (const fn of [...(modalListeners.get('close') || [])]) fn();
+    },
+  };
   const sandbox = {
     console,
     Date,
@@ -88,7 +108,7 @@ function carregarApp() {
       documentElement: makeEl(),
       activeElement: null,
       visibilityState: 'visible',
-      getElementById: () => makeEl(),
+      getElementById: id => (id === 'modal' ? modalEl : makeEl()),
       querySelector: () => makeEl(),
       querySelectorAll: () => [],
       addEventListener: noop,
@@ -280,5 +300,44 @@ describe('exportação CSV e regressão de sincronização 60 dias', () => {
     await app.eval('Sync.reconciliarTudo()');
     const recente = app.eval('somaDias(hojeIso(), -5)');
     assert.deepEqual(JSON.parse(JSON.stringify(enviados)), [[recente, ['enf_3B']]]);
+  });
+
+  it('confirmar abre o primeiro diálogo de forma síncrona e coloca os seguintes em fila', async () => {
+    const modal = app.eval("document.getElementById('modal')");
+    const p1 = app.call('confirmar', { titulo: 'Primeiro', texto: '1', soFechar: true });
+    assert.equal(modal.open, true);
+    assert.ok(modal.innerHTML.includes('Primeiro'));
+
+    const p2 = app.call('confirmar', { titulo: 'Segundo', texto: '2', soFechar: true });
+    assert.ok(modal.innerHTML.includes('Primeiro'));
+
+    modal.close();
+    await p1;
+    assert.equal(modal.open, true);
+    assert.ok(modal.innerHTML.includes('Segundo'));
+
+    modal.close();
+    await p2;
+    assert.equal(modal.open, false);
+  });
+
+  it('aplicarRemoto só limpa pendentes e atualiza remoto quando confirmado pelo servidor', () => {
+    app.eval(`
+      dados.clear(); meta.clear(); pendentesLocais.clear(); Sync.remoto.clear();
+      const d = '2026-12-29';
+      marcarPendente(d, 'enf_2A', 9, 1000, 'colega@exemplo.pt');
+      // Eco otimista (hasPendingWrites / cache): não deve limpar pendente nem atualizar Sync.remoto.
+      Sync.aplicarRemoto({ data: d, campos: { enf_2A: { v: 9, ts: 1000, por: 'colega@exemplo.pt' } } }, d, null, false);
+    `);
+    assert.equal(app.eval('pendentesLocais.size'), 1);
+    assert.equal(app.eval("Sync.remoto.get('2026-12-29')"), undefined);
+
+    app.eval(`{
+      const d = '2026-12-29';
+      // Confirmação do servidor: atualiza Sync.remoto e limpa o pendente.
+      Sync.aplicarRemoto({ data: d, campos: { enf_2A: { v: 9, ts: 1000, por: 'colega@exemplo.pt' } } }, d, null, true);
+    }`);
+    assert.equal(app.eval('pendentesLocais.size'), 0);
+    assert.equal(app.eval("Sync.remoto.get('2026-12-29')?.enf_2A?.v"), 9);
   });
 });
