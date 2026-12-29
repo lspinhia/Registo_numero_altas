@@ -1,0 +1,59 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Preparar artefacto de produção (_site)
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/icons _site/lib _site/docs
+          cp index.html app.js app.css tema.js sw.js manifest.webmanifest firebase-config.js _site/
+          cp icons/* _site/icons/
+          cp lib/* _site/lib/
+          cp docs/Manual_Registo_Altas.pdf _site/docs/
+          touch _site/.nojekyll
+          for proibido in tests scripts src firestore.rules package.json package-lock.json; do
+            if [ -e "_site/$proibido" ]; then
+              echo "Ficheiro/pasta não permitido em _site: $proibido" >&2
+              exit 1
+            fi
+          done
+          node -e "
+            const fs = require('node:fs');
+            const sw = fs.readFileSync('_site/sw.js', 'utf8');
+            const m = sw.match(/const FICHEIROS = (\[[\s\S]*?\]);/);
+            if (!m) throw new Error('FICHEIROS não encontrado em sw.js');
+            const lista = JSON.parse(m[1].replace(/'/g, '\"').replace(/,\s*\]/, ']'));
+            for (const f of lista) {
+              if (f === './') continue;
+              if (!fs.existsSync('_site/' + f)) throw new Error('Em falta em _site/: ' + f);
+            }
+            console.log('Validados ' + (lista.length - 1) + ' ficheiros em _site/.');
+          "
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

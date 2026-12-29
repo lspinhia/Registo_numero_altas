@@ -15,7 +15,17 @@ await mkdir(SAIDA, { recursive: true });
 const TIPOS = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.txt': 'text/plain' };
 const servidor = createServer(async (req, res) => {
   const caminho = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^\/+/, '') || 'index.html';
-  try { const corpo = await readFile(join(RAIZ, caminho)); res.writeHead(200, { 'content-type': TIPOS[extname(caminho)] || 'application/octet-stream' }); res.end(corpo); }
+  try {
+    let corpo = await readFile(join(RAIZ, caminho));
+    if (caminho === 'index.html') {
+      corpo = Buffer.from(
+        corpo.toString('utf8')
+          .replace(/(connect-src [^;"]*)/, '$1 http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:*')
+          .replace(/(frame-src [^;"]*)/, '$1 http://localhost:* http://127.0.0.1:*')
+      );
+    }
+    res.writeHead(200, { 'content-type': TIPOS[extname(caminho)] || 'application/octet-stream' }); res.end(corpo);
+  }
   catch { res.writeHead(404); res.end(); }
 }).listen(0, 'localhost');
 await new Promise(r => servidor.once('listening', r));

@@ -4,7 +4,7 @@ A aplicação inclui, na pasta `lib/`, as seguintes bibliotecas, distribuídas s
 
 | Componente | Versão | Ficheiro | Licença | Origem |
 |---|---|---|---|---|
-| SheetJS Community Edition (xlsx) | 0.18.5 | `lib/xlsx.full.min.js` | Apache-2.0 | https://sheetjs.com |
+| SheetJS Community Edition (xlsx) | 0.20.3 | `lib/xlsx.full.min.js` | Apache-2.0 | https://cdn.sheetjs.com |
 | jsPDF | 4.2.1 | `lib/jspdf.umd.min.js` | MIT | https://github.com/parallax/jsPDF |
 | jsPDF-AutoTable | 5.0.9 | `lib/jspdf.plugin.autotable.min.js` | MIT | https://github.com/simonbengtsson/jsPDF-AutoTable |
 | Firebase JavaScript SDK (app, auth, firestore, app-check) | 13.5.0 | `lib/firebase-bundle.js` | Apache-2.0 | https://github.com/firebase/firebase-js-sdk |
@@ -15,7 +15,7 @@ O texto integral das licenças está disponível em https://www.apache.org/licen
 
 ## Nota sobre o SheetJS
 
-A versão 0.18.5 é a última publicada no registo npm; as versões posteriores (0.20.x), que corrigem as vulnerabilidades CVE-2023-30533 (poluição de protótipo ao **ler** ficheiros) e CVE-2024-22363 (ReDoS ao **ler** ficheiros), só são distribuídas em https://cdn.sheetjs.com. A aplicação usa o SheetJS apenas para **escrever** ficheiros XLSX, nunca para ler ficheiros externos, pelo que estas vulnerabilidades não se aplicam ao uso atual. Recomenda-se, ainda assim, substituir o ficheiro pela versão 0.20.x quando for possível descarregá-la.
+Na versão 2.0.1 da aplicação, o SheetJS foi atualizado de 0.18.5 para 0.20.3 (obtido a partir da distribuição oficial em https://cdn.sheetjs.com), resolvendo as vulnerabilidades CVE-2023-30533 (poluição de protótipo ao **ler** ficheiros) e CVE-2024-22363 (ReDoS ao **ler** ficheiros). A aplicação usa o SheetJS apenas para **escrever** ficheiros XLSX, nunca para ler ficheiros externos.
 
 ## Nota sobre o jsPDF
 

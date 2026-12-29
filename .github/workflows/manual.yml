@@ -1,0 +1,31 @@
+name: Gerar Manual PDF
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  manual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run manual
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-pdf
+          path: |
+            docs/Manual_Registo_Altas.pdf
+            docs/manual/img/
