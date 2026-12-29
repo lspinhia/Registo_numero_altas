@@ -1,6 +1,6 @@
 /* Service worker: guarda a aplicação em cache para funcionar sem rede.
    O domínio lspinhia.github.io é partilhado com outras aplicações: só se mexe nas caches «registo-altas-…». */
-const CACHE = 'registo-altas-v1.9.1-f032b72e4d';
+const CACHE = 'registo-altas-v1.9.2-2ba89a131a';
 const FICHEIROS = [
   './', 'index.html', 'tema.js', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png',
@@ -30,7 +30,8 @@ self.addEventListener('fetch', e => {
   }
   // Restantes ficheiros: cache primeiro.
   e.respondWith(caches.match(e.request, { ignoreSearch: true })
-    .then(r => r || fetch(e.request).then(guardar)));
+    .then(r => r || fetch(e.request).then(guardar))
+    .catch(() => new Response('Sem ligação à rede para abrir este ficheiro.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })));
 });
 // Toque numa notificação de alterações: mostra a app aberta (ou abre-a) no dia alterado.
 self.addEventListener('notificationclick', e => {

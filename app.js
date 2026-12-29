@@ -8,8 +8,8 @@
  * © Luís Santos Pinheiro · desenvolvido com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
  */
 
-const VERSAO = '1.9.1';
-const DATA_VERSAO = '2026-12-18'; // data de publicação da versão (o ano do copyright é o desta data)
+const VERSAO = '1.9.2';
+const DATA_VERSAO = '2026-12-28'; // data de publicação da versão (o ano do copyright é o desta data)
 const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · desenvolvido com Claude Code`;
 
 /* ---------- Estrutura do Serviço ---------- */
@@ -23,6 +23,7 @@ const ENF = {};
 const ORDEM_ENF = [];
 AREAS.forEach(a => a.enf.forEach(([id, nome]) => { ENF[id] = { id, nome, area: a }; ORDEM_ENF.push(id); }));
 const AREA_POR_ID = Object.fromEntries(AREAS.map(a => [a.id, a]));
+const corTextoArea = id => `var(--cor-${id})`;
 
 /* ---------- Datas ---------- */
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -75,6 +76,7 @@ function lerDataTexto(t) {
       d = +r[1]; m = +r[2]; y = +r[3];
     }
   }
+  if (y < 2000 || y > 2099) return null;
   const dt = new Date(y, m - 1, d);
   if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
   return iso(dt);
@@ -107,7 +109,24 @@ function toast(txt, ms = 2200) {
 const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 // Janela de diálogo acessível (elemento <dialog> nativo: Esc fecha, foco retido e devolvido).
-function confirmar({ titulo, texto = '', html = '', ok = 'Confirmar', cancelar = 'Cancelar', perigo = false, soFechar = false }) {
+// Fila FIFO para evitar colisões quando surgem vários diálogos em simultâneo.
+let modalAtivo = false;
+const filaModal = [];
+function confirmar(opc) {
+  return new Promise(resolve => {
+    const executar = () => {
+      modalAtivo = true;
+      abrirModal(opc).then(r => {
+        modalAtivo = false;
+        resolve(r);
+        if (filaModal.length) filaModal.shift()();
+      });
+    };
+    if (!modalAtivo) executar();
+    else filaModal.push(executar);
+  });
+}
+function abrirModal({ titulo, texto = '', html = '', ok = 'Confirmar', cancelar = 'Cancelar', perigo = false, soFechar = false }) {
   return new Promise(resolve => {
     const d = document.getElementById('modal');
     const origem = document.activeElement;
@@ -122,7 +141,10 @@ function confirmar({ titulo, texto = '', html = '', ok = 'Confirmar', cancelar =
       confirmar.campos = {};
       d.querySelectorAll('input[id]').forEach(i => { confirmar.campos[i.id] = i.type === 'checkbox' ? i.checked : i.value; });
       d.innerHTML = '';
-      if (renderPendente) setTimeout(() => renderRemoto(), 0); if (origem && origem.isConnected) origem.focus(); resolve(resposta); };
+      if (renderPendente) setTimeout(() => renderRemoto(), 0);
+      if (origem && origem.isConnected) origem.focus();
+      resolve(resposta);
+    };
     d.addEventListener('close', fim);
     d.onclick = e => {
       const b = e.target.closest('[data-r]');
@@ -130,7 +152,10 @@ function confirmar({ titulo, texto = '', html = '', ok = 'Confirmar', cancelar =
       else if (e.target === d) { const r = d.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close(); }
     };
     d.showModal();
-    d.querySelector('[data-r="1"]').focus();
+    const campo = d.querySelector('input:not([type="checkbox"]):not([type="hidden"])');
+    if (campo) campo.focus();
+    else if (perigo && !soFechar) d.querySelector('[data-r="0"]').focus();
+    else d.querySelector('[data-r="1"]').focus();
   });
 }
 
@@ -139,11 +164,12 @@ const BD = {
   db: null,
   abrir() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('registo-altas-mi', 2);
+      const r = indexedDB.open('registo-altas-mi', 3);
       r.onupgradeneeded = () => {
         const db = r.result;
         if (!db.objectStoreNames.contains('dias')) db.createObjectStore('dias', { keyPath: 'data' });
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'data' });
+        if (!db.objectStoreNames.contains('pendentes')) db.createObjectStore('pendentes', { keyPath: 'chave' });
       };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
@@ -186,6 +212,23 @@ const TODOS_CAMPOS = [
 ];
 
 const dados = new Map(); // data ISO -> { data, enf, ret, fda, man, mret, mfda, obs, atualizado }
+const pendentesLocais = new Map(); // "${data}|${campo}" -> { chave, data, c, v, ts, por }
+const chavePendente = (data, c) => `${data}|${c}`;
+function marcarPendente(data, c, v, ts, por) {
+  const chave = chavePendente(data, c);
+  const item = { chave, data, c, v, ts, por };
+  pendentesLocais.set(chave, item);
+  if (BD.db) BD.gravar(item, 'pendentes').catch(erroGravacao);
+}
+function limparPendentes(itens) {
+  for (const it of itens) {
+    const chave = chavePendente(it.data, it.c);
+    const cur = pendentesLocais.get(chave);
+    if (!cur || cur.ts !== it.ts) continue;
+    pendentesLocais.delete(chave);
+    if (BD.db) BD.apagar(chave, 'pendentes').catch(erroGravacao);
+  }
+}
 
 function novoRec(data, base) {
   const r = { data };
@@ -229,7 +272,11 @@ function editar(data, fn, silencioso = false) {
   mudados.forEach(c => { m.ts[c] = ts; m.por[c] = por; });
   guardarMeta(data, m);
   gravarLocal(rec);
-  mudados.forEach(c => Sync.agendar(data, c, valorCampo(rec, c), ts));
+  mudados.forEach(c => {
+    const v = valorCampo(rec, c);
+    if (Sync.ativo) marcarPendente(data, c, v, ts, por);
+    Sync.agendar(data, c, v, ts);
+  });
   if (!silencioso) toast('Guardado');
 }
 function erroGravacao(e) { console.error(e); toast('Erro ao guardar os dados'); }
@@ -248,7 +295,6 @@ function divergeArea(rec, area, ind = 'alt') {
   const m = manualArea(rec, area, ind), s = somaArea(rec, area, ind);
   return m !== null && s !== null && m !== s;
 }
-function divergeAlguma(rec, area) { return INDICADORES.some(i => divergeArea(rec, area, i.k)); }
 function temManual(rec, area) { return INDICADORES.some(i => manualArea(rec, area, i.k) !== null); }
 function totalServico(rec, areas = AREAS, ind = 'alt') {
   let s = 0, n = 0;
@@ -311,6 +357,7 @@ const estado = {
 };
 
 function irPara(data) {
+  descarregarObsPendentes();
   estado.data = data;
   const d = deIso(data);
   estado.mesCal = { ano: d.getFullYear(), mes: d.getMonth() };
@@ -404,7 +451,8 @@ function atualizarDataFixa() {
   const barra = document.getElementById('dataFixa');
   if (!barra) return;
   const caixa = app.querySelector('.cartao.caixa-data');
-  const topo = document.querySelector('.topo').getBoundingClientRect().bottom;
+  const topoEl = document.querySelector('.topo');
+  const topo = topoEl ? topoEl.getBoundingClientRect().bottom : 64;
   document.documentElement.style.setProperty('--topo-fim', `${Math.max(0, Math.round(topo))}px`);
   const mostrar = !!caixa && caixa.getBoundingClientRect().bottom <= topo;
   if (mostrar === barra.classList.contains('visivel')) return;
@@ -441,7 +489,7 @@ function blocoCalendario() {
   return `<section class="cartao">
     <div class="cal-cab">
       <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
-      <h2>${nomeMes(ano, mes)}<small>${pl(diasReg, 'dia de registo', 'dias de registo')}${diasInc ? ` (${diasInc} ${diasInc === 1 ? 'incompleto' : 'incompletos'})` : ''} · ${pl(totalMes, 'alta', 'altas')}</small></h2>
+      <h2>${nomeMes(ano, mes)}<small data-cal-sub>${pl(diasReg, 'dia de registo', 'dias de registo')}${diasInc ? ` (${diasInc} ${diasInc === 1 ? 'incompleto' : 'incompletos'})` : ''} · ${pl(totalMes, 'alta', 'altas')}</small></h2>
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button>
     </div>
     <div class="cal-grelha">${cel}</div>
@@ -470,7 +518,7 @@ function cartaoArea(a, rec) {
       ${campoSimples(`${pRet}:${id}`, rec?.[pRet]?.[id], `Altas retidas, ${rotAria}`)}
       ${campoSimples(`${pFda}:${id}`, rec?.[pFda]?.[id], `Fora de área, ${rotAria}`)}
     </div>`;
-  return `<section class="cartao area ${desenrolada ? 'aberta' : ''}" style="--cor:${a.cor}">
+  return `<section class="cartao area ${desenrolada ? 'aberta' : ''}" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
     <header class="area-cab" data-desenrolar="${a.id}">
       <h2 class="area-h"><button type="button" class="area-botao" aria-expanded="${desenrolada}" aria-controls="corpo-${a.id}"><span class="area-nome">${a.nome}</span><span class="area-sub">${a.enf.map(e => e[1]).join(' · ')}</span></button></h2>
       <div class="area-total"><span class="n" data-total-area="${a.id}">—</span><span class="origem" data-origem-area="${a.id}"></span></div>
@@ -536,27 +584,93 @@ function atualizarResumo() {
   const ts = totalServico(rec);
   q('#resumoTotal').textContent = fmtNum(ts);
   q('#resumoInd').textContent = rec ? `Retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))} · Fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}` : '';
-  const nAreas = AREAS.filter(a => totalArea(rec, a) !== null).length;
-  q('#resumoSub').textContent = rec
-    ? `${estadoRegisto(rec).completo ? 'Registo completo' : `Registo incompleto: ${nAreas} de 4 áreas com total`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`
-    : 'Ainda sem registo';
+  const er = estadoRegisto(rec);
+  const temObs = AREAS.some(a => obsArea(rec, a));
+  q('#resumoSub').textContent = er.cls === 'vazio'
+    ? (temObs ? 'Ainda sem registo (apenas observações)' : 'Ainda sem registo')
+    : `${er.completo ? 'Registo completo' : `Registo incompleto: ${er.n} de ${AREAS.length} áreas completas`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
   const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
-    const er = estadoRegisto(rec);
+    const arfa = textoArFa(rec);
     cel.classList.toggle('com', er.cls !== 'vazio');
     cel.classList.toggle('parcial', er.cls === 'parcial');
     cel.querySelector('small').textContent = ts !== null ? ts : '';
-    cel.querySelector('.cal-arfa').textContent = textoArFa(rec);
+    const elArFa = cel.querySelector('.cal-arfa');
+    if (elArFa) elArFa.textContent = arfa;
+    cel.setAttribute('aria-label', `${fmtLonga(estado.data)}${ts !== null ? `, ${pl(ts, 'alta', 'altas')}` : ''}${arfa ? `, ${ariaArFa(rec)}` : ''}${er.cls === 'parcial' ? ', registo incompleto' : ''}`);
   }
+  const calSub = q('[data-cal-sub]');
+  if (calSub) {
+    const { ano, mes } = estado.mesCal;
+    const nDiasMes = ultimoDiaMes(ano, mes);
+    let totalMes = 0, diasReg = 0, diasInc = 0;
+    for (let d = 1; d <= nDiasMes; d++) {
+      const rDia = dados.get(`${ano}-${pad(mes + 1)}-${pad(d)}`);
+      const eDia = estadoRegisto(rDia);
+      if (eDia.cls !== 'vazio') diasReg++;
+      if (eDia.cls === 'parcial') diasInc++;
+      const tDia = totalServico(rDia);
+      if (tDia !== null) totalMes += tDia;
+    }
+    calSub.textContent = `${pl(diasReg, 'dia de registo', 'dias de registo')}${diasInc ? ` (${diasInc} ${diasInc === 1 ? 'incompleto' : 'incompletos'})` : ''} · ${pl(totalMes, 'alta', 'altas')}`;
+  }
+}
+
+/* Buffer local de observações para evitar gravar frases a meio no histórico/Firestore. */
+const obsPendentes = new Map(); // areaId -> { data, timer, texto, original }
+const ATRASO_OBS = 2500;
+function agendarObs(areaId, texto) {
+  const data = estado.data;
+  const anterior = obsPendentes.get(areaId);
+  if (anterior && anterior.data !== data) descarregarObs(areaId);
+  const atual = obsPendentes.get(areaId);
+  const original = atual ? atual.original : valorCampo(dados.get(data), `obs_${areaId}`);
+  const v = limparObs(texto, false);
+  const base = novoRec(data, dados.get(data));
+  if (v === null) delete base.obs[areaId]; else base.obs[areaId] = v;
+  if (registoVazio(base)) dados.delete(data); else dados.set(data, base);
+  atualizarResumo();
+  if (atual) clearTimeout(atual.timer);
+  const timer = setTimeout(() => descarregarObs(areaId), ATRASO_OBS);
+  obsPendentes.set(areaId, { data, timer, texto, original });
+}
+function descarregarObs(areaId) {
+  const p = obsPendentes.get(areaId);
+  if (!p) return false;
+  clearTimeout(p.timer);
+  obsPendentes.delete(areaId);
+  const v = limparObs(p.texto, true);
+  const mudou = v !== p.original;
+  const inp = estado.tab === 'registo' && estado.data === p.data ? document.querySelector(`input[data-campo="obs:${areaId}"]`) : null;
+  if (mudou) editarObsFinal(p.data, areaId, v);
+  if (inp && document.activeElement !== inp) inp.value = valorCampo(dados.get(p.data), `obs_${areaId}`) ?? '';
+  atualizarResumo();
+  return mudou;
+}
+function descarregarObsPendentes() {
+  for (const id of [...obsPendentes.keys()]) descarregarObs(id);
+}
+function editarObsFinal(data, areaId, v) {
+  const c = `obs_${areaId}`;
+  const m = obterMeta(data);
+  const atual = dados.get(data);
+  const rec = novoRec(data, atual);
+  if (v === null) delete rec.obs[areaId]; else rec.obs[areaId] = v;
+  const ts = relogio();
+  rec.atualizado = new Date(ts).toISOString();
+  const por = Sync.ativo ? Sync.email : '';
+  m.ts[c] = ts; m.por[c] = por;
+  guardarMeta(data, m);
+  gravarLocal(rec);
+  if (Sync.ativo) marcarPendente(data, c, v, ts, por);
+  Sync.agendar(data, c, v, ts);
 }
 
 function definirCampo(campo, texto) {
   const [tipo, id] = campo.split(':');
   if (tipo === 'obs') {
     if (!AREA_POR_ID[id]) return;
-    const v = limparObs(texto, false);
-    editar(estado.data, rec => { if (v === null) delete rec.obs[id]; else rec.obs[id] = v; }, true);
-    atualizarResumo();
+    agendarObs(id, texto);
     return;
   }
   if (!PROPS.includes(tipo)) return;
@@ -570,12 +684,6 @@ function definirCampo(campo, texto) {
 }
 
 /* ---------- Vista: Totais ---------- */
-function barras(itens, max) {
-  return `<ul class="barras">${itens.map(it => `<li style="--cor:${it.cor}">
-      <span>${it.ponto ? '<i class="ponto"></i>' : ''}${esc(it.nome)}</span>
-      <div class="barra"><i style="width:${it.v && max ? Math.max(3, Math.round(it.v / max * 100)) : 0}%"></i></div>
-      <b>${fmtNum(it.v)}</b></li>`).join('')}</ul>`;
-}
 // Grelha: nome · barra (altas) · altas · retidas · fora de área
 function grelhaInd(itens, max) {
   return `<div class="grelha-ind">
@@ -607,7 +715,7 @@ function vistaTotaisDia() {
     const div = INDICADORES.filter(i => divergeArea(rec, a, i.k));
     const real = div.some(i => divergeReal(rec, a, i.k));
     const nota = div.length ? `<p class="info">${div.map(i => `${i.nome}: ${origemArea(rec, a, i.k)}; soma das enfermarias ${somaArea(rec, a, i.k)}, total manual ${manualArea(rec, a, i.k)}`).join(' · ')}</p>` : '';
-    return `<section class="cartao area-tot" style="--cor:${a.cor}">
+    return `<section class="cartao area-tot" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
       <div class="area-tot-cab"><h3>${a.nome}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
       <span class="selo ${real ? 'aviso-selo' : ''}">${origemArea(rec, a)}</span>
       <div class="area-mini" style="margin-bottom:4px"><span>Retidas <b>${fmtNum(totalArea(rec, a, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalArea(rec, a, 'fda'))}</b></span></div>
@@ -648,11 +756,11 @@ function vistaTotaisPeriodo(dias, cabecalho, txt) {
       AREAS.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
       ORDEM_ENF.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
     });
-    linhas.push(`<tr data-dia="${s}"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+    linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
   const cab = cabecalho(`${pl(nDias, 'dia de registo', 'dias de registo')}${nInc ? ` (${nInc} ${nInc === 1 ? 'incompleto' : 'incompletos'})` : ''}`);
   // Observações do período (por dia e por área)
-  const obs = dias.flatMap(s => AREAS.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}"><span class="obs-quando">${fmtCurta(s)}</span> <b style="color:${a.cor}">${a.nome}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
+  const obs = dias.flatMap(s => AREAS.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="--cor-txt:${corTextoArea(a.id)}">${a.nome}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
   const blocoObs = obs.length ? `<h2 class="tit-seccao">Observações ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join('')}</ul></section>` : '';
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
   const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
@@ -736,8 +844,14 @@ function vistaExportar() {
   const f = estado.exp;
   const at = atalhosPeriodo();
   const areasSel = AREAS.filter(a => f.areas.has(a.id));
-  const tab = construirTabela(f, 'alt');
-  const totalPeriodo = tab.somas[tab.somas.length - 1];
+  if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
+    Sync.garantirPeriodo(f.de, f.ate).then(mudou => { if (mudou && estado.tab === 'exportar') renderRemoto(); });
+  }
+  const tabs = construirTabelas(f);
+  const tab = tabs[0] || construirTabela(f, 'alt');
+  const resumoInds = tabs.length
+    ? tabs.map(t => `${t.nomeInd}: ${t.somas[t.somas.length - 1] ?? 0}`).join(' · ')
+    : 'nenhum indicador selecionado';
   return `<section class="cartao">
       <h2 class="tit">Período</h2>
       <div class="grelha2">
@@ -757,7 +871,7 @@ function vistaExportar() {
     </section>
     <section class="cartao">
       <h2 class="tit">Enfermarias <span><button class="link" data-acao="enf-todas">Todas</button><button class="link" data-acao="enf-nenhuma">Nenhuma</button></span></h2>
-      ${areasSel.length ? areasSel.map(a => `<div class="grupo-enf" style="--cor:${a.cor}"><h3>${a.nome}</h3>
+      ${areasSel.length ? areasSel.map(a => `<div class="grupo-enf" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}"><h3>${a.nome}</h3>
         <div class="chips">${a.enf.map(([id, nome]) => `<button class="chip ${f.enf.has(id) ? 'ativo' : ''}" data-toggle-enf="${id}">${nome}</button>`).join('')}</div></div>`).join('')
         : '<p class="info">Selecione pelo menos uma área.</p>'}
       <p class="info">O ficheiro inclui as enfermarias selecionadas e o total de cada área selecionada.</p>
@@ -768,7 +882,7 @@ function vistaExportar() {
       ${podePartilhar ? `<div class="segmentado" style="margin:12px 0 0;box-shadow:none;background:var(--fundo)">
         <button data-acao-exp="descarregar" class="${f.acao === 'descarregar' ? 'ativo' : ''}">Descarregar</button>
         <button data-acao-exp="partilhar" class="${f.acao === 'partilhar' ? 'ativo' : ''}">Partilhar</button></div>` : ''}
-      <p class="info">${f.de > f.ate ? '⚠ A data inicial é posterior à data final.' : !periodoValido(f) ? '⚠ O período não pode exceder cinco anos.' : `${pl(tab.nComRegisto, 'dia', 'dias')} com registo no período${tab.nExcluidos ? ` (${tab.nExcluidos} ${tab.nExcluidos === 1 ? 'incompleto excluído' : 'incompletos excluídos'})` : ''} · ${pl(totalPeriodo ?? 0, 'alta', 'altas')} nas áreas selecionadas${tab.temIncompletos ? ' · inclui dias com registo incompleto (assinalados no ficheiro)' : ''}`}</p>
+      <p class="info">${f.de > f.ate ? '⚠ A data inicial é posterior à data final.' : !periodoValido(f) ? '⚠ O período não pode exceder cinco anos.' : `${pl(tab.nComRegisto, 'dia', 'dias')} com registo no período${tab.nExcluidos ? ` (${tab.nExcluidos} ${tab.nExcluidos === 1 ? 'incompleto excluído' : 'incompletos excluídos'})` : ''} · ${resumoInds}${tab.temIncompletos ? ' · inclui dias com registo incompleto (assinalados no ficheiro)' : ''}`}</p>
       <div class="botoes-exp">
         <button class="btn" data-exportar="csv">CSV<small>texto</small></button>
         <button class="btn" data-exportar="xlsx">XLSX<small>Excel</small></button>
@@ -883,7 +997,8 @@ function construirTabela(f, ind = 'alt') {
   return { ind, nomeInd, areas, grupos, colunas, linhas, somas, medias, rotTotal, temNotas, temObs, nComRegisto, nExcluidos, temIncompletos };
 }
 const MAX_DIAS_PERIODO = 5 * 366;
-function periodoValido(f) { return (deIso(f.ate) - deIso(f.de)) / 86400000 < MAX_DIAS_PERIODO; }
+function utcMs(s) { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); }
+function periodoValido(f) { return (utcMs(f.ate) - utcMs(f.de)) / 86400000 < MAX_DIAS_PERIODO; }
 const rotEstado = l => l.estado.cls === 'vazio' ? 'Sem registo' : l.estado.txt;
 // Uma tabela por indicador selecionado (todas com as mesmas linhas e colunas).
 function construirTabelas(f) {
@@ -945,7 +1060,7 @@ function gerarCSV(f, ts) {
   });
   L.push(['Total do período', '', '', ...inter((t, i) => num(t.somas[i]))].map(q).join(sep));
   L.push(['Média diária (dias com valor)', '', '', ...inter((t, i) => dec(t.medias[i]))].map(q).join(sep));
-  return new Blob(['﻿' + L.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  return new Blob(['\uFEFF' + L.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
 }
 
 /* ---------- Exportação: XLSX ---------- */
@@ -981,14 +1096,28 @@ function folhaDiaria(X, t) {
   aoa.push(['Total do período', null, null, ...t.somas]);
   aoa.push(['Média diária (dias com valor)', null, null, ...t.medias]);
   const ws = X.utils.aoa_to_sheet(aoa, { sheetStubs: false });
-  for (let r = 1; r <= t.linhas.length; r++) {
+  const nLinhas = t.linhas.length;
+  for (let r = 1; r <= nLinhas; r++) {
     const ref = X.utils.encode_cell({ r, c: 0 });
     if (ws[ref]) { ws[ref].t = 'n'; ws[ref].z = 'dd/mm/yyyy'; }
   }
+  const rTot = aoa.length - 2;
   const rMed = aoa.length - 1;
-  for (let c = 3; c < 3 + t.colunas.length; c++) {
-    const ref = X.utils.encode_cell({ r: rMed, c });
-    if (ws[ref] && ws[ref].t === 'n') ws[ref].z = '0.0';
+  for (let i = 0; i < t.colunas.length; i++) {
+    const c = 3 + i;
+    const col = X.utils.encode_col(c);
+    const refT = X.utils.encode_cell({ r: rTot, c });
+    const refM = X.utils.encode_cell({ r: rMed, c });
+    if (nLinhas > 0 && t.somas[i] !== null) {
+      ws[refT] = { t: 'n', v: t.somas[i], f: `SUM(${col}2:${col}${nLinhas + 1})` };
+    } else {
+      delete ws[refT];
+    }
+    if (nLinhas > 0 && t.medias[i] !== null) {
+      ws[refM] = { t: 'n', v: t.medias[i], f: `AVERAGE(${col}2:${col}${nLinhas + 1})`, z: '0.0' };
+    } else {
+      delete ws[refM];
+    }
   }
   ws['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 22 }, ...t.colunas.map(c => ({ wch: Math.max(9, c.rot.length + 2) })), ...(t.temNotas ? [{ wch: 60 }] : []), ...(t.temObs ? [{ wch: 60 }] : [])];
   ws['!autofilter'] = { ref: X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: Math.max(1, t.linhas.length), c: cab.length - 1 } }) };
@@ -1031,6 +1160,15 @@ async function gerarXLSX(f, ts) {
 /* ---------- Exportação: PDF ---------- */
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 function clarear(rgb, f) { return rgb.map(c => Math.round(c + (255 - c) * f)); }
+// Transliteração segura para a fonte Helvetica (Windows-1252) do jsPDF, evitando caracteres corrompidos.
+function textoPdf(s) {
+  if (s === null || s === undefined) return '';
+  return String(s)
+    .replace(/→/g, '->').replace(/←/g, '<-').replace(/↔/g, '<->')
+    .replace(/≥/g, '>=').replace(/≤/g, '<=').replace(/≠/g, '!=').replace(/≈/g, '~')
+    .replace(/✓|✔/g, 'OK').replace(/⚠/g, '(!)').replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/…/g, '...')
+    .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF€‚ƒ„†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g, '');
+}
 
 async function gerarPDF(f, ts) {
   await carregarScript('lib/jspdf.umd.min.js');
@@ -1095,7 +1233,7 @@ async function gerarPDF(f, ts) {
       headStyles: { fillColor: PRIM, textColor: 255, fontStyle: 'bold', halign: 'center' },
       footStyles: { fillColor: [224, 242, 244], textColor: [11, 79, 92], fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [247, 250, 251] },
-      columnStyles: { 0: { halign: 'left', cellWidth: 20 }, 1: { halign: 'left', cellWidth: 11 } },
+      columnStyles: { 0: { halign: 'left', cellWidth: t.temIncompletos ? 22 : 20 }, 1: { halign: 'left', cellWidth: 11 } },
       didParseCell: d => {
         if ((d.section === 'body' || d.section === 'foot') && colTot.has(d.column.index)) d.cell.styles.fontStyle = 'bold';
         if (d.section === 'body' && d.column.index === nCols - 1) d.cell.styles.textColor = PRIM;
@@ -1137,7 +1275,7 @@ async function gerarPDF(f, ts) {
     autoTable(doc, {
       startY: y + 3,
       head: [['Data', 'Dia', 'Área', 'Observação']],
-      body: base.linhas.flatMap(l => base.areas.filter(a => obsArea(dados.get(l.data), a)).map(a => [fmtCurta(l.data), diaAbrev(l.data), a.nome, obsArea(dados.get(l.data), a)])),
+      body: base.linhas.flatMap(l => base.areas.filter(a => obsArea(dados.get(l.data), a)).map(a => [fmtCurta(l.data), diaAbrev(l.data), a.nome, textoPdf(obsArea(dados.get(l.data), a))])),
       theme: 'striped',
       margin: { left: 10, right: 10, bottom: 14 },
       styles: { fontSize: 8.5, cellPadding: 1.4 },
@@ -1207,6 +1345,7 @@ async function entregar(blob, nome) {
 }
 
 async function exportar(fmt) {
+  descarregarObsPendentes();
   const f = estado.exp;
   if (f.de > f.ate) { toast('A data inicial é posterior à data final'); return; }
   if (!f.areas.size) { toast('Selecione pelo menos uma área'); return; }
@@ -1230,6 +1369,12 @@ async function exportar(fmt) {
 
 /* ---------- Cópia de segurança ---------- */
 async function exportarCopia() {
+  descarregarObsPendentes();
+  if (Sync.ativo) {
+    toast('A obter o histórico completo do registo partilhado…');
+    Sync.buscados.clear();
+    await Sync.garantirPeriodo('2000-01-01', somaDias(hojeIso(), 365));
+  }
   const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data))
     .map(r => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
   const obj = { app: 'registo-altas-mi', formato: 2, versao: VERSAO, exportadoEm: new Date().toISOString(), dias };
@@ -1261,7 +1406,7 @@ async function importarCopia(file) {
   if (!obj || obj.app !== 'registo-altas-mi' || !Array.isArray(obj.dias)) { toast('O ficheiro não é uma cópia desta app'); return; }
   if (Sync.user && !Sync.ativo) { toast('Sem acesso ao registo partilhado: termine a sessão para importar localmente'); return; }
   if (Sync.ativo && !Sync.admin) { toast('Com o registo partilhado, só os administradores podem importar cópias'); return; }
-  if (Sync.ativo) { toast('A comparar com o registo partilhado…'); localStorage.removeItem('sincTotal'); await Sync.garantirPeriodo('2000-01-01', hojeIso()); }
+  if (Sync.ativo) { toast('A comparar com o registo partilhado…'); Sync.buscados.clear(); await Sync.garantirPeriodo('2000-01-01', somaDias(hojeIso(), 365)); }
   const alteracoes = []; // { data, c, v, ts }
   let ignorados = 0;
   for (const bruto of obj.dias) {
@@ -1272,7 +1417,7 @@ async function importarCopia(file) {
     for (const c of TODOS_CAMPOS) {
       const v = valorCampo(r, c);
       const tsC = mc && mc.ts && mc.ts[c] !== undefined ? tsNum(mc.ts[c]) : (v !== null ? tsDia : 0);
-      if (!tsC || tsC > Date.now() + 5 * 60000) continue;
+      if (!tsC || tsC <= 0 || tsC > Date.now() + 5 * 60000) continue;
       if (v === null && !(mc && mc.ts && mc.ts[c] !== undefined)) continue; // sem informação: não apaga
       const tsAtual = Math.max(tsNum(meta.get(r.data)?.ts?.[c]), Sync.remoto.get(r.data)?.[c]?.ts || 0);
       if (tsC > tsAtual && valorCampo(dados.get(r.data), c) !== v) alteracoes.push({ data: r.data, c, v, ts: tsC });
@@ -1296,7 +1441,10 @@ async function importarCopia(file) {
     lista.forEach(a => { definirValorCampo(rec, a.c, a.v); m.ts[a.c] = a.ts; m.por[a.c] = por; verTs(a.ts); });
     rec.atualizado = new Date(Math.max(...Object.values(m.ts).map(tsNum))).toISOString();
     guardarMeta(data, m); gravarLocal(rec);
-    lista.forEach(a => Sync.agendar(data, a.c, a.v, a.ts, true));
+    lista.forEach(a => {
+      if (Sync.ativo) marcarPendente(data, a.c, a.v, a.ts, por);
+      Sync.agendar(data, a.c, a.v, a.ts, true);
+    });
   }
   Sync.enviarAgora();
   toast(`${pl(alteracoes.length, 'valor importado', 'valores importados')}`);
@@ -1422,10 +1570,16 @@ const Sync = {
   primeiraSincronizacao: true,
   ultimaSinc: null,
   remoto: new Map(),       // data -> campos conhecidos no servidor
-  buscados: new Set(),     // meses antigos já obtidos nesta sessão
+  buscados: new Map(),     // mês antigo -> carimbo ms de obtenção (TTL 5 min)
   filaEnvio: new Map(),    // data -> { campo: {v, ts, por} }
   temporizadorEnvio: null,
   tentativas: new Map(),   // data -> n.º de reconciliações após recusa
+  falhasDia: new Set(),    // dias com recusa persistente (p. ex. relógio adiantado)
+  enviosEmCurso: 0,
+  _envioAtual: null,
+  _reenviar: false,
+
+  chaveSincTotal() { return `sincTotal:${this.email}`; },
 
   get email() { return (this.user?.email || '').toLowerCase(); },
   get nomes() { const n = this.config?.nomes; return n && typeof n === 'object' ? n : {}; },
@@ -1537,14 +1691,19 @@ const Sync = {
     this.pararDias();
     this.estado = 'a-ligar';
     this.primeiraSincronizacao = true;
-    // Primeira ligação neste dispositivo: obtém todo o histórico uma única vez.
-    if (localStorage.getItem('sincTotal') !== '1') {
+    // Migração suave da chave antiga global para a chave por utilizador (evita reler tudo em utilizadores v1.8.1).
+    const chaveTotal = this.chaveSincTotal();
+    if (localStorage.getItem('sincTotal') === '1' && !localStorage.getItem(chaveTotal)) {
+      localStorage.setItem(chaveTotal, '1');
+    }
+    // Primeira ligação desta conta neste dispositivo: obtém todo o histórico uma única vez.
+    if (localStorage.getItem(chaveTotal) !== '1') {
       try {
         const snap = await F.getDocs(this.colDias());
         if (!snap.metadata.fromCache) {
           let mudou = false;
           snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) mudou = true; });
-          localStorage.setItem('sincTotal', '1');
+          localStorage.setItem(chaveTotal, '1');
           if (mudou) renderRemoto();
         }
       } catch (e) { console.warn('Histórico completo não obtido', e); }
@@ -1563,7 +1722,7 @@ const Sync = {
         this.primeiraSincronizacao = false;
         this.reconciliarTudo();
       }
-      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
+      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || pendentesLocais.size > 0) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
       if (this.estado === 'sincronizado') this.ultimaSinc = new Date();
       if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
       else if (this.estado !== 'erro') this.erro = '';
@@ -1582,9 +1741,12 @@ const Sync = {
     if (de >= corte) return false;
     const fim = ate < corte ? ate : somaDias(corte, -1);
     const meses = [];
+    const agora = Date.now();
+    const TTL_MES = 5 * 60000;
     for (let d = `${de.slice(0, 7)}-01`; d <= fim; ) {
       const m = d.slice(0, 7);
-      if (!this.buscados.has(m)) meses.push(m);
+      const tBuscado = this.buscados.get(m) || 0;
+      if (agora - tBuscado > TTL_MES) meses.push(m);
       const [y, mm] = m.split('-').map(Number);
       d = iso(new Date(y, mm, 1));
     }
@@ -1594,7 +1756,10 @@ const Sync = {
       const snap = await F.getDocs(F.query(this.colDias(), F.where('data', '>=', `${meses[0]}-01`), F.where('data', '<=', `${meses[meses.length - 1]}-31`)));
       let mudou = false;
       snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) mudou = true; });
-      if (!snap.metadata.fromCache) meses.forEach(m => this.buscados.add(m));
+      if (!snap.metadata.fromCache) {
+        const tsBusca = Date.now();
+        meses.forEach(m => this.buscados.set(m, tsBusca));
+      }
       return mudou;
     } catch (e) { console.warn('Período antigo não obtido', e); return false; }
   },
@@ -1608,7 +1773,7 @@ const Sync = {
     this.pararDias();
     this.desligarConfig();
     this.acesso = 'desconhecido'; this.config = null; this.estado = 'desligado'; this.erro = ''; this.avisoRecusa = '';
-    this.remoto.clear(); this.buscados.clear();
+    this.remoto.clear(); this.buscados.clear(); this.tentativas.clear(); this.falhasDia.clear();
   },
 
   // Aplica um dia vindo do servidor, campo a campo (prevalece o carimbo mais recente).
@@ -1627,6 +1792,8 @@ const Sync = {
       const por = typeof info.por === 'string' ? info.por : '';
       conhecidos[c] = { v, ts, por };
       verTs(ts);
+      const pend = pendentesLocais.get(chavePendente(d.data, c));
+      if (pend && ts >= pend.ts) limparPendentes([pend]);
       if (ts > tsNum(m.ts[c])) {
         const anterior = valorCampo(atual, c);
         if (anterior !== v && this.email && m.por[c] === this.email && por && por !== this.email) avisos.push(`${rotuloCampo(c)}: ${fmtNum(anterior)} → ${fmtNum(v)}, por ${nomeDe(por)}`);
@@ -1666,24 +1833,50 @@ const Sync = {
 
   async reconciliarTudo() {
     const corte = this.corte;
-    const datas = [...meta.keys()].filter(d => localStorage.getItem('sincTotal') === '1' || d >= corte);
-    const { proprios, semAutor } = this.pendentes(datas);
-    proprios.forEach(p => this.agendar(p.data, p.c, p.v, p.ts, true));
-    if (semAutor.length) {
-      const dias = [...new Set(semAutor.map(p => p.data))].sort();
+    const propriosMap = new Map(); // chave -> { data, c, ts, v }
+    const jaConfirmados = [];
+    // 1. Alterações explicitamente marcadas como pendentes no armazenamento local (inclui >60 dias).
+    for (const p of pendentesLocais.values()) {
+      const rc = this.remoto.get(p.data) || {};
+      if (rc[p.c] && rc[p.c].ts >= p.ts) { jaConfirmados.push(p); continue; }
+      if (!p.por || p.por === this.email) propriosMap.set(p.chave, p);
+    }
+    if (jaConfirmados.length) limparPendentes(jaConfirmados);
+    // 2. Campos na janela ativa (>= corte), onde this.remoto está garantidamente completo:
+    //    protege edições feitas sem rede na v1.8.1 antes da atualização para a v1.9.0.
+    const datasJanela = [...meta.keys()].filter(d => d >= corte);
+    const { proprios, semAutor } = this.pendentes(datasJanela);
+    proprios.forEach(p => {
+      const ch = chavePendente(p.data, p.c);
+      if (!propriosMap.has(ch)) {
+        propriosMap.set(ch, p);
+        marcarPendente(p.data, p.c, p.v, p.ts, this.email);
+      }
+    });
+    // Também inclui alterações sem autor vindas de pendentesLocais (se houver).
+    const semAutorMap = new Map(semAutor.map(p => [chavePendente(p.data, p.c), p]));
+    for (const p of pendentesLocais.values()) {
+      if (!p.por && !semAutorMap.has(p.chave)) semAutorMap.set(p.chave, p);
+    }
+    const listaSemAutor = [...semAutorMap.values()];
+    for (const p of propriosMap.values()) this.agendar(p.data, p.c, p.v, p.ts, true);
+    if (listaSemAutor.length) {
+      const dias = [...new Set(listaSemAutor.map(p => p.data))].sort();
       const ok = await confirmar({
         titulo: 'Alterações feitas sem sessão',
-        texto: `${semAutor.length === 1 ? 'Existe' : 'Existem'} ${pl(semAutor.length, 'alteração feita', 'alterações feitas')} neste dispositivo sem sessão autorizada (${dias.length > 4 ? `${dias.length} dias, de ${fmtCurta(dias[0])} a ${fmtCurta(dias[dias.length - 1])}` : dias.map(fmtCurta).join(', ')}). Pretende enviá-las para o registo partilhado em seu nome? Se escolher «Descartar», estes valores são substituídos pelos do registo partilhado.`,
+        texto: `${listaSemAutor.length === 1 ? 'Existe' : 'Existem'} ${pl(listaSemAutor.length, 'alteração feita', 'alterações feitas')} neste dispositivo sem sessão autorizada (${dias.length > 4 ? `${dias.length} dias, de ${fmtCurta(dias[0])} a ${fmtCurta(dias[dias.length - 1])}` : dias.map(fmtCurta).join(', ')}). Pretende enviá-las para o registo partilhado em seu nome? Se escolher «Descartar», estes valores são substituídos pelos do registo partilhado.`,
         ok: 'Enviar', cancelar: 'Descartar',
       });
       if (ok) {
-        semAutor.forEach(p => {
+        listaSemAutor.forEach(p => {
           const m = obterMeta(p.data); m.por[p.c] = this.email; guardarMeta(p.data, m);
-          this.agendar(p.data, p.c, p.v, Math.max(p.ts, 1), true);
+          const ts = Math.max(p.ts, 1);
+          marcarPendente(p.data, p.c, p.v, ts, this.email);
+          this.agendar(p.data, p.c, p.v, ts, true);
         });
       } else {
         const porDia = new Map();
-        semAutor.forEach(p => { if (!porDia.has(p.data)) porDia.set(p.data, []); porDia.get(p.data).push(p.c); });
+        listaSemAutor.forEach(p => { if (!porDia.has(p.data)) porDia.set(p.data, []); porDia.get(p.data).push(p.c); });
         for (const [data, campos] of porDia) {
           const rc = this.remoto.get(data) || {};
           const m = obterMeta(data);
@@ -1691,6 +1884,7 @@ const Sync = {
           campos.forEach(c => { definirValorCampo(rec, c, rc[c] ? rc[c].v : null); m.ts[c] = rc[c] ? rc[c].ts : 0; m.por[c] = rc[c] ? rc[c].por : ''; });
           guardarMeta(data, m); gravarLocal(rec);
         }
+        limparPendentes(listaSemAutor);
         render();
       }
     }
@@ -1708,54 +1902,146 @@ const Sync = {
     atualizarIndicadorNuvem();
   },
 
+  // Envia os lotes de forma sequencial por dia (evita colisões e contadores corrompidos).
   enviarAgora() {
     clearTimeout(this.temporizadorEnvio);
-    if (!this.ativo || !this.filaEnvio.size) return;
-    const F = this.fb;
-    const fila = [...this.filaEnvio.entries()];
-    this.filaEnvio.clear();
-    for (const [data, todos] of fila) {
-      // Lotes de até MAX_CAMPOS_ENVIO campos (limite das regras): atualização do dia, com «alt» = campos
-      // alterados, mais as entradas do histórico; cada lote é aceite ou recusado em conjunto.
-      const entradas = Object.entries(todos);
-      for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
-        const parte = entradas.slice(i, i + MAX_CAMPOS_ENVIO);
-        const campos = Object.fromEntries(parte);
-        const lote = F.writeBatch(this.db);
-        lote.set(this.refDia(data), { data, alt: Object.keys(campos), campos }, { merge: true });
-        for (const [c, info] of parte) {
-          lote.set(F.doc(F.collection(this.db, 'servicos', SERVICO, 'historico')), { data, campo: c, v: info.v, ts: info.ts, por: info.por });
-        }
-        lote.commit().then(() => {
-          this.tentativas.delete(data);
-          if (this.avisoRecusa && !this.tentativas.size) { this.avisoRecusa = ''; this.erro = ''; this.estado = 'sincronizado'; this.atualizarUI(); }
-        }).catch(e => this.recusado(data, e));
-      }
+    if (!this.ativo) return Promise.resolve();
+    if (this._envioAtual) {
+      if (this.filaEnvio.size) this._reenviar = true;
+      return this._envioAtual;
     }
+    if (!this.filaEnvio.size) return Promise.resolve();
+    this._envioAtual = (async () => {
+      const F = this.fb;
+      do {
+        this._reenviar = false;
+        const fila = [...this.filaEnvio.entries()];
+        this.filaEnvio.clear();
+        for (const [data, todos] of fila) {
+          const entradas = Object.entries(todos);
+          let diaOk = true;
+          for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
+            if (!this.ativo) { diaOk = false; break; }
+            const parte = entradas.slice(i, i + MAX_CAMPOS_ENVIO);
+            const campos = Object.fromEntries(parte);
+            const lote = F.writeBatch(this.db);
+            lote.set(this.refDia(data), { data, alt: Object.keys(campos), campos }, { merge: true });
+            for (const [c, info] of parte) {
+              lote.set(F.doc(F.collection(this.db, 'servicos', SERVICO, 'historico')), { data, campo: c, v: info.v, ts: info.ts, por: info.por });
+            }
+            this.enviosEmCurso++;
+            try {
+              await lote.commit();
+              limparPendentes(parte.map(([c, info]) => ({ data, c, ts: info.ts })));
+            } catch (e) {
+              diaOk = false;
+              this.recusado(data, parte, e);
+              break; // mantém os lotes seguintes pendentes até reconciliar este dia
+            } finally {
+              this.enviosEmCurso--;
+            }
+          }
+          if (diaOk) {
+            this.tentativas.delete(data);
+            this.falhasDia.delete(data);
+            if (this.avisoRecusa && !this.tentativas.size && !this.falhasDia.size && !pendentesLocais.size) {
+              this.avisoRecusa = ''; this.erro = '';
+            }
+          }
+        }
+      } while (this._reenviar || this.filaEnvio.size);
+      if (this.ativo) {
+        if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
+        else if (!navigator.onLine) this.estado = 'sem-rede';
+        else if (pendentesLocais.size) this.estado = 'pendente';
+        else { this.estado = 'sincronizado'; this.ultimaSinc = new Date(); }
+        this.atualizarUI();
+      }
+    })().finally(() => { this._envioAtual = null; });
+    return this._envioAtual;
   },
 
   // Uma escrita recusada (p. ex. alguém gravou entretanto um valor mais recente): reconcilia o dia.
-  recusado(data, e) {
+  recusado(data, parte, e) {
     console.warn('Escrita recusada', data, e);
     const n = (this.tentativas.get(data) || 0) + 1;
     this.tentativas.set(data, n);
     if (e.code !== 'permission-denied') { this.falha(e); return; }
     if (n > 2) {
-      // Aviso persistente (até um envio ser aceite): a causa mais provável é o relógio do dispositivo adiantado.
-      this.avisoRecusa = 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores.';
+      // Aviso persistente (até um envio ser aceite ou reposto): a causa mais provável é o relógio adiantado.
+      this.falhasDia.add(data);
+      this.avisoRecusa = 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores ou reponha os valores do servidor em Definições.';
       this.erro = this.avisoRecusa; this.estado = 'erro';
       toast(this.erro, 8000); this.atualizarUI(); return;
     }
     setTimeout(async () => {
+      if (!this.ativo) return;
       try {
         const F = this.fb;
         const snap = await F.getDocs(F.query(this.colDias(), F.where('data', '==', data)));
         snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) renderRemoto(); });
       } catch (err) { console.warn(err); }
-      const { proprios } = this.pendentes([data]);
-      proprios.forEach(p => this.agendar(p.data, p.c, p.v, relogio(), true));
+      const pendsDia = [...pendentesLocais.values()].filter(p => p.data === data && (!p.por || p.por === this.email));
+      if (!pendsDia.length) { this.tentativas.delete(data); return; }
+      const m = obterMeta(data);
+      pendsDia.forEach(p => {
+        const tsNovo = relogio();
+        m.ts[p.c] = tsNovo;
+        m.por[p.c] = this.email;
+        marcarPendente(data, p.c, p.v, tsNovo, this.email);
+        this.agendar(data, p.c, p.v, tsNovo, true);
+      });
+      guardarMeta(data, m);
       this.enviarAgora();
     }, 1500);
+  },
+
+  // Reverte os dias com falha persistente para os valores atuais do servidor (desbloqueia relógio adiantado).
+  async reporServidor() {
+    if (!this.ativo) return;
+    const dias = new Set([...this.falhasDia, ...[...pendentesLocais.values()].map(p => p.data)]);
+    if (!dias.size) return;
+    const F = this.fb;
+    try {
+      for (const data of dias) {
+        const snap = await F.getDocs(F.query(this.colDias(), F.where('data', '==', data)));
+        const rc = {};
+        snap.forEach(d => {
+          const obj = d.data();
+          if (obj && obj.campos) Object.entries(obj.campos).forEach(([c, info]) => { if (campoValido(c) && info) rc[c] = { v: valorValido(c, info.v), ts: tsNum(info.ts), por: typeof info.por === 'string' ? info.por : '' }; });
+        });
+        this.remoto.set(data, rc);
+        const rec = novoRec(data, dados.get(data));
+        const m = obterMeta(data);
+        for (const p of [...pendentesLocais.values()].filter(x => x.data === data)) {
+          if (rc[p.c]) {
+            definirValorCampo(rec, p.c, rc[p.c].v);
+            m.ts[p.c] = rc[p.c].ts; m.por[p.c] = rc[p.c].por;
+          } else {
+            definirValorCampo(rec, p.c, null);
+            delete m.ts[p.c]; delete m.por[p.c];
+          }
+          pendentesLocais.delete(p.chave);
+          if (BD.db) BD.apagar(p.chave, 'pendentes').catch(erroGravacao);
+        }
+        guardarMeta(data, m);
+        gravarLocal(rec);
+        this.tentativas.delete(data);
+        this.falhasDia.delete(data);
+      }
+      this.avisoRecusa = ''; this.erro = '';
+      this.estado = navigator.onLine ? 'sincronizado' : 'sem-rede';
+      toast('Valores repostos a partir do registo partilhado');
+      render();
+    } catch (e) { this.falha(e); }
+  },
+
+  sincronizarAgora() {
+    if (!this.ativo) return;
+    for (const p of pendentesLocais.values()) {
+      if (!p.por || p.por === this.email) this.agendar(p.data, p.c, p.v, p.ts, true);
+    }
+    this.enviarAgora();
   },
 
   async historico(data) {
@@ -1789,13 +2075,20 @@ const Sync = {
   },
 
   async sair(limpar) {
-    this.enviarAgora();
+    const emailAntigo = this.email;
+    descarregarObsPendentes();
+    if (this.ativo) {
+      await Promise.race([this.enviarAgora(), new Promise(r => setTimeout(r, 4000))]);
+    }
     this.desligar();
     await this.fb.signOut(this.auth);
     if (limpar) {
       try { await this.fb.terminate(this.db); await this.fb.clearIndexedDbPersistence(this.db); } catch (e) { console.warn(e); }
-      await BD.limpar(); await BD.limpar('meta'); dados.clear(); meta.clear();
+      await BD.limpar(); await BD.limpar('meta'); await BD.limpar('pendentes');
+      dados.clear(); meta.clear(); pendentesLocais.clear();
       localStorage.removeItem('sincTotal');
+      if (emailAntigo) localStorage.removeItem(`sincTotal:${emailAntigo}`);
+      canal?.postMessage({ tipo: 'limpar' });
       toast('Sessão terminada e dados deste dispositivo apagados');
       setTimeout(() => location.reload(), 800);
     }
@@ -1819,8 +2112,8 @@ const Sync = {
   },
 };
 // Garante o envio ao sair da app ou ao mudar de separador.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') Sync.enviarAgora(); });
-window.addEventListener('pagehide', () => Sync.enviarAgora());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { descarregarObsPendentes(); Sync.enviarAgora(); } });
+window.addEventListener('pagehide', () => { descarregarObsPendentes(); Sync.enviarAgora(); });
 
 /* Metadados por campo (carimbo da última edição, em ms, e autor), guardados localmente. */
 const meta = new Map(); // data -> { ts: {campo: ms}, por: {campo: e-mail} }
@@ -1830,8 +2123,7 @@ function obterMeta(data) {
 }
 function guardarMeta(data, m) {
   meta.set(data, m);
-  BD.gravar({ data, ts: m.ts, por: m.por }, 'meta').catch(erroGravacao);
-  canal?.postMessage({ data });
+  if (BD.db) BD.gravar({ data, ts: m.ts, por: m.por }, 'meta').then(() => canal?.postMessage({ tipo: 'dia', data })).catch(erroGravacao);
 }
 function valorCampo(rec, c) {
   const [, tipo, id] = CAMPO_RE.exec(c);
@@ -1845,9 +2137,13 @@ function definirValorCampo(rec, c, v) {
   if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
 }
 function gravarLocal(rec) {
-  if (registoVazio(rec)) { dados.delete(rec.data); BD.apagar(rec.data).catch(erroGravacao); }
-  else { dados.set(rec.data, rec); BD.gravar(rec).catch(erroGravacao); }
-  canal?.postMessage({ data: rec.data });
+  if (registoVazio(rec)) {
+    dados.delete(rec.data);
+    if (BD.db) BD.apagar(rec.data).then(() => canal?.postMessage({ tipo: 'dia', data: rec.data })).catch(erroGravacao);
+  } else {
+    dados.set(rec.data, rec);
+    if (BD.db) BD.gravar(rec).then(() => canal?.postMessage({ tipo: 'dia', data: rec.data })).catch(erroGravacao);
+  }
 }
 // Registos anteriores à versão 1.2: cria metadados a partir da data de atualização do dia.
 function migrarMeta() {
@@ -1863,6 +2159,11 @@ function migrarMeta() {
 /* Vários separadores abertos no mesmo dispositivo: propaga as alterações locais. */
 const canal = 'BroadcastChannel' in window ? new BroadcastChannel('registo-altas-mi') : null;
 if (canal) canal.onmessage = async ev => {
+  if (ev.data && ev.data.tipo === 'limpar') {
+    dados.clear(); meta.clear(); pendentesLocais.clear();
+    renderRemoto();
+    return;
+  }
   const data = ev.data && ev.data.data;
   if (!data || !BD.db) return;
   const [rec, m] = await Promise.all([BD._tx('readonly', st => st.get(data)), BD._tx('readonly', st => st.get(data), 'meta')]);
@@ -1975,9 +2276,14 @@ function blocoSincronizacao() {
     corpo = `${quem}<div class="aviso">Esta conta não está autorizada a aceder ao registo partilhado. Peça ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
       <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
   } else {
+    const nPend = pendentesLocais.size;
+    const botoesDiag = (nPend || Sync.falhasDia.size)
+      ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ''}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ''}</div>`
+      : '';
+    const notaPend = nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '';
     corpo = `${quem}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
       <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
-      ${erro}${sair}`;
+      ${notaPend}${erro}${botoesDiag}${sair}`;
     if (Sync.admin) {
       corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gestão de acessos</h3>
         <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas e os nomes. Cada utilizador pode alterar o próprio nome.</p>
@@ -2136,6 +2442,7 @@ document.addEventListener('click', async e => {
       render(); break;
     }
     case 'limpar-dia': {
+      descarregarObsPendentes();
       if (!dados.has(estado.data)) { toast('Este dia não tem registo'); break; }
       if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(estado.data)}.${Sync.ativo ? ' O registo partilhado é alterado para todos os utilizadores; os valores anteriores ficam no histórico de alterações.' : ''}`, ok: 'Apagar', perigo: true })) {
         editar(estado.data, r => { PROPS_REC.forEach(p => { r[p] = {}; }); });
@@ -2161,16 +2468,25 @@ document.addEventListener('click', async e => {
     case 'backup-exp': exportarCopia(); break;
     case 'instalar': instalar(); break;
     case 'sync-google': Sync.entrarGoogle(); break;
+    case 'sync-agora': Sync.sincronizarAgora(); break;
+    case 'sync-repor-servidor':
+      if (await confirmar({ titulo: 'Repor valores do servidor', texto: 'Os valores deste dispositivo que foram recusados pelo servidor serão substituídos pelos valores atuais do registo partilhado.', ok: 'Repor', perigo: true })) {
+        await Sync.reporServidor();
+      }
+      break;
     case 'sync-sair':
       if (await confirmar({ titulo: 'Terminar sessão', texto: 'Os registos deixam de ser sincronizados até voltar a iniciar sessão.', html: '<label class="interruptor" style="margin:4px 0 16px"><input type="checkbox" id="limparAoSair"><span class="pista"></span><span>Apagar também os dados guardados neste dispositivo (recomendado em computadores partilhados)</span></label>', ok: 'Terminar sessão' })) {
-        Sync.sair(confirmar.campos.limparAoSair === true || window.__limparAoSair === true);
+        Sync.sair(confirmar.campos.limparAoSair === true);
       }
       break;
     case 'sync-admin': Sync.tornarAdmin(); break;
     case 'sync-verificar': Sync.desligarConfig(); Sync.verificarAcesso(); Sync.atualizarUI(); break;
     case 'apagar-tudo': {
       if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
-        await BD.limpar(); await BD.limpar('meta'); dados.clear(); meta.clear(); toast('Todos os dados foram apagados'); render();
+        await BD.limpar(); await BD.limpar('meta'); await BD.limpar('pendentes');
+        dados.clear(); meta.clear(); pendentesLocais.clear();
+        canal?.postMessage({ tipo: 'limpar' });
+        toast('Todos os dados foram apagados'); render();
       }
       break;
     }
@@ -2180,9 +2496,13 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (!el.matches('input[data-campo]')) return;
-  if (el.dataset.campo.startsWith('obs:')) el.dataset.sujo = '1';
+  const [tipo, id] = el.dataset.campo.split(':');
+  if (tipo !== 'obs' && el.validity && el.validity.badInput) return;
+  if (tipo !== 'obs' && el.value !== '') {
+    const n = parseInt(el.value, 10);
+    if (!isNaN(n) && n > 999) el.value = '999';
+  }
   if (estado.data > hoje && !estado.futuroOk.has(estado.data)) {
-    const [tipo, id] = el.dataset.campo.split(':');
     const tentado = el.value;
     el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
     podeEditar().then(ok => { if (ok) { el.value = tentado; definirCampo(el.dataset.campo, tentado); el.focus(); } });
@@ -2197,10 +2517,12 @@ document.addEventListener('change', e => {
     // normaliza a apresentação (p. ex. valores negativos ou decimais; espaços nas observações)
     const [tipo, id] = el.dataset.campo.split(':');
     if (tipo === 'obs') {
-      const antes = valorCampo(dados.get(estado.data), `obs_${id}`);
-      const v = limparObs(el.value);
-      if (v !== antes) editar(estado.data, r => { if (v === null) delete r.obs[id]; else r.obs[id] = v; }, true);
-      if (el.dataset.sujo) { delete el.dataset.sujo; toast('Guardado'); }
+      if (descarregarObs(id)) toast('Guardado');
+      else {
+        const antes = valorCampo(dados.get(estado.data), `obs_${id}`);
+        const v = limparObs(el.value);
+        if (v !== antes) { editarObsFinal(estado.data, id, v); toast('Guardado'); }
+      }
       atualizarResumo();
     }
     el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
@@ -2243,6 +2565,11 @@ document.addEventListener('keydown', e => {
     const todos = [...document.querySelectorAll('input[data-campo]')].filter(i => i.offsetParent !== null);
     const i = todos.indexOf(e.target);
     if (todos[i + 1]) todos[i + 1].focus(); else e.target.blur();
+  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-dia], li[data-dia]')) {
+    e.preventDefault();
+    irPara(e.target.dataset.dia);
+    estado.vistaTotais = 'dia';
+    render(false);
   }
 });
 
@@ -2382,6 +2709,7 @@ atualizarBotaoInstalar();
       Object.entries(r.ts || {}).forEach(([c, t]) => { ts[c] = tsNum(t); verTs(ts[c]); });
       meta.set(r.data, { ts, por: r.por || {} });
     });
+    (await BD.todos('pendentes')).forEach(p => { if (p && p.chave) pendentesLocais.set(p.chave, p); });
     migrarMeta();
   } catch (e) {
     console.error(e);
@@ -2390,9 +2718,17 @@ atualizarBotaoInstalar();
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const diaPedido = new URLSearchParams(location.search).get('dia');
+  const uiSalva = (() => { try { const raw = sessionStorage.getItem('registo-altas-ui'); sessionStorage.removeItem('registo-altas-ui'); return raw ? JSON.parse(raw) : null; } catch { return null; } })();
   if (diaPedido && lerDataTexto(diaPedido) === diaPedido) {
     estado.data = diaPedido; estado.mesCal = { ano: deIso(diaPedido).getFullYear(), mes: deIso(diaPedido).getMonth() };
     history.replaceState(null, '', location.pathname);
+  } else if (uiSalva && typeof uiSalva === 'object') {
+    if (['registo', 'totais', 'exportar', 'definicoes'].includes(uiSalva.tab)) estado.tab = uiSalva.tab;
+    if (typeof uiSalva.data === 'string' && lerDataTexto(uiSalva.data) === uiSalva.data) estado.data = uiSalva.data;
+    if (['dia', 'semana', 'mes'].includes(uiSalva.vistaTotais)) estado.vistaTotais = uiSalva.vistaTotais;
+    if (uiSalva.mesCal && Number.isInteger(uiSalva.mesCal.ano) && Number.isInteger(uiSalva.mesCal.mes)) estado.mesCal = uiSalva.mesCal;
+    if (typeof uiSalva.calAberto === 'boolean') estado.calAberto = uiSalva.calAberto;
+    if (Array.isArray(uiSalva.areasAbertas)) uiSalva.areasAbertas.forEach(id => { if (AREA_POR_ID[id]) estado.areasAbertas.add(id); });
   }
   render(false);
   Sync.iniciar();
@@ -2403,11 +2739,22 @@ atualizarBotaoInstalar();
     // Só recarrega num momento seguro: sem diálogo aberto, sem campo em edição e sem envios pendentes.
     const seguro = () => !document.getElementById('modal').open
       && !(document.activeElement && document.activeElement.matches('input'))
-      && !Sync.filaEnvio.size;
+      && !Sync.filaEnvio.size
+      && Sync.enviosEmCurso === 0
+      && !obsPendentes.size;
+    const guardarUi = () => {
+      try {
+        sessionStorage.setItem('registo-altas-ui', JSON.stringify({
+          tab: estado.tab, data: estado.data, vistaTotais: estado.vistaTotais,
+          mesCal: estado.mesCal, calAberto: estado.calAberto, areasAbertas: [...estado.areasAbertas],
+        }));
+      } catch { /* ignora */ }
+    };
     const recarregar = () => {
       if (recarregado) return;
       if (!seguro()) { setTimeout(recarregar, 2000); return; }
       recarregado = true;
+      guardarUi();
       toast('Nova versão instalada');
       setTimeout(() => location.reload(), 600);
     };
