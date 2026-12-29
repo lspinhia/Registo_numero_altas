@@ -15,9 +15,9 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // As regras não têm ciclos: a aplicação indica em «alt» a lista dos campos alterados em cada escrita
 // (no máximo MAX_CAMPOS), as regras confirmam que coincide com os campos de facto alterados e validam
 // cada posição da lista com uma chamada explícita.
-const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em))`).join('\n        && ');
+const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em, extras))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v1.9 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.0 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -33,7 +33,21 @@ service cloud.firestore {
     function autorizado() {
       return verificado() && (email() in acesso().emails || email() in acesso().admins);
     }
-    function campos() { return [${lista}]; }
+    function estruturaData() {
+      let ref = /databases/$(database)/documents/servicos/mi/config/estrutura;
+      return exists(ref) ? get(ref).data : {};
+    }
+    function campoBase(k) {
+      return k.matches('^((enf|ret|fda)_(3[BC]|1[ABCD]|2[ABCDF]|UCIMI)|(man|mret|mfda|obs)_[A-D])$');
+    }
+    function campoValido(k, extras) {
+      return campoBase(k)
+        || (extras.size() > 0 && k.matches('^(enf|ret|fda)_[A-Z0-9]{1,12}$') && k.split('_')[1] in extras);
+    }
+    function diaAberto(dia, est) {
+      let fecho = est.get('fechadosAte', '');
+      return !(fecho is string) || fecho == '' || dia > fecho;
+    }
     function dataValida(d) {
       return d is string
         && d.matches('^20[0-9]{2}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|[12][0-9])))$')
@@ -49,28 +63,43 @@ service cloud.firestore {
     function nomesAntes() { return resource.data.get('nomes', {}); }
     function nomesDepois() { return request.resource.data.get('nomes', {}); }
 
-    function campoOk(n, o, k, lim, em) {
+    function campoOk(n, o, k, lim, em, extras) {
       let f = n[k];
       let p = o.get(k, null);
-      return f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
+      return campoValido(k, extras)
+        && f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
         && valorOk(k, f.v)
         && f.ts is int && f.ts > 0 && f.ts <= lim
         && (p == null || !(p.ts is int) || f.ts > p.ts)
         && f.por == em;
     }
-    function camposOk(n, o, l, lim, em) {
+    function camposOk(n, o, l, lim, em, extras) {
       return ${chamadas};
     }
     function diaOk(dia, novo, antigo) {
+      let est = estruturaData();
       let l = novo.alt;
-      return dataValida(dia)
+      return (diaAberto(dia, est) || admin())
+        && dataValida(dia)
         && novo.keys().hasOnly(['data', 'campos', 'alt'])
         && novo.data == dia
-        && novo.campos.keys().hasOnly(campos())
         && novo.campos.keys().hasAll(antigo.keys())
         && l is list && l.size() <= ${MAX_CAMPOS}
         && l.toSet() == novo.campos.diff(antigo).affectedKeys()
-        && camposOk(novo.campos, antigo, l, request.time.toMillis() + 300000, email());
+        && camposOk(novo.campos, antigo, l, request.time.toMillis() + 300000, email(), est.get('enfIds', []));
+    }
+    function histOk(h) {
+      let est = estruturaData();
+      return h.keys().hasOnly(['data', 'campo', 'v', 'ts', 'por'])
+        && h.keys().hasAll(['data', 'campo', 'v', 'ts', 'por'])
+        && dataValida(h.data)
+        && valorOk(h.campo, h.v)
+        && h.ts is int
+        && h.ts > 0
+        && h.ts <= request.time.toMillis() + 300000
+        && h.por == email()
+        && (diaAberto(h.data, est) || admin())
+        && campoValido(h.campo, est.get('enfIds', []));
     }
 
     match /servicos/mi/config/acesso {
@@ -95,6 +124,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /servicos/mi/config/estrutura {
+      allow get: if autorizado();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['enfermarias', 'enfIds', 'fechadosAte'])
+        && request.resource.data.get('enfermarias', []) is list
+        && request.resource.data.get('enfermarias', []).size() <= 40
+        && request.resource.data.get('enfIds', []) is list
+        && request.resource.data.get('enfIds', []).size() <= 40
+        && (request.resource.data.get('fechadosAte', null) == null || dataValida(request.resource.data.get('fechadosAte', '')));
+      allow delete: if false;
+    }
+
     match /servicos/mi/dias/{dia} {
       allow read: if autorizado();
       allow create, update: if autorizado()
@@ -104,16 +145,7 @@ service cloud.firestore {
 
     match /servicos/mi/historico/{id} {
       allow read: if autorizado();
-      allow create: if autorizado()
-        && request.resource.data.keys().hasOnly(['data', 'campo', 'v', 'ts', 'por'])
-        && request.resource.data.keys().hasAll(['data', 'campo', 'v', 'ts', 'por'])
-        && dataValida(request.resource.data.data)
-        && request.resource.data.campo in campos()
-        && valorOk(request.resource.data.campo, request.resource.data.v)
-        && request.resource.data.ts is int
-        && request.resource.data.ts > 0
-        && request.resource.data.ts <= request.time.toMillis() + 300000
-        && request.resource.data.por == email();
+      allow create: if autorizado() && histOk(request.resource.data);
       allow update, delete: if false;
     }
   }

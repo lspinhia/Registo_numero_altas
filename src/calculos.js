@@ -1,0 +1,193 @@
+import { lerDataTexto, deIso } from './datas.js';
+import {
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS,
+  INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, MAX_OBS, MAX_NOME,
+} from './estrutura.js';
+
+/* ---------- Utilitários ---------- */
+export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const fmtNum = v => (v === null || v === undefined) ? '—' : String(v);
+export const fmtMedia = v => (v === null || v === undefined) ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+export const ehInteiro = v => Number.isInteger(v) && v >= 0;
+// Concordância em número: pl(1, 'dia', 'dias') → «1 dia»; pl(3, …) → «3 dias».
+export const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+export const CAMPO_RE = /^(enf|ret|fda|man|mret|mfda|obs)_([A-Z0-9]+)$/;
+export const ehObs = c => c.startsWith('obs_');
+export const campoValido = c => {
+  const m = CAMPO_RE.exec(c);
+  return !!m && (PROPS_ENF.includes(m[1]) ? !!ENF[m[2]] : !!AREA_POR_ID[m[2]]);
+};
+export const valorValido = (c, v) => ehObs(c) ? limparObs(v) : (Number.isInteger(v) && v >= 0 && v <= 999 ? v : null);
+
+export function rotuloCampo(c) {
+  const m = CAMPO_RE.exec(c);
+  if (!m) return c;
+  const [, tipo, id] = m;
+  if (tipo === 'obs') return `Obs. ${AREA_POR_ID[id]?.nome || id}`;
+  const ind = INDICADORES.find(i => i.enf === tipo || i.man === tipo);
+  const onde = PROPS_ENF.includes(tipo) ? (ENF[id]?.nome || id) : `Total ${AREA_POR_ID[id]?.nome || id}`;
+  return `${onde} (${ind?.nome || tipo})`;
+}
+
+export function novoRec(data, base) {
+  const r = { data };
+  PROPS_REC.forEach(p => { r[p] = { ...(base?.[p] || {}) }; });
+  if (base?.atualizado) r.atualizado = base.atualizado;
+  return r;
+}
+// Registo sem qualquer valor (nem contagens nem observações): não é guardado.
+export function registoVazio(rec) {
+  return !rec || PROPS_REC.every(p => !Object.keys(rec[p] || {}).length);
+}
+// Registo sem contagens (pode ter observações): conta como «sem registo» nos totais e no calendário.
+export function semContagens(rec) {
+  return !rec || PROPS.every(p => !Object.keys(rec[p] || {}).length);
+}
+// Observação: uma linha de texto livre, sem caracteres de controlo, com o máximo de MAX_OBS caracteres.
+export function limparObs(t, aparar = true) {
+  if (typeof t !== 'string') return null;
+  let v = t.replace(/[\u0000-\u001f\u007f]+/g, ' ');
+  if (aparar) v = v.trim();
+  v = v.slice(0, MAX_OBS);
+  return v.trim() ? v : null;
+}
+export function obsArea(rec, area) { const v = rec?.obs?.[area.id]; return typeof v === 'string' && v.trim() ? v : null; }
+export function limparNome(t) {
+  if (typeof t !== 'string') return null;
+  const v = t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NOME).trim();
+  return v || null;
+}
+export function valorCampo(rec, c) {
+  const m = CAMPO_RE.exec(c);
+  if (!m) return null;
+  const [, tipo, id] = m;
+  const v = rec?.[tipo]?.[id];
+  if (tipo === 'obs') return typeof v === 'string' && v.trim() ? v : null;
+  return ehInteiro(v) ? v : null;
+}
+export function definirValorCampo(rec, c, v) {
+  const m = CAMPO_RE.exec(c);
+  if (!m) return;
+  const [, tipo, id] = m;
+  rec[tipo] ||= {};
+  if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
+}
+
+export function sanear(r) {
+  if (!r || typeof r.data !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.data) || lerDataTexto(r.data) !== r.data) return null;
+  const out = novoRec(r.data);
+  out.atualizado = typeof r.atualizado === 'string' ? r.atualizado : new Date().toISOString();
+  const ok = v => Number.isInteger(v) && v >= 0 && v <= 999;
+  for (const p of PROPS_ENF) for (const id of ORDEM_ENF) { const v = r[p]?.[id]; if (ok(v)) out[p][id] = v; }
+  for (const p of PROPS_AREA) for (const a of AREAS) { const v = r[p]?.[a.id]; if (ok(v)) out[p][a.id] = v; }
+  for (const a of AREAS) { const v = limparObs(r.obs?.[a.id]); if (v !== null) out.obs[a.id] = v; }
+  return registoVazio(out) ? null : out;
+}
+
+/* ---------- Cálculos (ind = 'alt' | 'ret' | 'fda') ---------- */
+export function somaArea(rec, area, ind = 'alt') {
+  if (!rec) return null;
+  const p = IND[ind].enf;
+  let s = 0, n = 0;
+  for (const e of area.todasEnf) { const v = rec[p]?.[e.id]; if (ehInteiro(v)) { s += v; n++; } }
+  return n ? s : null;
+}
+export function manualArea(rec, area, ind = 'alt') { const v = rec?.[IND[ind].man]?.[area.id]; return ehInteiro(v) ? v : null; }
+export function totalArea(rec, area, ind = 'alt') { const m = manualArea(rec, area, ind); return m !== null ? m : somaArea(rec, area, ind); }
+export function divergeArea(rec, area, ind = 'alt') {
+  const m = manualArea(rec, area, ind), s = somaArea(rec, area, ind);
+  return m !== null && s !== null && m !== s;
+}
+export function temManual(rec, area) { return INDICADORES.some(i => manualArea(rec, area, i.k) !== null); }
+export function totalServico(rec, areas = AREAS, ind = 'alt') {
+  let s = 0, n = 0;
+  for (const a of areas) { const t = totalArea(rec, a, ind); if (t !== null) { s += t; n++; } }
+  return n ? s : null;
+}
+export function valorEnf(rec, id, ind = 'alt') { const v = rec?.[IND[ind].enf]?.[id]; return ehInteiro(v) ? v : null; }
+export function enfRegistadas(rec) { return rec ? ORDEM_ENF.filter(id => ehInteiro(rec.enf?.[id])).length : 0; }
+export function enfComValor(rec, area, ind = 'alt') { return area.todasEnf.filter(e => valorEnf(rec, e.id, ind) !== null).length; }
+export function enfAtivasComValor(rec, area, ind = 'alt') { return area.enf.filter(([id]) => valorEnf(rec, id, ind) !== null).length; }
+
+// Origem do total de uma área, por indicador. Distingue a divergência verdadeira (soma completa
+// diferente do total manual) da soma incompleta (faltam enfermarias ativas, pelo que a diferença é esperada).
+export function origemArea(rec, area, ind = 'alt') {
+  const n = enfAtivasComValor(rec, area, ind), N = area.enf.length;
+  const nTotal = enfComValor(rec, area, ind);
+  if (manualArea(rec, area, ind) !== null) {
+    if (!divergeArea(rec, area, ind)) return 'total manual';
+    return n === N ? 'total manual · diverge da soma' : `total manual · soma incompleta (${n}/${N})`;
+  }
+  if (nTotal) return n === N ? 'soma das enfermarias' : `soma parcial (${n}/${N})`;
+  return 'sem registo';
+}
+// Divergência verdadeira: total manual diferente da soma quando todas as enfermarias ativas da área têm valor.
+export function divergeReal(rec, area, ind = 'alt') {
+  return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === area.enf.length;
+}
+
+/* Completude do registo de um dia (indicador Altas): uma área está completa quando tem total manual
+ * de altas ou todas as enfermarias ativas e obrigatórias com valor (UCIMI e arquivadas não são obrigatórias). */
+export function areaCompleta(rec, a) {
+  if (manualArea(rec, a) !== null) return true;
+  const obrigatorias = a.todasEnf.filter(e => e.ativa !== false && !ENF_OPCIONAIS.has(e.id));
+  if (!obrigatorias.length) return enfComValor(rec, a) > 0;
+  return obrigatorias.every(e => valorEnf(rec, e.id) !== null);
+}
+export function estadoRegisto(rec) {
+  if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
+  const n = AREAS.filter(a => areaCompleta(rec, a)).length;
+  return n === AREAS.length
+    ? { cls: 'completo', completo: true, n, txt: 'Completo' }
+    : { cls: 'parcial', completo: false, n, txt: `Incompleto (${n}/${AREAS.length} áreas)` };
+}
+
+// Linha «x/x» (altas retidas/fora de área) do quadrado do calendário; vazia quando nenhum está preenchido.
+export function textoArFa(rec) {
+  const ar = totalServico(rec, AREAS, 'ret'), fa = totalServico(rec, AREAS, 'fda');
+  return ar === null && fa === null ? '' : `${fmtNum(ar)}/${fmtNum(fa)}`;
+}
+export function ariaArFa(rec) {
+  return `altas retidas: ${fmtNum(totalServico(rec, AREAS, 'ret'))}, fora de área: ${fmtNum(totalServico(rec, AREAS, 'fda'))}`;
+}
+
+/* ---------- Estatísticas avançadas (v2.0) ---------- */
+export function estatisticasPeriodo(dias, dadosMap) {
+  let totalAlt = 0, nAlt = 0, totalRet = 0, nRet = 0, totalFda = 0, nFda = 0;
+  for (const s of dias) {
+    const rec = dadosMap.get(s);
+    if (semContagens(rec)) continue;
+    const alt = totalServico(rec, AREAS, 'alt');
+    const ret = totalServico(rec, AREAS, 'ret');
+    const fda = totalServico(rec, AREAS, 'fda');
+    if (alt !== null) { totalAlt += alt; nAlt++; }
+    if (ret !== null) { totalRet += ret; nRet++; }
+    if (fda !== null) { totalFda += fda; nFda++; }
+  }
+  return { totalAlt, nAlt, totalRet, nRet, totalFda, nFda };
+}
+
+export function comparacaoPeriodo(atual, anterior) {
+  if (!anterior || !anterior.nAlt) return null;
+  const delta = atual.totalAlt - anterior.totalAlt;
+  const pct = anterior.totalAlt > 0 ? Math.round((delta / anterior.totalAlt) * 100) : null;
+  return { delta, pct, anteriorTotal: anterior.totalAlt, anteriorDias: anterior.nAlt };
+}
+
+export function mediasSemanaFds(dias, dadosMap) {
+  let uSoma = 0, uDias = 0, fSoma = 0, fDias = 0;
+  for (const s of dias) {
+    const rec = dadosMap.get(s);
+    if (semContagens(rec)) continue;
+    const alt = totalServico(rec, AREAS, 'alt');
+    if (alt === null) continue;
+    const dow = deIso(s).getDay();
+    if (dow === 0 || dow === 6) { fSoma += alt; fDias++; }
+    else { uSoma += alt; uDias++; }
+  }
+  return {
+    uteis: { soma: uSoma, dias: uDias, media: uDias ? uSoma / uDias : null },
+    fds: { soma: fSoma, dias: fDias, media: fDias ? fSoma / fDias : null },
+  };
+}

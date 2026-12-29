@@ -164,7 +164,16 @@ await caso('lote dia + histórico', true, () => {
   b.set(doc(H(col.db)), { data: '2026-12-06', campo: 'enf_2F', v: 7, ts, por: 'colega@exemplo.pt' });
   return b.commit();
 });
-// Revogação
+// Revogação e estrutura dinâmica / fecho de período (v2.0)
+const estruturaRef = db => doc(db, 'servicos', 'mi', 'config', 'estrutura');
+await caso('colega (não admin) altera estrutura', false, () => setDoc(estruturaRef(col.db), { enfermarias: [], enfIds: ['CONT1'], fechadosAte: null }));
+await caso('administrador cria estrutura com enfermaria de contingência', true, () => setDoc(estruturaRef(adm.db), { enfermarias: [{ id: 'CONT1', nome: 'Contingência 1', area: 'A', ativa: true, opcional: true, ordem: 12 }], enfIds: ['CONT1'], fechadosAte: '2026-11-15' }));
+await caso('colega lê estrutura', true, () => getDoc(estruturaRef(col.db)));
+await caso('colega escreve enfermaria de contingência autorizada', true, () => escrever(dia(col.db, '2026-12-10'), { data: '2026-12-10', campos: { enf_CONT1: C(2, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('colega escreve enfermaria não configurada', false, () => escrever(dia(col.db, '2026-12-10'), { campos: { enf_CONT2: C(2, agora() + 1000, 'colega@exemplo.pt') } }, { merge: true }));
+await caso('colega escreve em período fechado', false, () => escrever(dia(col.db, '2026-11-10'), { data: '2026-11-10', campos: { enf_3B: C(1, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('administrador corrige dia em período fechado', true, () => escrever(dia(adm.db, '2026-11-10'), { data: '2026-11-10', campos: { enf_3B: C(1, agora(), 'admin@exemplo.pt') } }, { merge: true }));
+await caso('colega altera histórico em período fechado', false, () => addDoc(H(col.db), { data: '2026-11-10', campo: 'enf_3B', v: 1, ts: agora(), por: 'colega@exemplo.pt' }));
 await caso('administrador retira colega', true, () => updateDoc(acesso(adm.db), { emails: [] }));
 await caso('colega revogado lê dia', false, () => getDoc(dia(col.db, D)));
 

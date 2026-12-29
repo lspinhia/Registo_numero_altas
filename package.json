@@ -1,11 +1,12 @@
 {
   "name": "registo-altas-mi",
-  "version": "1.9.3",
+  "version": "2.0.0",
   "private": true,
   "description": "Registo diário de altas do Serviço de Medicina Interna (PWA).",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
+    "build:app": "esbuild src/main.js --bundle --format=iife --target=es2020 --outfile=app.js",
     "build:firebase": "esbuild src/firebase-entry.js --bundle --minify --format=iife --global-name=FB --target=es2020 --legal-comments=linked --outfile=lib/firebase-bundle.js",
     "regras": "node scripts/gerar-regras.mjs",
     "versao": "node scripts/versao-cache.mjs",

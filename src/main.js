@@ -1,0 +1,907 @@
+import { VERSAO, DATA_VERSAO, COPYRIGHT } from './versao.js';
+import {
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
+  INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
+  MAX_NOME, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
+  enfermariasDoDia, enfermariasDoPeriodo, sanearIdEnf, pareceDadosDoente,
+} from './estrutura.js';
+import {
+  pad, deIso, iso, hojeIso, somaDias, fmtCurta, fmtLonga, inicioSemana, semanaIso,
+  ultimoDiaMes, lerDataTexto, periodoValido,
+} from './datas.js';
+import {
+  esc, fmtNum, pl, novoRec, registoVazio, semContagens, limparObs, obsArea,
+  limparNome, valorCampo, definirValorCampo, sanear, somaArea, manualArea,
+  totalArea, divergeArea, divergeReal, temManual, totalServico, areaCompleta,
+  estadoRegisto, textoArFa, rotuloCampo, estatisticasPeriodo, comparacaoPeriodo,
+  mediasSemanaFds,
+} from './calculos.js';
+import {
+  BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
+  obterMeta, guardarMeta, gravarLocal, migrarMeta, relogio, verTs, tsNum, canal,
+  setErroGravacaoHandler,
+} from './bd.js';
+import {
+  estado, getHoje, setHoje, diaFechado, ehDataAntiga, DIAS_AVISO_PASSADO,
+  toast, toastDesfazer, executarDesfazer, confirmar, renderPendente,
+  setRenderPendente, setRenderRemotoHandler, obsPendentes, ATRASO_OBS,
+} from './estado.js';
+import { Notificacoes, configurarNotificacoes } from './notificacoes.js';
+import { Sync, configurarSync, nomeDe } from './sync.js';
+import {
+  configurarExportar, construirTabela, construirTabelas, gerarCSV,
+  gerarHistoricoCSV, gerarXLSX, gerarPDF, entregar, exportar, exportarCopia,
+  importarCopia, textoPdf,
+} from './exportar.js';
+import { vistaRegisto, atualizarResumo, atualizarDataFixa, areaTemValores } from './ui/registo.js';
+import { vistaTotais } from './ui/totais.js';
+import { vistaExportar, atalhosPeriodo, configurarVistaExportar } from './ui/exportar.js';
+import {
+  vistaDefinicoes, ROTULOS_SYNC, chaveEstadoSync, preferenciaTema,
+  preferenciaPaleta, instalada, plataforma, passosInstalacao,
+  configurarVistaDefinicoes,
+} from './ui/definicoes.js';
+
+const app = document.getElementById('app');
+let pedidoInstalacao = null;
+let ultimoHistorico = null; // { data, itens } para exportação CSV a partir do modal
+
+setErroGravacaoHandler(e => { console.error(e); toast('Erro ao guardar os dados'); });
+
+/* ---------- Edição & Undo ---------- */
+function editar(data, fn, silencioso = false) {
+  const atual = dados.get(data);
+  const rec = novoRec(data, atual);
+  fn(rec);
+  const mudados = TODOS_CAMPOS.filter(c => valorCampo(atual, c) !== valorCampo(rec, c));
+  if (!mudados.length) return [];
+  const ts = relogio();
+  rec.atualizado = new Date(ts).toISOString();
+  const m = obterMeta(data);
+  const por = Sync.ativo ? Sync.email : '';
+  mudados.forEach(c => { m.ts[c] = ts; m.por[c] = por; });
+  guardarMeta(data, m);
+  gravarLocal(rec);
+  mudados.forEach(c => {
+    const v = valorCampo(rec, c);
+    if (Sync.ativo) marcarPendente(data, c, v, ts, por);
+    Sync.agendar(data, c, v, ts);
+  });
+  if (!silencioso) toast('Guardado');
+  return mudados;
+}
+
+function restaurarSnapshot(data, snapRec) {
+  editar(data, r => {
+    PROPS_REC.forEach(p => { r[p] = { ...(snapRec?.[p] || {}) }; });
+  }, true);
+  toast('Alteração desfeita');
+  render();
+}
+
+/* ---------- Buffer local de observações ---------- */
+function agendarObs(areaId, texto) {
+  const data = estado.data;
+  const anterior = obsPendentes.get(areaId);
+  if (anterior && anterior.data !== data) descarregarObs(areaId);
+  const atual = obsPendentes.get(areaId);
+  const original = atual ? atual.original : valorCampo(dados.get(data), `obs_${areaId}`);
+  const v = limparObs(texto, false);
+  const base = novoRec(data, dados.get(data));
+  if (v === null) delete base.obs[areaId]; else base.obs[areaId] = v;
+  if (registoVazio(base)) dados.delete(data); else dados.set(data, base);
+  atualizarResumo();
+  if (atual) clearTimeout(atual.timer);
+  const timer = setTimeout(() => descarregarObs(areaId), ATRASO_OBS);
+  obsPendentes.set(areaId, { data, timer, texto, original });
+}
+
+function descarregarObs(areaId) {
+  const p = obsPendentes.get(areaId);
+  if (!p) return false;
+  clearTimeout(p.timer);
+  obsPendentes.delete(areaId);
+  const v = limparObs(p.texto, true);
+  const mudou = v !== p.original;
+  const inp = estado.tab === 'registo' && estado.data === p.data ? document.querySelector(`input[data-campo="obs:${areaId}"]`) : null;
+  if (mudou) editarObsFinal(p.data, areaId, v);
+  if (inp && document.activeElement !== inp) inp.value = valorCampo(dados.get(p.data), `obs_${areaId}`) ?? '';
+  atualizarResumo();
+  return mudou;
+}
+
+function descarregarObsPendentes() {
+  for (const id of [...obsPendentes.keys()]) descarregarObs(id);
+}
+
+function editarObsFinal(data, areaId, v) {
+  const c = `obs_${areaId}`;
+  const m = obterMeta(data);
+  const rec = novoRec(data, dados.get(data));
+  if (v === null) delete rec.obs[areaId]; else rec.obs[areaId] = v;
+  const ts = relogio();
+  rec.atualizado = new Date(ts).toISOString();
+  const por = Sync.ativo ? Sync.email : '';
+  m.ts[c] = ts; m.por[c] = por;
+  guardarMeta(data, m);
+  gravarLocal(rec);
+  if (Sync.ativo) marcarPendente(data, c, v, ts, por);
+  Sync.agendar(data, c, v, ts);
+}
+
+function definirCampo(campo, texto) {
+  const [tipo, id] = campo.split(':');
+  if (tipo === 'obs') {
+    if (!AREA_POR_ID[id]) return;
+    agendarObs(id, texto);
+    return;
+  }
+  if (!PROPS.includes(tipo)) return;
+  let v = texto === '' || texto === null ? null : parseInt(texto, 10);
+  if (v !== null && (isNaN(v) || v < 0)) v = v < 0 ? 0 : null;
+  if (v !== null && v > 999) v = 999;
+  editar(estado.data, rec => {
+    if (v === null) delete rec[tipo][id]; else rec[tipo][id] = v;
+  });
+  atualizarResumo();
+}
+
+/* ---------- Proteção de edição (futuro, >14 dias passado, período fechado) ---------- */
+async function podeEditar(data = estado.data) {
+  if (diaFechado(data)) {
+    if (Sync.ativo && !Sync.admin) {
+      toast('Este período está fechado pelo administrador');
+      return false;
+    }
+    if (!estado.fechadoOk.has(data)) {
+      const ok = await confirmar({
+        titulo: 'Período fechado',
+        texto: `${fmtLonga(data)} está dentro do período fechado (até ${fmtCurta(estadoEstrutura.fechadosAte)}). Como administrador, pretende mesmo efetuar alterações?`,
+        ok: 'Alterar',
+      });
+      if (!ok) return false;
+      estado.fechadoOk.add(data);
+    }
+    return true;
+  }
+  const hoje = getHoje();
+  if (data > hoje && !estado.futuroOk.has(data)) {
+    const ok = await confirmar({
+      titulo: 'Data futura',
+      texto: `${fmtLonga(data)} é uma data futura. Pretende mesmo registar valores neste dia?`,
+      ok: 'Registar',
+    });
+    if (ok) estado.futuroOk.add(data);
+    return ok;
+  }
+  if (ehDataAntiga(data) && !estado.passadoOk.has(data)) {
+    const ok = await confirmar({
+      titulo: 'Data antiga',
+      texto: `${fmtLonga(data)} tem mais de ${DIAS_AVISO_PASSADO} dias. Pretende mesmo alterar este registo?`,
+      ok: 'Alterar',
+    });
+    if (ok) estado.passadoOk.add(data);
+    return ok;
+  }
+  return true;
+}
+
+/* ---------- Navegação e Sincronização por período ---------- */
+function garantirMes({ ano, mes }) {
+  const de = `${ano}-${pad(mes + 1)}-01`, ate = `${ano}-${pad(mes + 1)}-${pad(ultimoDiaMes(ano, mes))}`;
+  Sync.garantirPeriodo(de, ate).then(mudou => { if (mudou) renderRemoto(); });
+}
+function garantirSemana(data) {
+  const de = inicioSemana(data);
+  Sync.garantirPeriodo(de, somaDias(de, 6)).then(mudou => { if (mudou) renderRemoto(); });
+}
+function garantirAno(ano) {
+  Sync.garantirPeriodo(`${ano}-01-01`, `${ano}-12-31`).then(mudou => { if (mudou) renderRemoto(); });
+}
+
+function irPara(data) {
+  descarregarObsPendentes();
+  estado.data = data;
+  const d = deIso(data);
+  estado.mesCal = { ano: d.getFullYear(), mes: d.getMonth() };
+  estado.manualAberto.clear();
+  render();
+  garantirMes(estado.mesCal);
+}
+
+function abrirDiaNotificado(dia) {
+  if (document.getElementById('modal').open) return;
+  if (document.activeElement && document.activeElement.matches('input')) document.activeElement.blur();
+  estado.tab = 'registo';
+  irPara(dia);
+}
+
+function verificarMudancaDia() {
+  const h = hojeIso();
+  const antigo = getHoje();
+  if (h === antigo) return;
+  setHoje(h);
+  if (estado.exp.ate === antigo) estado.exp.ate = h;
+  if (estado.data === antigo) toast(`Mudou o dia: hoje é ${fmtLonga(h)}. Está ainda a ver ${fmtCurta(antigo)}; toque em «Hoje» para mudar.`, 7000);
+  renderRemoto();
+}
+
+/* ---------- Cabeçalho ---------- */
+function atualizarNomeCabecalho() {
+  const el = document.getElementById('nomeUtilizador');
+  if (!el) return;
+  const nome = Sync.user ? Sync.nomeProprio : '';
+  el.hidden = !nome;
+  el.textContent = nome;
+  el.title = Sync.user ? `Sessão iniciada: ${nome}${nome !== Sync.email ? ` (${Sync.email})` : ''}` : '';
+}
+
+function atualizarIndicadorNuvem() {
+  atualizarNomeCabecalho();
+  const b = document.getElementById('btnNuvem');
+  if (!b) return;
+  b.hidden = !Sync.disponivel;
+  if (!Sync.disponivel) return;
+  const [rot, cls] = ROTULOS_SYNC[chaveEstadoSync()];
+  b.className = `btn-nuvem ${cls}`;
+  b.title = rot;
+  b.setAttribute('aria-label', `Sincronização: ${rot}`);
+  const el = document.getElementById('estadoSync');
+  if (el) { el.textContent = rot; el.parentElement.className = `estado-sync ${cls}`; }
+}
+
+/* ---------- Renderização ---------- */
+function chaveFoco(el) {
+  if (!el || el === document.body) return null;
+  for (const at of ['data-campo', 'data-exp']) if (el.hasAttribute(at)) return `${el.tagName.toLowerCase()}[${at}="${el.getAttribute(at)}"]`;
+  return el.id ? `#${CSS.escape(el.id)}` : null;
+}
+
+function render(manterScroll = true) {
+  setRenderPendente(false);
+  const y = window.scrollY;
+  const ativo = document.activeElement;
+  const foco = ativo && app.contains(ativo) ? chaveFoco(ativo) : null;
+  const sel = foco && ativo.matches('input[type="text"],input[type="search"],input:not([type])') ? [ativo.selectionStart, ativo.selectionEnd] : null;
+  const valorEmCurso = foco && ativo.matches('input:not([type="checkbox"]):not([data-campo])') ? ativo.value : null;
+  document.querySelectorAll('.nav [data-tab]').forEach(b => {
+    const ehAtivo = b.dataset.tab === estado.tab;
+    b.classList.toggle('ativo', ehAtivo);
+    if (ehAtivo) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  app.innerHTML = (estado.tab === 'registo' ? vistaRegisto() : estado.tab === 'totais' ? vistaTotais() : estado.tab === 'definicoes' ? vistaDefinicoes() : vistaExportar())
+    + `<footer class="copyright">${COPYRIGHT}</footer>`;
+  app.querySelectorAll('.chip, .segmentado button').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('ativo')));
+  if (estado.tab === 'registo') atualizarResumo();
+  atualizarIndicadorNuvem();
+  window.scrollTo(0, manterScroll ? y : 0);
+  atualizarDataFixa();
+  if (foco) {
+    const el = app.querySelector(foco);
+    if (el) {
+      if (valorEmCurso !== null) el.value = valorEmCurso;
+      el.focus({ preventScroll: true });
+      if (sel) try { el.setSelectionRange(...sel); } catch { /* tipo sem seleção */ }
+    }
+  }
+}
+
+function atualizarCamposNoLocal() {
+  const rec = dados.get(estado.data);
+  app.querySelectorAll('input[data-campo]').forEach(inp => {
+    if (inp === document.activeElement) return;
+    const [tipo, id] = inp.dataset.campo.split(':');
+    inp.value = valorCampo(rec, `${tipo}_${id}`) ?? '';
+  });
+  atualizarResumo();
+}
+
+function renderRemoto() {
+  if (document.activeElement && document.activeElement.matches('input, select')) {
+    setRenderPendente(true);
+    if (estado.tab === 'registo') atualizarCamposNoLocal();
+    return;
+  }
+  if (document.getElementById('modal').open) { setRenderPendente(true); return; }
+  render();
+}
+
+/* ---------- Diálogos de nomes e enfermarias ---------- */
+async function editarNome(email) {
+  email = String(email).toLowerCase();
+  const proprio = email === Sync.email;
+  const atual = limparNome(Sync.nomes[email]) || '';
+  const ok = await confirmar({
+    titulo: proprio ? 'O meu nome' : 'Nome do utilizador',
+    texto: `${proprio ? 'Nome apresentado no cabeçalho e na autoria das suas alterações' : `Nome de ${email}, apresentado no cabeçalho e na autoria das suas alterações`}. Deixe vazio para usar ${proprio ? 'o nome da conta Google' : 'o e-mail'}.`,
+    html: `<label class="campo" style="margin:4px 0 16px">Nome<input type="text" id="nomeNovo" maxlength="${MAX_NOME}" value="${esc(atual)}" autocomplete="name"></label>`,
+    ok: 'Guardar',
+  });
+  if (!ok) return;
+  const novo = limparNome(confirmar.campos.nomeNovo || '');
+  if ((novo || '') === atual) return;
+  Sync.definirNome(email, novo);
+}
+
+async function editarEnfermaria(id) {
+  const enf = ENF_LISTA.find(e => e.id === id);
+  if (!enf) return;
+  const ok = await confirmar({
+    titulo: `Editar enfermaria (${enf.id})`,
+    html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="enfNomeNovo" maxlength="32" value="${esc(enf.nome)}"></label>
+      <label class="interruptor" style="margin:0 0 16px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? 'checked' : ''}><span class="pista"></span><span>Enfermaria facultativa (não afeta a completude)</span></label>`,
+    ok: 'Guardar',
+  });
+  if (!ok) return;
+  const nome = (confirmar.campos.enfNomeNovo || '').trim().slice(0, 32);
+  if (!nome) { toast('O nome não pode ficar vazio'); return; }
+  const lista = ENF_LISTA.map(e => e.id === id ? { ...e, nome, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
+  await Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+}
+
+/* ---------- Tema claro / escuro ---------- */
+const SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+const SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
+const mqEscuro = matchMedia('(prefers-color-scheme: dark)');
+
+function aplicarTema() {
+  const t = preferenciaTema();
+  const escuro = t === 'escuro' || (t === 'auto' && mqEscuro.matches);
+  const cinzento = preferenciaPaleta() === 'cinzento';
+  document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+  document.documentElement.setAttribute('data-paleta', cinzento ? 'cinzento' : 'petroleo');
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', cinzento ? (escuro ? '#26282b' : '#2f343b') : (escuro ? '#0b2a31' : '#0b4f5c'));
+  const b = document.getElementById('btnTema');
+  if (b) { b.innerHTML = escuro ? SVG_SOL : SVG_LUA; b.title = escuro ? 'Mudar para tema claro' : 'Mudar para tema escuro'; }
+}
+const definirTema = t => { localStorage.setItem('tema', t); aplicarTema(); if (estado.tab === 'definicoes') render(); };
+const definirPaleta = p => { localStorage.setItem('paleta', p); aplicarTema(); if (estado.tab === 'definicoes') render(); };
+
+/* ---------- Instalação PWA ---------- */
+async function instalar() {
+  if (pedidoInstalacao) {
+    pedidoInstalacao.prompt();
+    await pedidoInstalacao.userChoice;
+    pedidoInstalacao = null;
+    atualizarBotaoInstalar();
+    return;
+  }
+  const p = passosInstalacao();
+  await confirmar({ titulo: `Instalar a aplicação · ${p.titulo}`, html: `<ol class="inst-passos">${p.passos.map(x => `<li>${x}</li>`).join('')}</ol>`, soFechar: true });
+}
+function atualizarBotaoInstalar() {
+  const { so, nav } = plataforma();
+  const semInstalacao = nav === 'firefox' && so !== 'android';
+  const b = document.getElementById('btnInstalar');
+  if (b) b.hidden = instalada() || (semInstalacao && !pedidoInstalacao);
+}
+
+/* ---------- Configuração de hooks entre módulos ---------- */
+setRenderRemotoHandler(renderRemoto);
+configurarNotificacoes({
+  disponivel: () => Sync.disponivel,
+  nomeDe,
+  plataforma,
+  instalada,
+  render,
+  renderRemoto,
+});
+configurarSync({
+  render,
+  renderRemoto,
+  atualizarIndicadorNuvem,
+  atualizarResumo,
+  descarregarObsPendentes,
+  plataforma,
+  instalada,
+});
+configurarExportar({ descarregarObsPendentes, render });
+configurarVistaExportar(renderRemoto);
+configurarVistaDefinicoes({ pedidoInstalacao: () => pedidoInstalacao });
+
+/* ---------- Eventos ---------- */
+document.addEventListener('click', async e => {
+  const toastBtn = e.target.closest('[data-toast-acao="desfazer"]');
+  if (toastBtn) { executarDesfazer(); return; }
+
+  const expHist = e.target.closest('[data-acao="exportar-historico-dia"]');
+  if (expHist && ultimoHistorico) {
+    const blob = gerarHistoricoCSV(ultimoHistorico.data, ultimoHistorico.itens);
+    entregar(blob, `historico_altas_${ultimoHistorico.data}.csv`);
+    return;
+  }
+
+  const nm = e.target.closest('[data-editar-nome]');
+  if (nm) { editarNome(nm.dataset.editarNome); return; }
+
+  const enfEd = e.target.closest('[data-enf-editar]');
+  if (enfEd) { editarEnfermaria(enfEd.dataset.enfEditar); return; }
+
+  const enfTog = e.target.closest('[data-enf-toggle]');
+  if (enfTog) {
+    const id = enfTog.dataset.enfToggle;
+    const alvo = ENF_LISTA.find(x => x.id === id);
+    if (!alvo) return;
+    if (alvo.ativa && !await confirmar({ titulo: 'Arquivar enfermaria', texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores históricos são preservados e pode reativá-la quando quiser.`, ok: 'Arquivar' })) return;
+    const lista = ENF_LISTA.map(x => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
+    Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+    return;
+  }
+
+  const az = e.target.closest('[data-area-zero]');
+  if (az) {
+    const a = AREA_POR_ID[az.dataset.areaZero];
+    if (!a || !(await podeEditar())) return;
+    const atual = dados.get(estado.data);
+    const snap = novoRec(estado.data, atual);
+    const tem = areaTemValores(atual, a);
+    if (tem && !(await confirmar({ titulo: `Área sem altas (${a.nome})`, texto: `Já existem valores na ${a.nome} em ${fmtLonga(estado.data)}. Pretende colocar a 0 todas as enfermarias ativas da ${a.nome} e remover os totais manuais? As observações mantêm-se.`, ok: 'Substituir' }))) return;
+    editar(estado.data, r => {
+      PROPS_ENF.forEach(p => { a.enf.forEach(([id]) => { r[p][id] = 0; }); });
+      PROPS_AREA.forEach(p => { delete r[p][a.id]; });
+    }, true);
+    estado.manualAberto.delete(a.id);
+    render();
+    toastDesfazer(`${a.nome} colocada a 0`, () => restaurarSnapshot(estado.data, snap));
+    return;
+  }
+
+  const rem = e.target.closest('[data-remover]');
+  if (rem) {
+    if (await confirmar({ titulo: 'Retirar acesso', texto: `A conta ${rem.dataset.email} deixa de poder aceder ao registo partilhado.`, ok: 'Retirar', perigo: true }))
+      Sync.alterarLista(rem.dataset.remover, rem.dataset.email, false);
+    return;
+  }
+  const des = e.target.closest('[data-desenrolar]');
+  if (des) {
+    const id = des.dataset.desenrolar;
+    const sec = des.closest('.area');
+    const abrir = !estado.areasAbertas.has(id);
+    abrir ? estado.areasAbertas.add(id) : estado.areasAbertas.delete(id);
+    sec.classList.toggle('aberta', abrir);
+    sec.querySelector('.area-corpo').hidden = !abrir;
+    des.querySelector('[aria-expanded]').setAttribute('aria-expanded', abrir);
+    return;
+  }
+  const el = e.target.closest('[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-mes],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
+  if (!el || el.closest('#modal')) return;
+
+  if (el.dataset.tab) { estado.tab = el.dataset.tab; render(false); return; }
+  if (el.dataset.mes) {
+    const [y, m] = el.dataset.mes.split('-').map(Number);
+    estado.mesCal = { ano: y, mes: m - 1 };
+    estado.vistaTotais = 'mes';
+    render(false);
+    garantirMes(estado.mesCal);
+    return;
+  }
+  if (el.dataset.dia) {
+    irPara(el.dataset.dia);
+    if (el.tagName === 'TR' || el.tagName === 'LI') { estado.vistaTotais = 'dia'; render(false); }
+    return;
+  }
+  if (el.dataset.passo) {
+    if (!(await podeEditar())) return;
+    const inp = el.parentElement.querySelector('input');
+    const atual = inp.value === '' ? null : parseInt(inp.value, 10);
+    const passo = +el.dataset.passo;
+    const novo = atual === null ? (passo > 0 ? 1 : 0) : Math.min(999, Math.max(0, atual + passo));
+    inp.value = novo;
+    definirCampo(el.dataset.campo, String(novo));
+    if (navigator.vibrate) navigator.vibrate(8);
+    return;
+  }
+  if (el.dataset.seg) {
+    estado.vistaTotais = el.dataset.seg; render();
+    if (el.dataset.seg === 'mes') garantirMes(estado.mesCal);
+    if (el.dataset.seg === 'semana') garantirSemana(estado.data);
+    if (el.dataset.seg === 'ano') garantirAno(estado.mesCal.ano);
+    return;
+  }
+  if (el.dataset.atalho) { const [, de, ate] = atalhosPeriodo()[+el.dataset.atalho]; estado.exp.de = de; estado.exp.ate = ate; render(); return; }
+  if (el.dataset.toggleArea) {
+    const a = AREA_POR_ID[el.dataset.toggleArea];
+    const f = estado.exp;
+    if (f.areas.has(a.id)) { f.areas.delete(a.id); a.todasEnf.forEach(en => f.enf.delete(en.id)); }
+    else { f.areas.add(a.id); a.todasEnf.forEach(en => f.enf.add(en.id)); }
+    render(); return;
+  }
+  if (el.dataset.paletaOpcao) { definirPaleta(el.dataset.paletaOpcao); return; }
+  if (el.dataset.temaOpcao) { definirTema(el.dataset.temaOpcao); return; }
+  if (el.dataset.toggleInd) { const k = el.dataset.toggleInd; estado.exp.ind.has(k) ? estado.exp.ind.delete(k) : estado.exp.ind.add(k); render(); return; }
+  if (el.dataset.toggleEnf) { const f = estado.exp; const id = el.dataset.toggleEnf; f.enf.has(id) ? f.enf.delete(id) : f.enf.add(id); render(); return; }
+  if (el.dataset.exportar) { exportar(el.dataset.exportar, COPYRIGHT); return; }
+  if (el.dataset.acaoExp) { estado.exp.acao = el.dataset.acaoExp; render(); return; }
+
+  switch (el.dataset.acao) {
+    case 'dia-ant': irPara(somaDias(estado.data, -1)); break;
+    case 'sem-ant': case 'sem-seg':
+      irPara(somaDias(estado.data, el.dataset.acao === 'sem-ant' ? -7 : 7));
+      garantirSemana(estado.data); break;
+    case 'dia-seg': irPara(somaDias(estado.data, 1)); break;
+    case 'ano-ant': case 'ano-seg':
+      estado.mesCal = { ...estado.mesCal, ano: estado.mesCal.ano + (el.dataset.acao === 'ano-ant' ? -1 : 1) };
+      render(); garantirAno(estado.mesCal.ano); break;
+    case 'hoje': irPara(hojeIso()); break;
+    case 'toggle-cal': estado.calAberto = !estado.calAberto; render(); break;
+    case 'mes-ant': case 'mes-seg': {
+      const d = new Date(estado.mesCal.ano, estado.mesCal.mes + (el.dataset.acao === 'mes-ant' ? -1 : 1), 1);
+      estado.mesCal = { ano: d.getFullYear(), mes: d.getMonth() };
+      render(); garantirMes(estado.mesCal); break;
+    }
+    case 'desenrolar-todas':
+      if (estado.areasAbertas.size === AREAS.length) estado.areasAbertas.clear(); else AREAS.forEach(a => estado.areasAbertas.add(a.id));
+      render(); break;
+    case 'sem-altas': {
+      if (!(await podeEditar())) break;
+      const rec = dados.get(estado.data);
+      const snap = novoRec(estado.data, rec);
+      const temValores = rec && PROPS.some(p => Object.values(rec[p] || {}).some(v => v !== null && v !== undefined));
+      if (temValores && !(await confirmar({ titulo: 'Dia sem altas', texto: `Já existem valores ou totais manuais registados em ${fmtLonga(estado.data)}. Pretende substituí-los por 0 em todas as enfermarias ativas e nos três indicadores (Altas, Altas retidas, Fora de área)? Os totais manuais das áreas são removidos.${Sync.ativo ? ' A alteração aplica-se ao registo partilhado, para todos os utilizadores.' : ''}`, ok: 'Substituir' }))) break;
+      editar(estado.data, r => {
+        PROPS_ENF.forEach(p => { AREAS.forEach(a => a.enf.forEach(([id]) => { r[p][id] = 0; })); });
+        PROPS_AREA.forEach(p => { r[p] = {}; });
+      }, true);
+      estado.manualAberto.clear();
+      render();
+      toastDesfazer('Dia colocado a 0', () => restaurarSnapshot(estado.data, snap));
+      break;
+    }
+    case 'limpar-dia': {
+      descarregarObsPendentes();
+      if (!dados.has(estado.data)) { toast('Este dia não tem registo'); break; }
+      if (!(await podeEditar())) break;
+      const snap = novoRec(estado.data, dados.get(estado.data));
+      if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(estado.data)}.${Sync.ativo ? ' O registo partilhado é alterado para todos os utilizadores; os valores anteriores ficam no histórico de alterações.' : ''}`, ok: 'Apagar', perigo: true })) {
+        editar(estado.data, r => { PROPS_REC.forEach(p => { r[p] = {}; }); }, true);
+        estado.manualAberto.clear();
+        render();
+        toastDesfazer('Registo do dia apagado', () => restaurarSnapshot(estado.data, snap));
+      }
+      break;
+    }
+    case 'historico-dia': {
+      let itens;
+      try { itens = await Sync.historico(estado.data); }
+      catch { toast('Não foi possível obter o histórico (sem rede?)'); break; }
+      ultimoHistorico = { data: estado.data, itens };
+      const hora = ts => new Date(ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const corpo = itens.length
+        ? `<div class="hist-topo"><button type="button" class="btn sec pequeno" data-acao="exportar-historico-dia">Exportar histórico (CSV)</button></div>
+           <table class="hist"><thead><tr><th>Quando</th><th>Campo</th><th>Valor</th><th>Por</th></tr></thead><tbody>${itens.slice(0, 200).map(h => `<tr><td>${esc(hora(h.ts))}</td><td>${esc(rotuloCampo(h.campo))}</td><td class="n">${h.v === null ? 'apagado' : esc(String(h.v))}</td><td>${esc(h.por ? (limparNome(Sync.nomes[String(h.por).toLowerCase()]) || String(h.por).split('@')[0]) : '')}</td></tr>`).join('')}</tbody></table>${itens.length > 200 ? '<p>Mostram-se as 200 alterações mais recentes.</p>' : ''}`
+        : '<p>Não há alterações registadas no histórico para este dia (o histórico existe desde a versão 1.5.0).</p>';
+      await confirmar({ titulo: `Histórico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
+      break;
+    }
+    case 'limpar-fecho':
+      await Sync.definirFechoPeriodo(null);
+      break;
+    case 'areas-todas': AREAS.forEach(a => estado.exp.areas.add(a.id)); ORDEM_ENF.forEach(id => estado.exp.enf.add(id)); render(); break;
+    case 'enf-todas': AREAS.filter(a => estado.exp.areas.has(a.id)).forEach(a => a.todasEnf.forEach(en => estado.exp.enf.add(en.id))); render(); break;
+    case 'enf-nenhuma': estado.exp.enf.clear(); render(); break;
+    case 'backup-exp': exportarCopia(); break;
+    case 'instalar': instalar(); break;
+    case 'sync-google': Sync.entrarGoogle(); break;
+    case 'sync-agora': Sync.sincronizarAgora(); break;
+    case 'sync-repor-servidor':
+      if (await confirmar({ titulo: 'Repor valores do servidor', texto: 'Os valores deste dispositivo que foram recusados pelo servidor serão substituídos pelos valores atuais do registo partilhado.', ok: 'Repor', perigo: true }))
+        await Sync.reporServidor();
+      break;
+    case 'sync-sair':
+      if (await confirmar({ titulo: 'Terminar sessão', texto: 'Os registos deixam de ser sincronizados até voltar a iniciar sessão.', html: '<label class="interruptor" style="margin:4px 0 16px"><input type="checkbox" id="limparAoSair"><span class="pista"></span><span>Apagar também os dados guardados neste dispositivo (recomendado em computadores partilhados)</span></label>', ok: 'Terminar sessão' }))
+        Sync.sair(confirmar.campos.limparAoSair === true);
+      break;
+    case 'sync-admin': Sync.tornarAdmin(); break;
+    case 'sync-verificar': Sync.desligarConfig(); Sync.verificarAcesso(); Sync.atualizarUI(); break;
+    case 'apagar-tudo': {
+      if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
+        await BD.limpar(); await BD.limpar('meta'); await BD.limpar('pendentes');
+        dados.clear(); meta.clear(); pendentesLocais.clear();
+        canal?.postMessage({ tipo: 'limpar' });
+        toast('Todos os dados foram apagados'); render();
+      }
+      break;
+    }
+  }
+});
+
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.id === 'obsBusca') {
+    estado.obsBusca = el.value;
+    const res = document.getElementById('obsResultados');
+    if (res) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = vistaTotais();
+      const novoRes = tmp.querySelector('#obsResultados');
+      if (novoRes) res.innerHTML = novoRes.innerHTML;
+    }
+    return;
+  }
+  if (!el.matches('input[data-campo]')) return;
+  const [tipo, id] = el.dataset.campo.split(':');
+  if (tipo !== 'obs' && el.validity && el.validity.badInput) return;
+  if (tipo !== 'obs' && el.value !== '') {
+    const n = parseInt(el.value, 10);
+    if (!isNaN(n) && n > 999) el.value = '999';
+  }
+  const hoje = getHoje();
+  if ((diaFechado(estado.data) && (!Sync.ativo || !Sync.admin || !estado.fechadoOk.has(estado.data)))
+    || (estado.data > hoje && !estado.futuroOk.has(estado.data))
+    || (ehDataAntiga(estado.data) && !estado.passadoOk.has(estado.data))) {
+    const tentado = el.value;
+    el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
+    podeEditar().then(ok => { if (ok) { el.value = tentado; definirCampo(el.dataset.campo, tentado); el.focus(); } });
+    return;
+  }
+  definirCampo(el.dataset.campo, el.value);
+});
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.id === 'obsAreaFiltro') {
+    estado.obsAreaFiltro = el.value;
+    render();
+    return;
+  }
+  if (el.matches('input[data-campo]')) {
+    const [tipo, id] = el.dataset.campo.split(':');
+    if (tipo === 'obs') {
+      if (descarregarObs(id)) toast('Guardado');
+      else {
+        const antes = valorCampo(dados.get(estado.data), `obs_${id}`);
+        const v = limparObs(el.value);
+        if (v !== antes) { editarObsFinal(estado.data, id, v); toast('Guardado'); }
+      }
+      atualizarResumo();
+    }
+    el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? '';
+    Sync.enviarAgora();
+  } else if (el.matches('[data-manual-toggle]')) {
+    const id = el.dataset.manualToggle;
+    const linha = document.querySelector(`[data-manual-linha="${id}"]`);
+    if (el.checked) {
+      estado.manualAberto.add(id);
+      linha.hidden = false;
+      linha.querySelector('input').focus();
+    } else {
+      estado.manualAberto.delete(id);
+      linha.hidden = true;
+      linha.querySelectorAll('input').forEach(i => { i.value = ''; });
+      if (temManual(dados.get(estado.data), AREA_POR_ID[id])) {
+        editar(estado.data, r => { PROPS_AREA.forEach(p => { delete r[p][id]; }); });
+        atualizarResumo();
+      }
+    }
+  } else if (el.matches('[data-exp="de"],[data-exp="ate"]')) {
+    if (el.value) { estado.exp[el.dataset.exp] = el.value; render(); }
+  } else if (el.matches('[data-exp="vazios"]')) {
+    estado.exp.vazios = el.checked; render();
+  } else if (el.matches('[data-exp="excluirIncompletos"]')) {
+    estado.exp.excluirIncompletos = el.checked; render();
+  } else if (el.matches('[data-notif="app"]')) {
+    localStorage.setItem('notifApp', el.checked ? '1' : '0');
+  } else if (el.matches('[data-notif="sistema"]')) {
+    Notificacoes.ativarSistema(el.checked);
+  } else if (el.matches('[data-ficheiro="backup"]')) {
+    const file = el.files[0]; el.value = '';
+    if (file) importarCopia(file);
+  }
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('input[data-campo]')) {
+    e.preventDefault();
+    const todos = [...document.querySelectorAll('input[data-campo]')].filter(i => i.offsetParent !== null);
+    const i = todos.indexOf(e.target);
+    if (todos[i + 1]) todos[i + 1].focus(); else e.target.blur();
+  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-dia], li[data-dia]')) {
+    e.preventDefault();
+    irPara(e.target.dataset.dia);
+    estado.vistaTotais = 'dia';
+    render(false);
+  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-mes]')) {
+    e.preventDefault();
+    const [y, m] = e.target.dataset.mes.split('-').map(Number);
+    estado.mesCal = { ano: y, mes: m - 1 };
+    estado.vistaTotais = 'mes';
+    render(false);
+    garantirMes(estado.mesCal);
+  }
+});
+
+document.addEventListener('submit', e => {
+  const form = e.target.dataset.form || '';
+  const add = /^add-(emails|admins)$/.exec(form);
+  if (add) {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    Sync.alterarLista(add[1], String(fd.get('email') || ''), true, String(fd.get('nome') || ''));
+    return;
+  }
+  if (form === 'add-enf') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const nome = String(fd.get('nome') || '').trim().slice(0, 32);
+    const id = sanearIdEnf(fd.get('id') || nome);
+    const area = String(fd.get('area') || 'A');
+    const opcional = fd.get('opcional') === 'on';
+    if (!nome || !id) { toast('Indique um nome válido'); return; }
+    if (ENF_LISTA.some(x => x.id === id)) { toast(`Já existe uma enfermaria com o código ${id}`); return; }
+    const lista = [...ENF_LISTA.map(x => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
+    Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+    return;
+  }
+  if (form === 'fecho-periodo') {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = String(fd.get('fechadosAte') || '').trim();
+    if (data && lerDataTexto(data) !== data) { toast('Data inválida'); return; }
+    Sync.definirFechoPeriodo(data || null);
+    return;
+  }
+  if (form === 'data-manual') {
+    e.preventDefault();
+    const inp = document.getElementById('dataTexto');
+    const d = lerDataTexto(inp.value);
+    if (!d) { toast('Data inválida. Use o formato dd/mm/aaaa'); inp.focus(); return; }
+    inp.blur();
+    irPara(d);
+  }
+});
+
+document.addEventListener('focusout', () => {
+  setTimeout(() => { if (renderPendente && !(document.activeElement && document.activeElement.matches('input, select'))) render(); }, 50);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { descarregarObsPendentes(); Sync.enviarAgora(); }
+  else {
+    verificarMudancaDia();
+    if (Sync.user && Sync.acesso === 'sem-acesso') { Sync.desligarConfig(); Sync.verificarAcesso(); }
+  }
+});
+window.addEventListener('pagehide', () => { descarregarObsPendentes(); Sync.enviarAgora(); });
+window.addEventListener('offline', () => { if (Sync.ativo) { Sync.estado = 'sem-rede'; atualizarIndicadorNuvem(); } });
+window.addEventListener('online', () => { if (Sync.ativo && Sync.estado === 'sem-rede') { Sync.estado = 'pendente'; atualizarIndicadorNuvem(); } });
+
+let dataFixaPedida = false;
+const pedirDataFixa = () => { if (dataFixaPedida) return; dataFixaPedida = true; requestAnimationFrame(() => { dataFixaPedida = false; atualizarDataFixa(); }); };
+window.addEventListener('scroll', pedirDataFixa, { passive: true });
+window.addEventListener('resize', pedirDataFixa);
+
+if (canal) canal.onmessage = async ev => {
+  if (ev.data && ev.data.tipo === 'limpar') {
+    dados.clear(); meta.clear(); pendentesLocais.clear();
+    renderRemoto();
+    return;
+  }
+  const data = ev.data && ev.data.data;
+  if (!data || !BD.db) return;
+  const [rec, m] = await Promise.all([BD._tx('readonly', st => st.get(data)), BD._tx('readonly', st => st.get(data), 'meta')]);
+  if (rec) dados.set(data, rec); else dados.delete(data);
+  if (m) meta.set(data, { ts: m.ts || {}, por: m.por || {} });
+  renderRemoto();
+};
+
+mqEscuro.addEventListener('change', aplicarTema);
+document.getElementById('btnTema')?.addEventListener('click', () => {
+  definirTema(document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro');
+});
+window.addEventListener('beforeinstallprompt', e => {
+  e.preventDefault();
+  pedidoInstalacao = e;
+  atualizarBotaoInstalar();
+  if (estado.tab === 'definicoes') renderRemoto();
+});
+window.addEventListener('appinstalled', () => { pedidoInstalacao = null; atualizarBotaoInstalar(); toast('Aplicação instalada'); });
+document.getElementById('btnNuvem')?.addEventListener('click', () => {
+  estado.tab = 'definicoes'; render(false);
+  const el = document.getElementById('seccaoSync');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+document.getElementById('btnInstalar')?.addEventListener('click', instalar);
+
+/* ---------- Exposição global (compatibilidade com testes E2E / unitários / scripts) ---------- */
+Object.assign(globalThis, {
+  VERSAO, DATA_VERSAO, COPYRIGHT,
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
+  INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
+  estadoEstrutura, aplicarEstrutura, enfermariasDoDia, enfermariasDoPeriodo,
+  sanearIdEnf, pareceDadosDoente,
+  lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
+  somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,
+  semContagens, registoVazio, textoArFa, limparObs, limparNome, sanear, textoPdf,
+  estatisticasPeriodo, comparacaoPeriodo, mediasSemanaFds,
+  construirTabela, construirTabelas, gerarCSV, gerarHistoricoCSV, gerarXLSX, gerarPDF,
+  BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
+  estado, diaFechado, confirmar, toast, toastDesfazer, obsPendentes,
+  descarregarObsPendentes, Notificacoes, Sync, editar, render, renderRemoto,
+  atualizarResumo, verificarMudancaDia,
+});
+Object.defineProperty(globalThis, 'hoje', {
+  configurable: true,
+  get: getHoje,
+  set: setHoje,
+});
+
+/* ---------- Arranque ---------- */
+carregarEstruturaLocal();
+ORDEM_ENF.forEach(id => estado.exp.enf.add(id));
+aplicarTema();
+atualizarBotaoInstalar();
+setInterval(verificarMudancaDia, 60000);
+
+(async function iniciar() {
+  try {
+    await BD.abrir();
+    (await BD.todos()).forEach(r => dados.set(r.data, r));
+    (await BD.todos('meta')).forEach(r => {
+      const ts = {};
+      Object.entries(r.ts || {}).forEach(([c, t]) => { ts[c] = tsNum(t); verTs(ts[c]); });
+      meta.set(r.data, { ts, por: r.por || {} });
+    });
+    (await BD.todos('pendentes')).forEach(p => { if (p && p.chave) pendentesLocais.set(p.chave, p); });
+    migrarMeta();
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = '<section class="cartao vazio"><p>Não foi possível abrir o armazenamento local deste navegador.</p></section>';
+    return;
+  }
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const diaPedido = new URLSearchParams(location.search).get('dia');
+  const uiSalva = (() => { try { const raw = sessionStorage.getItem('registo-altas-ui'); sessionStorage.removeItem('registo-altas-ui'); return raw ? JSON.parse(raw) : null; } catch { return null; } })();
+  if (diaPedido && lerDataTexto(diaPedido) === diaPedido) {
+    estado.data = diaPedido; estado.mesCal = { ano: deIso(diaPedido).getFullYear(), mes: deIso(diaPedido).getMonth() };
+    history.replaceState(null, '', location.pathname);
+  } else if (uiSalva && typeof uiSalva === 'object') {
+    if (['registo', 'totais', 'exportar', 'definicoes'].includes(uiSalva.tab)) estado.tab = uiSalva.tab;
+    if (typeof uiSalva.data === 'string' && lerDataTexto(uiSalva.data) === uiSalva.data) estado.data = uiSalva.data;
+    if (['dia', 'semana', 'mes', 'ano'].includes(uiSalva.vistaTotais)) estado.vistaTotais = uiSalva.vistaTotais;
+    if (uiSalva.mesCal && Number.isInteger(uiSalva.mesCal.ano) && Number.isInteger(uiSalva.mesCal.mes)) estado.mesCal = uiSalva.mesCal;
+    if (typeof uiSalva.calAberto === 'boolean') estado.calAberto = uiSalva.calAberto;
+    if (Array.isArray(uiSalva.areasAbertas)) uiSalva.areasAbertas.forEach(id => { if (AREA_POR_ID[id]) estado.areasAbertas.add(id); });
+  }
+  render(false);
+  Sync.iniciar();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    const tinhaControlador = !!navigator.serviceWorker.controller;
+    let recarregado = false;
+    const seguro = () => !document.getElementById('modal').open
+      && !(document.activeElement && document.activeElement.matches('input, select'))
+      && !Sync.filaEnvio.size
+      && Sync.enviosEmCurso === 0
+      && !obsPendentes.size;
+    const guardarUi = () => {
+      try {
+        sessionStorage.setItem('registo-altas-ui', JSON.stringify({
+          tab: estado.tab, data: estado.data, vistaTotais: estado.vistaTotais,
+          mesCal: estado.mesCal, calAberto: estado.calAberto, areasAbertas: [...estado.areasAbertas],
+        }));
+      } catch { /* ignora */ }
+    };
+    const recarregar = () => {
+      if (recarregado) return;
+      if (!seguro()) { setTimeout(recarregar, 2000); return; }
+      recarregado = true;
+      guardarUi();
+      toast('Nova versão instalada');
+      setTimeout(() => location.reload(), 600);
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!tinhaControlador || recarregado) return;
+      if (seguro()) recarregar();
+      else { toast('Nova versão disponível: será aplicada quando terminar a edição', 5000); setTimeout(recarregar, 2000); }
+    });
+    navigator.serviceWorker.addEventListener('message', e => {
+      const dia = e.data && e.data.tipo === 'abrir-dia' && lerDataTexto(e.data.dia) === e.data.dia ? e.data.dia : null;
+      if (dia) abrirDiaNotificado(dia);
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(reg => {
+        reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      })
+      .catch(err => console.warn('Service worker não registado', err));
+  }
+})();

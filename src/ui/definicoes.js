@@ -1,0 +1,229 @@
+import { VERSAO, COPYRIGHT } from '../versao.js';
+import { AREAS, ENF_LISTA, MAX_NOME, estadoEstrutura, corTextoArea } from '../estrutura.js';
+import { esc, limparNome, pl } from '../calculos.js';
+import { dados, pendentesLocais } from '../bd.js';
+import { Sync } from '../sync.js';
+import { blocoNotificacoes } from '../notificacoes.js';
+
+export const ROTULOS_SYNC = {
+  'desligado': ['Sem sessão iniciada', 'off'],
+  'a-ligar': ['A ligar…', 'pend'],
+  'sincronizado': ['Sincronizado', 'ok'],
+  'pendente': ['A enviar alterações…', 'pend'],
+  'sem-rede': ['Sem rede · as alterações serão enviadas quando houver ligação', 'off'],
+  'erro': ['Erro de sincronização', 'erro'],
+  'sem-acesso': ['Conta sem acesso', 'erro'],
+};
+
+export function chaveEstadoSync() {
+  if (!Sync.user) return 'desligado';
+  if (Sync.acesso === 'sem-acesso' || Sync.acesso === 'sem-config') return 'sem-acesso';
+  return Sync.estado;
+}
+
+export const preferenciaTema = () => localStorage.getItem('tema') || 'auto';
+export const preferenciaPaleta = () => localStorage.getItem('paleta') || 'petroleo';
+
+export const instalada = () => matchMedia('(display-mode: standalone)').matches
+  || matchMedia('(display-mode: window-controls-overlay)').matches
+  || navigator.standalone === true;
+
+export function plataforma() {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  const nav = /Edg|EdgiOS|EdgA/.test(ua) ? 'edge' : /CriOS|Chrome|Chromium/.test(ua) ? 'chrome' : /FxiOS|Firefox/.test(ua) ? 'firefox' : /Safari/.test(ua) ? 'safari' : 'outro';
+  const so = ios ? 'ios' : /Android/.test(ua) ? 'android' : /Macintosh|Mac OS X/.test(ua) ? 'macos' : /Windows/.test(ua) ? 'windows' : 'outro';
+  return { so, nav };
+}
+
+export function passosInstalacao() {
+  const { so, nav } = plataforma();
+  const T = t => `<span class="tecla">${t}</span>`;
+  if (so === 'ios') return {
+    titulo: 'iPhone / iPad',
+    passos: nav === 'safari' || nav === 'outro'
+      ? [`Toque em ${T('Partilhar')} (o quadrado com a seta, na barra do Safari).`, `Escolha ${T('Adicionar ao ecrã principal')} e confirme em ${T('Adicionar')}.`, 'Abra a app a partir do ícone «Altas MI».']
+      : [`Toque em ${T('Partilhar')} (na barra de endereço ou no menu ⋯ do navegador).`, `Escolha ${T('Adicionar ao ecrã principal')}. Se a opção não aparecer, abra este endereço no Safari.`, 'Abra a app a partir do ícone «Altas MI».'],
+  };
+  if (so === 'android') return {
+    titulo: 'Android',
+    passos: nav === 'firefox'
+      ? [`No menu ${T('⋮')}, escolha ${T('Instalar')} ou ${T('Adicionar ao ecrã principal')}.`]
+      : [`Toque em ${T('Instalar')} no cabeçalho da app ou, no menu ${T('⋮')} do Chrome, em ${T('Instalar aplicação')} / ${T('Adicionar ao ecrã principal')}.`, 'Abra a app a partir do ícone «Altas MI».'],
+  };
+  if (so === 'macos' && nav === 'safari') return {
+    titulo: 'Mac (Safari)',
+    passos: [`No menu ${T('Ficheiro')}, escolha ${T('Adicionar à Dock…')} (macOS Sonoma 14 ou posterior).`, 'A app passa a abrir a partir da Dock e do Launchpad, numa janela própria.'],
+  };
+  if (nav === 'firefox') return {
+    titulo: so === 'macos' ? 'Mac (Firefox)' : 'Computador (Firefox)',
+    passos: ['O Firefox para computador pode não permitir instalar aplicações web.', `Abra este endereço no ${so === 'macos' ? 'Safari, Chrome ou Edge' : 'Chrome ou Edge'} e siga as instruções que aí surgem. Pode também usar a app no Firefox, sem a instalar.`],
+  };
+  return {
+    titulo: so === 'macos' ? 'Mac (Chrome / Edge)' : so === 'windows' ? 'Windows (Chrome / Edge)' : 'Computador',
+    passos: [`Clique em ${T('Instalar')} no cabeçalho da app ou no ícone de instalação à direita da barra de endereço.`, `Em alternativa, no menu do navegador: ${nav === 'edge' ? `${T('Aplicações')} → ${T('Instalar este site como uma aplicação')}` : `${T('Transmitir, guardar e partilhar')} → ${T('Instalar página como app')}`}.`, `A app abre numa janela própria e fica disponível no menu ${so === 'macos' ? 'Aplicações / Launchpad' : 'Iniciar'}.`],
+  };
+}
+
+let getPedidoInstalacao = () => null;
+export function configurarVistaDefinicoes({ pedidoInstalacao }) { getPedidoInstalacao = pedidoInstalacao; }
+
+function listaEmails(lista, rotulo) {
+  const itens = Sync.config?.[lista] || [];
+  return `<div class="lista-acesso">
+    <h3>${rotulo}</h3>
+    ${itens.length ? `<ul>${itens.map(e => {
+      const nome = limparNome(Sync.nomes[String(e).toLowerCase()]);
+      return `<li><span class="ua"><span class="ua-nome ${nome ? '' : 'sem'}">${nome ? esc(nome) : 'Sem nome'}</span><span class="ua-email">${esc(e)}</span></span>
+        <span class="ua-acoes"><button class="link" data-editar-nome="${esc(e)}" aria-label="Alterar o nome de ${esc(e)}">Nome</button>${lista === 'admins' && itens.length === 1 ? '' : `<button class="link perigo-link" data-remover="${lista}" data-email="${esc(e)}" aria-label="Retirar ${esc(e)}">Retirar</button>`}</span></li>`;
+    }).join('')}</ul>` : '<p class="info">Nenhum.</p>'}
+    <form class="linha-add" data-form="add-${lista}" autocomplete="off">
+      <input type="text" name="nome" maxlength="${MAX_NOME}" placeholder="Nome (p. ex. Dr. Luís Pinheiro)" aria-label="Nome do utilizador a adicionar">
+      <input type="email" name="email" placeholder="nome@gmail.com" required aria-label="E-mail a adicionar">
+      <button class="btn sec pequeno" type="submit">Adicionar</button>
+    </form></div>`;
+}
+
+function blocoSincronizacao() {
+  if (!Sync.disponivel) return '';
+  const [rot, cls] = ROTULOS_SYNC[chaveEstadoSync()];
+  const erro = Sync.erro ? `<div class="aviso">${esc(Sync.erro)}</div>` : '';
+  const quem = Sync.user ? `<p class="info" style="margin-top:0">Sessão iniciada como <b>${esc(Sync.nomeProprio || 'utilizador')}</b>${Sync.nomeProprio !== Sync.email ? ` (${esc(Sync.email)})` : ''}.${Sync.acesso === 'autorizado' ? ` <button class="link" data-editar-nome="${esc(Sync.email)}">Alterar o meu nome</button>` : ''}</p>` : '';
+  const sair = '<div class="botoes-linha"><button class="btn sec" data-acao="sync-sair">Terminar sessão</button></div>';
+  let corpo;
+  if (!Sync.pronto) corpo = '<p class="info">A preparar a sincronização…</p>';
+  else if (!Sync.user) {
+    corpo = `<p class="info" style="margin-top:0">Inicie sessão com uma conta Google autorizada para partilhar o registo do Serviço com os restantes utilizadores e aceder-lhe a partir de qualquer dispositivo. Sem sessão, os dados ficam apenas neste dispositivo.</p>
+      ${erro}<div class="botoes-linha"><button class="btn" data-acao="sync-google">Entrar com Google</button></div>`;
+  } else if (Sync.acesso === 'desconhecido') {
+    corpo = `${quem}<p class="info">A verificar o acesso…</p>${erro}`;
+  } else if (Sync.acesso === 'sem-config') {
+    corpo = `${quem}<p class="info">O acesso partilhado ainda não foi configurado. Se é o responsável pelo registo, torne-se administrador: poderá depois autorizar as contas Google dos restantes utilizadores.</p>
+      ${erro}<div class="botoes-linha"><button class="btn" data-acao="sync-admin">Tornar-me administrador</button></div>${sair}`;
+  } else if (Sync.acesso === 'sem-acesso') {
+    corpo = `${quem}<div class="aviso">Esta conta não está autorizada a aceder ao registo partilhado. Peça ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
+      <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
+  } else {
+    const nPend = pendentesLocais.size;
+    const botoesDiag = (nPend || Sync.falhasDia.size)
+      ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ''}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ''}</div>`
+      : '';
+    const notaPend = nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '';
+    corpo = `${quem}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
+      <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
+      ${notaPend}${erro}${botoesDiag}${sair}`;
+    if (Sync.admin) {
+      corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gestão de acessos</h3>
+        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas e os nomes. Cada utilizador pode alterar o próprio nome.</p>
+        ${listaEmails('emails', 'Utilizadores autorizados')}
+        ${listaEmails('admins', 'Administradores')}</div>`;
+    }
+  }
+  return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincronização</h2><section class="cartao">${corpo}</section>`;
+}
+
+function blocoEstrutura() {
+  if (!Sync.ativo || !Sync.admin) return '';
+  const porArea = AREAS.map(a => {
+    const itens = ENF_LISTA.filter(e => e.area === a.id);
+    return `<div class="est-area" style="--cor-txt:${corTextoArea(a.id)}">
+      <h3>${a.nome}</h3>
+      <ul class="lista-enf">${itens.map(e => `<li class="enf-item${e.ativa ? '' : ' enf-arq'}">
+        <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ''}${e.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</span>
+        <span class="ua-acoes">
+          <button type="button" class="link" data-enf-editar="${esc(e.id)}">Editar</button>
+          <button type="button" class="link${e.ativa ? ' perigo-link' : ''}" data-enf-toggle="${esc(e.id)}">${e.ativa ? 'Arquivar' : 'Reativar'}</button>
+        </span>
+      </li>`).join('')}</ul>
+    </div>`;
+  }).join('');
+  return `<h2 class="tit-seccao">Estrutura do Serviço (administrador)</h2>
+    <section class="cartao">
+      <p class="info" style="margin-top:0">Adicione enfermarias de contingência ou arquive enfermarias temporariamente encerradas. As enfermarias arquivadas preservam sempre os dados históricos.</p>
+      ${porArea}
+      <form class="form-enf" data-form="add-enf" autocomplete="off">
+        <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Contingência 1)" required aria-label="Nome da nova enfermaria">
+        <input type="text" name="id" maxlength="12" placeholder="Código (opcional, ex.: CONT1)" aria-label="Código da nova enfermaria">
+        <select name="area" aria-label="Área">
+          ${AREAS.map(a => `<option value="${a.id}">${a.nome}</option>`).join('')}
+        </select>
+        <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (não afeta a completude)</span></label>
+        <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
+      </form>
+      <div class="fecho-periodo">
+        <h3 class="tit" style="margin:14px 0 6px">Fecho de período</h3>
+        <p class="info" style="margin-top:0">Bloqueia a edição de registos até à data selecionada (inclusive) para utilizadores não administradores. Deixe vazio para manter todos os dias abertos.</p>
+        <form class="linha-add" data-form="fecho-periodo">
+          <input type="date" name="fechadosAte" value="${estadoEstrutura.fechadosAte || ''}" aria-label="Fechar registos até à data">
+          <button type="submit" class="btn sec pequeno">Guardar</button>
+          ${estadoEstrutura.fechadosAte ? '<button type="button" class="link perigo-link" data-acao="limpar-fecho">Reabrir</button>' : ''}
+        </form>
+      </div>
+    </section>`;
+}
+
+function blocoInstalar() {
+  if (instalada()) return '';
+  const p = passosInstalacao();
+  return `<h2 class="tit-seccao">Instalar a aplicação</h2>
+    <section class="cartao instalar">
+      <p class="info" style="margin-top:0">Instalada, a app abre a partir de um ícone próprio, numa janela sem barras do navegador, e funciona sem rede. Disponível em Windows, macOS, Android, iPhone e iPad.</p>
+      <h3 class="inst-tit">${esc(p.titulo)}</h3>
+      <ol class="inst-passos">${p.passos.map(x => `<li>${x}</li>`).join('')}</ol>
+      ${getPedidoInstalacao() ? '<button class="btn" data-acao="instalar">Instalar agora</button>' : ''}
+    </section>`;
+}
+
+export function vistaDefinicoes() {
+  return `${blocoSincronizacao()}
+    ${blocoEstrutura()}
+    ${blocoNotificacoes()}
+    ${blocoInstalar()}
+    <h2 class="tit-seccao">Aspeto</h2>
+    <section class="cartao">
+      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      </div>
+      <p class="info">«Automático» segue a definição do telemóvel ou do computador. O botão no cabeçalho alterna rapidamente entre claro e escuro.</p>
+      <p class="info" style="margin-bottom:6px;font-weight:600">Cor</p>
+      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[['petroleo', 'Azul petróleo'], ['cinzento', 'Cinzento']].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      </div>
+    </section>
+    <h2 class="tit-seccao">Dados</h2>
+    <section class="cartao">
+      <h2 class="tit">Cópia de segurança</h2>
+      <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro dispositivo ou após reinstalar a app.'}</p>
+      <div class="botoes-linha">
+        <button class="btn sec" data-acao="backup-exp">Exportar cópia</button>
+        <label class="btn sec">Importar cópia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>
+      </div>
+      <p class="info">${pl(dados.size, 'dia de registo', 'dias de registo')} no total.</p>
+    </section>
+    <section class="cartao" ${Sync.user ? 'hidden' : ''}>
+      <h2 class="tit">Apagar todos os dados</h2>
+      <p class="info" style="margin-top:0">Elimina definitivamente todos os registos deste dispositivo.</p>
+      <button class="btn perigo" data-acao="apagar-tudo">Apagar todos os dados</button>
+    </section>
+    <h2 class="tit-seccao">Privacidade</h2>
+    <section class="cartao privacidade">
+      <p style="margin-top:0">A aplicação regista apenas contagens diárias agregadas por enfermaria e por área. <b>Não introduza dados de doentes</b> (nomes, números de processo ou outros elementos identificativos) em nenhum campo.</p>
+      <details><summary>Que dados são tratados e onde ficam</summary>
+        <ul>
+          <li>No dispositivo: os registos, as preferências de aspeto e, com sessão iniciada, uma cópia local da sessão Google (IndexedDB e armazenamento local do navegador).</li>
+          <li>Com o registo partilhado: os registos, o endereço de e-mail de quem fez cada alteração (histórico de alterações) e as listas de contas autorizadas ficam no Google Firebase (Cloud Firestore), num projeto gerido pelo responsável do registo. A autenticação é feita pela Google.</li>
+          <li>O endereço de e-mail de cada utilizador é visível aos restantes utilizadores autorizados (autoria das alterações e, para administradores, listas de acesso).</li>
+          <li>Num computador partilhado, termine a sessão e escolha «Apagar também os dados guardados neste dispositivo».</li>
+        </ul>
+      </details>
+    </section>
+    <h2 class="tit-seccao">Sobre</h2>
+    <section class="cartao sobre">
+      <p style="margin-top:0"><b>Registo de Altas</b> · versão ${VERSAO}</p>
+      <p class="info">Registo diário de altas, altas retidas e altas fora de área por enfermaria e por área do Serviço de Medicina Interna. Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no dispositivo'}.</p>
+      <div class="botoes-linha">
+        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utilização (PDF)</a>
+      </div>
+      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
+    </section>`;
+}
