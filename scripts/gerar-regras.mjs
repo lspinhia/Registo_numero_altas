@@ -17,7 +17,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v1.8 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v1.9 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -34,12 +34,18 @@ service cloud.firestore {
       return verificado() && (email() in acesso().emails || email() in acesso().admins);
     }
     function campos() { return [${lista}]; }
-    function dataValida(d) { return d is string && d.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'); }
-    function valorOk(k, v) {
-      return v == null || (v is int && v >= 0 && v <= 999)
-        || (k.matches('^obs_[A-D]$') && v is string && v.size() > 0 && v.size() <= ${MAX_OBS});
+    function dataValida(d) {
+      return d is string
+        && d.matches('^20[0-9]{2}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|[12][0-9])))$')
+        && !d.matches('^20([02468][1235679]|[13579][01345789])-02-29$');
     }
-    function nomeOk(v) { return v is string && v.size() > 0 && v.size() <= ${MAX_NOME}; }
+    function valorOk(k, v) {
+      return v == null
+        || (k.matches('^obs_[A-D]$')
+          ? (v is string && v.trim().size() > 0 && v.size() <= ${MAX_OBS})
+          : (v is int && v >= 0 && v <= 999));
+    }
+    function nomeOk(v) { return v is string && v.trim().size() > 0 && v.size() <= ${MAX_NOME}; }
     function nomesAntes() { return resource.data.get('nomes', {}); }
     function nomesDepois() { return request.resource.data.get('nomes', {}); }
 
@@ -48,7 +54,7 @@ service cloud.firestore {
       let p = o.get(k, null);
       return f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
         && valorOk(k, f.v)
-        && f.ts is int && f.ts <= lim
+        && f.ts is int && f.ts > 0 && f.ts <= lim
         && (p == null || !(p.ts is int) || f.ts > p.ts)
         && f.por == em;
     }
@@ -105,6 +111,7 @@ service cloud.firestore {
         && request.resource.data.campo in campos()
         && valorOk(request.resource.data.campo, request.resource.data.v)
         && request.resource.data.ts is int
+        && request.resource.data.ts > 0
         && request.resource.data.ts <= request.time.toMillis() + 300000
         && request.resource.data.por == email();
       allow update, delete: if false;

@@ -11,7 +11,9 @@ const versao = readFileSync(new URL('app.js', raiz), 'utf8').match(/const VERSAO
 const h = createHash('sha256');
 for (const f of lista) {
   if (f === './') continue;
-  h.update(f); h.update(readFileSync(new URL(f, raiz)));
+  let b = readFileSync(new URL(f, raiz));
+  if (!/\.png$/i.test(f)) b = Buffer.from(b.toString('utf8').replace(/\r\n/g, '\n'));
+  h.update(f); h.update(b);
 }
 const nome = `registo-altas-v${versao}-${h.digest('hex').slice(0, 10)}`;
 writeFileSync(new URL('sw.js', raiz), sw.replace(/const CACHE = '[^']*';/, `const CACHE = '${nome}';`));
