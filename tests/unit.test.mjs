@@ -341,3 +341,61 @@ describe('exportação CSV e regressão de sincronização 60 dias', () => {
     assert.equal(app.eval("Sync.remoto.get('2026-12-29')?.enf_2A?.v"), 9);
   });
 });
+
+describe('funcionalidades v2.0 (estrutura dinâmica, PII, analytics e histórico CSV)', () => {
+  const app = carregarApp();
+
+  it('deteta possíveis números identificativos de doentes sem bloquear texto normal', () => {
+    assert.equal(app.call('pareceDadosDoente', 'Processo 123456789 em espera'), true);
+    assert.equal(app.call('pareceDadosDoente', 'Utente 12345678'), true);
+    assert.equal(app.call('pareceDadosDoente', 'Med. 3-B com 4 camas bloqueadas'), false);
+    assert.equal(app.call('pareceDadosDoente', 'Ano 2026, semana 52'), false);
+  });
+
+  it('suporta enfermarias de contingência e arquivamento preservando histórico', () => {
+    app.eval(`
+      aplicarEstrutura({
+        enfermarias: [
+          { id: '3B', nome: 'Med. 3-B', area: 'A', ativa: true, opcional: false, ordem: 0 },
+          { id: '3C', nome: 'Med. 3-C', area: 'A', ativa: false, opcional: false, ordem: 1 },
+          { id: 'CONT1', nome: 'Contingência 1', area: 'A', ativa: true, opcional: true, ordem: 2 },
+        ],
+        fechadosAte: '2026-11-30',
+      }, false);
+    `);
+    assert.equal(app.call('diaFechado', '2026-11-30'), true);
+    assert.equal(app.call('diaFechado', '2026-12-01'), false);
+    assert.equal(app.call('sanearIdEnf', 'Contingência 1'), 'CONTINGENCIA');
+    const areaA = app.eval('AREA_POR_ID.A');
+    const recSemHist = { data: '2026-12-20', enf: { '3B': 2 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} };
+    const recComHist = { data: '2026-10-01', enf: { '3B': 2, '3C': 1 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} };
+    assert.deepEqual(JSON.parse(JSON.stringify(app.call('enfermariasDoDia', areaA, recSemHist).map(x => x[0]))), ['3B', 'CONT1']);
+    assert.deepEqual(JSON.parse(JSON.stringify(app.call('enfermariasDoDia', areaA, recComHist).map(x => x[0]))), ['3B', '3C', 'CONT1']);
+    assert.equal(app.call('areaCompleta', recSemHist, areaA), true);
+    app.eval('aplicarEstrutura(null, false)');
+  });
+
+  it('calcula médias úteis vs fim-de-semana e comparação entre períodos', () => {
+    app.eval(`
+      dados.clear();
+      dados.set('2026-12-21', { data: '2026-12-21', enf: { '3B': 10 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} }); // seg
+      dados.set('2026-12-22', { data: '2026-12-22', enf: { '3B': 6 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });  // ter
+      dados.set('2026-12-26', { data: '2026-12-26', enf: { '3B': 2 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });  // sáb
+    `);
+    const ms = app.eval("mediasSemanaFds(['2026-12-21', '2026-12-22', '2026-12-26'], dados)");
+    assert.equal(ms.uteis.media, 8);
+    assert.equal(ms.fds.media, 2);
+    const comp = app.call('comparacaoPeriodo', { totalAlt: 18, nAlt: 3 }, { totalAlt: 15, nAlt: 3 });
+    assert.equal(comp.delta, 3);
+    assert.equal(comp.pct, 20);
+  });
+
+  it('gera CSV de histórico com BOM UTF-8 e escape', async () => {
+    const blob = app.eval(`gerarHistoricoCSV('2026-12-29', [{ campo: 'obs_A', v: 'Nota "1"; ok', ts: 1735490000000, por: 'ana@exemplo.pt' }])`);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 3)], [0xEF, 0xBB, 0xBF]);
+    const txt = await blob.text();
+    assert.ok(txt.includes('"Nota ""1""; ok"'));
+    assert.ok(txt.includes('Obs. Área A'));
+  });
+});

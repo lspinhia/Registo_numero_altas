@@ -98,13 +98,24 @@ async function descarregar(X, seletor, nome) {
   verifica('soma incompleta não é divergência', await L.p.isHidden('[data-aviso-mini="B"]'), await L.p.textContent('[data-origem-area="B"]'));
   // Observações por área (v1.8): uma linha de texto livre abaixo do total manual
   verifica('campo «Obs.» em cada área, abaixo do total manual', (await L.p.locator('.area .manual + .obs-linha input[data-campo^="obs:"]').count()) === 4);
+  await L.p.fill('input[data-campo="obs:C"]', 'Processo 123456789');
+  verifica('alerta suave PII em Obs. com 8–9 dígitos', !(await L.p.isHidden('[data-obs-aviso="C"]')));
   await preencher(L, 'obs:C', '  Duas altas  tardias  ');
+  verifica('alerta suave PII oculta em texto normal', await L.p.isHidden('[data-obs-aviso="C"]'));
   verifica('observação guardada e aparada', (await valor(L, 'obs:C')) === 'Duas altas  tardias', JSON.stringify(await valor(L, 'obs:C')));
   verifica('indicador «Obs.» no resumo da área', !(await L.p.isHidden('[data-obs-mini="C"]')));
   await L.p.fill('input[data-campo="obs:D"]', 'x'.repeat(250)); await L.p.evaluate(() => document.activeElement.blur());
   verifica('observação limitada a 200 caracteres', (await valor(L, 'obs:D'))?.length === 200);
   await preencher(L, 'obs:D', '');
   verifica('observação apagada', (await valor(L, 'obs:D')) === null);
+  // Área sem altas + Desfazer (v2.0)
+  await L.p.click('[data-area-zero="A"]');
+  verifica('«Área sem altas» pede confirmação quando há valores', /Área sem altas/.test(await dialogo(L) || ''));
+  await responder(L, true);
+  verifica('«Área sem altas» põe a Área A a 0', (await valor(L, 'enf:3B')) === 0 && (await valor(L, 'enf:3C')) === 0);
+  verifica('toast de desfazer visível', await L.p.isVisible('[data-toast-acao="desfazer"]'));
+  await L.p.click('[data-toast-acao="desfazer"]'); await espera(200);
+  verifica('«Desfazer» restaura os valores anteriores da Área A', (await valor(L, 'enf:3B')) === 3 && (await valor(L, 'enf:3C')) === 2);
   // Dia sem altas (M7): todos os indicadores a 0, com confirmação
   await L.p.click('[data-acao="sem-altas"]');
   verifica('«Dia sem altas» pede confirmação quando há valores', /Dia sem altas/.test(await dialogo(L) || ''));
@@ -126,9 +137,9 @@ async function descarregar(X, seletor, nome) {
     for (let i = 1; i < 20; i++) editar(somaDias(hojeIso(), -i), r => { ORDEM_ENF.forEach((id, k) => { if (i % 4 === 0 && k > 6) return; r.enf[id] = (i + k) % 5; r.ret[id] = i % 2; r.fda[id] = (i + 1) % 3; }); }, true);
   });
   await L.p.click('[data-tab="totais"]');
-  // Semana ISO (v1.8): segunda a domingo, entre «Dia» e «Mês»
+  // Semana ISO (v1.8) + Ano (v2.0)
   const segs = await L.p.$$eval('[data-seg]', bs => bs.map(b => b.dataset.seg).join(','));
-  verifica('totais: Dia, Semana, Mês (por esta ordem)', segs === 'dia,semana,mes', segs);
+  verifica('totais: Dia, Semana, Mês, Ano (por esta ordem)', segs === 'dia,semana,mes,ano', segs);
   await L.p.click('[data-seg="semana"]');
   const sem = await L.p.evaluate(() => {
     const linhas = [...document.querySelectorAll('.tab tbody tr')].map(tr => tr.dataset.dia);
@@ -148,6 +159,13 @@ async function descarregar(X, seletor, nome) {
   const ponto = await L.p.evaluate(() => { const el = document.querySelector('.grelha-ind .ponto'); if (!el) return null; const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
   verifica('pontos de cor visíveis nos totais', !!ponto && ponto.w > 0 && ponto.h > 0, JSON.stringify(ponto));
   verifica('vista mensal marca dias incompletos', (await L.p.locator('.marca-inc').count()) > 0);
+  verifica('vista mensal com gráfico SVG e dias úteis vs fds', (await L.p.locator('.grafico-svg').count()) === 1 && (await L.p.locator('.grelha-uteis').count()) === 1);
+  await L.p.click('[data-seg="ano"]');
+  verifica('vista anual renderiza evolução mensal', /Evolução mensal/.test(await L.p.textContent('main')) && (await L.p.locator('.grafico-svg').count()) === 1);
+  await L.p.fill('#obsBusca', 'Duas altas');
+  verifica('pesquisa de observações encontra resultado', /Área C/.test(await L.p.textContent('#obsResultados')));
+  await L.p.fill('#obsBusca', '');
+  await L.p.click('[data-seg="mes"]');
   verifica('segmentado com aria-pressed', (await L.p.getAttribute('[data-seg="mes"]', 'aria-pressed')) === 'true');
   // Média por coluna = soma ÷ dias com valor (M4)
   const medias = await L.p.evaluate(() => {

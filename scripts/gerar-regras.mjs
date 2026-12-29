@@ -17,7 +17,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v1.9 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.0 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -33,7 +33,26 @@ service cloud.firestore {
     function autorizado() {
       return verificado() && (email() in acesso().emails || email() in acesso().admins);
     }
-    function campos() { return [${lista}]; }
+    function camposBase() { return [${lista}]; }
+    function estruturaExiste() {
+      return exists(/databases/$(database)/documents/servicos/mi/config/estrutura);
+    }
+    function estrutura() {
+      return get(/databases/$(database)/documents/servicos/mi/config/estrutura).data;
+    }
+    function enfExtras() {
+      return estruturaExiste() ? estrutura().get('enfIds', []) : [];
+    }
+    function campoValido(k) {
+      return k in camposBase()
+        || (k.matches('^(enf|ret|fda)_[A-Z0-9]{1,12}$') && k.split('_')[1] in enfExtras());
+    }
+    function diaFechado(dia) {
+      return estruturaExiste()
+        && estrutura().get('fechadosAte', '') is string
+        && estrutura().get('fechadosAte', '') != ''
+        && dia <= estrutura().get('fechadosAte', '');
+    }
     function dataValida(d) {
       return d is string
         && d.matches('^20[0-9]{2}-(((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01]))|((0[469]|11)-(0[1-9]|[12][0-9]|30))|(02-(0[1-9]|[12][0-9])))$')
@@ -52,7 +71,8 @@ service cloud.firestore {
     function campoOk(n, o, k, lim, em) {
       let f = n[k];
       let p = o.get(k, null);
-      return f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
+      return campoValido(k)
+        && f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
         && valorOk(k, f.v)
         && f.ts is int && f.ts > 0 && f.ts <= lim
         && (p == null || !(p.ts is int) || f.ts > p.ts)
@@ -66,7 +86,6 @@ service cloud.firestore {
       return dataValida(dia)
         && novo.keys().hasOnly(['data', 'campos', 'alt'])
         && novo.data == dia
-        && novo.campos.keys().hasOnly(campos())
         && novo.campos.keys().hasAll(antigo.keys())
         && l is list && l.size() <= ${MAX_CAMPOS}
         && l.toSet() == novo.campos.diff(antigo).affectedKeys()
@@ -95,9 +114,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /servicos/mi/config/estrutura {
+      allow get: if autorizado();
+      allow create, update: if admin()
+        && request.resource.data.keys().hasOnly(['enfermarias', 'enfIds', 'fechadosAte'])
+        && request.resource.data.get('enfermarias', []) is list
+        && request.resource.data.get('enfermarias', []).size() <= 40
+        && request.resource.data.get('enfIds', []) is list
+        && request.resource.data.get('enfIds', []).size() <= 40
+        && (request.resource.data.get('fechadosAte', null) == null || dataValida(request.resource.data.get('fechadosAte', '')));
+      allow delete: if false;
+    }
+
     match /servicos/mi/dias/{dia} {
       allow read: if autorizado();
       allow create, update: if autorizado()
+        && (!diaFechado(dia) || admin())
         && diaOk(dia, request.resource.data, resource == null ? {} : resource.data.get('campos', {}));
       allow delete: if false;
     }
@@ -105,10 +137,11 @@ service cloud.firestore {
     match /servicos/mi/historico/{id} {
       allow read: if autorizado();
       allow create: if autorizado()
+        && (!diaFechado(request.resource.data.data) || admin())
         && request.resource.data.keys().hasOnly(['data', 'campo', 'v', 'ts', 'por'])
         && request.resource.data.keys().hasAll(['data', 'campo', 'v', 'ts', 'por'])
         && dataValida(request.resource.data.data)
-        && request.resource.data.campo in campos()
+        && campoValido(request.resource.data.campo)
         && valorOk(request.resource.data.campo, request.resource.data.v)
         && request.resource.data.ts is int
         && request.resource.data.ts > 0

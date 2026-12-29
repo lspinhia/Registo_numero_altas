@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 const raiz = new URL('../', import.meta.url);
 const sw = readFileSync(new URL('sw.js', raiz), 'utf8');
 const lista = JSON.parse(sw.match(/const FICHEIROS = (\[[\s\S]*?\]);/)[1].replace(/'/g, '"').replace(/,\s*\]/, ']'));
-const versao = readFileSync(new URL('app.js', raiz), 'utf8').match(/const VERSAO = '([^']+)'/)[1];
+const versao = readFileSync(new URL('app.js', raiz), 'utf8').match(/(?:const|var)\s+VERSAO\s*=\s*['"]([^'"]+)['"]/)[1];
 const h = createHash('sha256');
 for (const f of lista) {
   if (f === './') continue;
