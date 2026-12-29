@@ -63,7 +63,7 @@ button { cursor: pointer; }
 .marca { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 0 6 auto; }
 .marca > div { min-width: 0; }
 .marca img { border-radius: 11px; box-shadow: 0 2px 6px rgba(0, 0, 0, .25); }
-.marca h1 { font-size: 1.15rem; margin: 0; letter-spacing: .2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.marca h1 { font-size: 1.15rem; margin: 0; letter-spacing: .2px; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; text-wrap: balance; }
 .marca p { margin: 0; font-size: .82rem; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn-instalar { background: rgba(255, 255, 255, .18); border: 1px solid rgba(255, 255, 255, .4); color: #fff; border-radius: 999px; padding: 6px 14px; font-weight: 600; }
 
@@ -418,7 +418,7 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .obs-area { color: var(--cor-txt, var(--cor)); }
 .nome-utilizador { flex: 0 1 auto; min-width: 72px; max-width: 30vw; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; line-height: 1.2; text-align: right; font-size: .85rem; font-weight: 600; color: #fff; opacity: .95; }
 /* Em ecrãs estreitos, com o nome do utilizador visível, o subtítulo dá lugar ao nome. */
-@media (max-width: 520px) { .topo-in:has(#nomeUtilizador:not([hidden])) .marca p, .topo-in:has(#nomeUtilizador:not([hidden])) .marca img { display: none; } .nome-utilizador { font-size: .8rem; max-width: 30vw; } }
+@media (max-width: 520px) { .marca h1 { font-size: 1.05rem; } .topo-in:has(#nomeUtilizador:not([hidden])) .marca p, .topo-in:has(#nomeUtilizador:not([hidden])) .marca img { display: none; } .nome-utilizador { font-size: .8rem; max-width: 30vw; } }
 @media (max-width: 380px) { .marca img { display: none; } }
 .lista-acesso li .ua { display: flex; flex-direction: column; min-width: 0; }
 .ua-nome { font-weight: 600; word-break: normal; overflow-wrap: anywhere; }

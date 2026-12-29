@@ -8,7 +8,7 @@
  * © Luís Santos Pinheiro · desenvolvido com Claude Code (ano e versão: ver VERSAO e DATA_VERSAO).
  */
 
-const VERSAO = '1.9.2';
+const VERSAO = '1.9.3';
 const DATA_VERSAO = '2026-12-28'; // data de publicação da versão (o ano do copyright é o desta data)
 const COPYRIGHT = `© ${DATA_VERSAO.slice(0, 4)} Luís Santos Pinheiro · versão ${VERSAO} · desenvolvido com Claude Code`;
 
