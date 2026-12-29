@@ -1,8 +1,9 @@
 import { VERSAO, DATA_VERSAO, COPYRIGHT } from './versao.js';
 import {
-  AREAS, AREA_POR_ID, AREA_BASE_IDS, CORES_AREA, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
+  AREAS, AREA_POR_ID, AREA_BASE_IDS, ENF_BASE_IDS, CORES_AREA, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
-  MAX_NOME, MAX_AREAS_TOTAL, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
+  areasEm, areaEm, situacaoEm, aplicarVigencia, inicioDe, definirInicio, areasDaEnf, descreverAlteracoes,
+  payloadEstrutura, fundirEstrutura, MAX_NOME, MAX_AREAS_TOTAL, MAX_ENF_TOTAL, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
   areasAtivas, areasDoDia, areasDoPeriodo, enfermariasDoDia, enfermariasDoPeriodo,
   sanearIdEnf, sanearIdArea, temValorArea, temValorEnf, pareceDadosDoente,
 } from './estrutura.js';
@@ -91,7 +92,8 @@ function editarComDesfazer(data, fn, aviso) {
 }
 
 // Põe a 0 as enfermarias da área mostradas nesse dia; as arquivadas só contam se já tiverem valores.
-function zerarArea(r, area) {
+function zerarArea(r, areaAtual) {
+  const area = areaEm(areaAtual, r.data);
   const ids = area.ativa === false
     ? area.todasEnf.filter(e => temValorEnf(r, e.id)).map(e => e.id)
     : enfermariasDoDia(area, r).map(([id]) => id);
@@ -356,6 +358,28 @@ async function editarNome(email) {
   Sync.definirNome(email, novo);
 }
 
+/* Datas de vigência: campo «A partir de» dos diálogos da estrutura. Vazio = corrigir todo o histórico. */
+const campoData = (id, rotulo, valor, nota = '') => `<label class="campo" style="margin:0 0 6px">${rotulo}<input type="date" id="${id}" value="${valor || ''}" max="${getHoje()}"></label>${nota ? `<p class="info" style="margin:0 0 14px">${nota}</p>` : ''}`;
+const NOTA_VIGENCIA = 'Os dias anteriores mantêm a situação que tinham. Deixe vazio para corrigir todo o histórico.';
+
+// Data lida de um diálogo ou formulário: undefined se for inválida (e avisa); null se vazia.
+function lerVigencia(txt) {
+  const t = String(txt || '').trim();
+  if (!t) return null;
+  if (lerDataTexto(t) !== t || t > getHoje()) { toast('A data não pode ser inválida nem futura'); return undefined; }
+  return t;
+}
+// Uma alteração que recue a dias já fechados altera relatórios emitidos: exige confirmação.
+async function confirmarRecuo(de) {
+  const f = estadoEstrutura.fechadosAte;
+  if (!f || (de && de > f)) return true;
+  return confirmar({
+    titulo: 'Período fechado',
+    texto: `Esta alteração aplica-se ${de ? `desde ${fmtCurta(de)}` : 'a todo o histórico'} e abrange dias do período fechado (até ${fmtCurta(f)}). Os totais por área e a completude desses dias podem mudar. Pretende continuar?`,
+    ok: 'Continuar', perigo: true,
+  });
+}
+
 async function editarArea(id) {
   const area = AREA_POR_ID[id];
   if (!area) return;
@@ -364,18 +388,26 @@ async function editarArea(id) {
     ...(temCor ? [] : [`<option value="${esc(area.cor)}" selected>Cor atual (${esc(area.cor)})</option>`]),
     ...CORES_AREA.map(c => `<option value="${c.cor}" ${c.cor.toLowerCase() === String(area.cor).toLowerCase() ? 'selected' : ''}>${c.nome}</option>`),
   ].join('');
+  const inicio = inicioDe(area) || '';
   const ok = await confirmar({
     titulo: `Editar área (${area.id})`,
     html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="areaNomeNovo" maxlength="32" value="${esc(area.nome)}"></label>
-      <label class="campo" style="margin:0 0 16px">Cor<select id="areaCorNova">${optsCor}</select></label>`,
+      <label class="campo" style="margin:0 0 12px">Cor<select id="areaCorNova">${optsCor}</select></label>
+      ${campoData('areaInicio', 'Em funcionamento desde', inicio, 'Vazio: desde sempre. Antes desta data, a área não conta para a completude.')}`,
     ok: 'Guardar',
   });
   if (!ok) return;
   const nome = (confirmar.campos.areaNomeNovo || '').trim().slice(0, 32);
   if (!nome) { toast('O nome não pode ficar vazio'); return; }
   const cor = confirmar.campos.areaCorNova || area.cor;
-  const novasAreas = AREAS.map(a => a.id === id ? { ...a, nome, cor } : { ...a });
-  await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+  const novoInicio = lerVigencia(confirmar.campos.areaInicio);
+  if (novoInicio === undefined) return;
+  let nova = { ...area, nome, cor };
+  if ((novoInicio || '') !== inicio) {
+    if (!await confirmarRecuo([novoInicio, inicio].filter(Boolean).length === 2 ? [novoInicio, inicio].sort()[0] : null)) return;
+    nova = definirInicio(nova, novoInicio);
+  }
+  await Sync.guardarEstrutura(ENF_LISTA, AREAS.map(a => (a.id === id ? nova : { ...a })));
 }
 
 async function editarEnfermaria(id) {
@@ -384,19 +416,86 @@ async function editarEnfermaria(id) {
   const areasOpcoes = areasAtivas();
   if (!areasOpcoes.some(a => a.id === enf.area) && AREA_POR_ID[enf.area]) areasOpcoes.push(AREA_POR_ID[enf.area]);
   const optsArea = areasOpcoes.map(a => `<option value="${esc(a.id)}" ${a.id === enf.area ? 'selected' : ''}>${esc(a.nome)}${a.ativa === false ? ' (arquivada)' : ''}</option>`).join('');
+  const inicio = inicioDe(enf) || '';
   const ok = await confirmar({
     titulo: `Editar enfermaria (${enf.id})`,
     html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="enfNomeNovo" maxlength="32" value="${esc(enf.nome)}"></label>
+      ${campoData('enfInicio', 'Em funcionamento desde', inicio, 'Vazio: desde sempre. Antes desta data, a enfermaria não conta para a completude.')}
       <label class="campo" style="margin:0 0 12px">Área<select id="enfAreaNovo">${optsArea}</select></label>
-      <label class="interruptor" style="margin:0 0 16px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? 'checked' : ''}><span class="pista"></span><span>Enfermaria facultativa (não afeta a completude)</span></label>`,
+      <label class="interruptor" style="margin:0 0 12px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? 'checked' : ''}><span class="pista"></span><span>Enfermaria facultativa (não afeta a completude)</span></label>
+      ${campoData('enfDesde', 'Mudança de área ou de caráter facultativo a partir de', getHoje(), NOTA_VIGENCIA)}`,
     ok: 'Guardar',
   });
   if (!ok) return;
-  const nome = (confirmar.campos.enfNomeNovo || '').trim().slice(0, 32);
+  const c = confirmar.campos;
+  const nome = (c.enfNomeNovo || '').trim().slice(0, 32);
   if (!nome) { toast('O nome não pode ficar vazio'); return; }
-  const area = AREA_POR_ID[confirmar.campos.enfAreaNovo] ? confirmar.campos.enfAreaNovo : enf.area;
-  const lista = ENF_LISTA.map(e => e.id === id ? { ...e, nome, area, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
-  await Sync.guardarEstrutura(lista);
+  const area = AREA_POR_ID[c.enfAreaNovo] ? c.enfAreaNovo : enf.area;
+  const opcional = c.enfOpcionalNovo === true;
+  const novoInicio = lerVigencia(c.enfInicio);
+  const de = lerVigencia(c.enfDesde);
+  if (novoInicio === undefined || de === undefined) return;
+  let nova = { ...enf, nome };
+  if ((novoInicio || '') !== inicio) {
+    if (!await confirmarRecuo(novoInicio && inicio ? [novoInicio, inicio].sort()[0] : null)) return;
+    nova = definirInicio(nova, novoInicio);
+  }
+  if (area !== enf.area || opcional !== enf.opcional) {
+    if (!await confirmarRecuo(de)) return;
+    // Sem data, corrige-se todo o histórico, mas o início em funcionamento mantém-se.
+    nova = de ? aplicarVigencia(nova, { area, opcional }, de) : definirInicio(aplicarVigencia(nova, { area, opcional }), novoInicio);
+  }
+  await Sync.guardarEstrutura(ENF_LISTA.map(e => (e.id === id ? nova : { ...e })));
+}
+
+// Arquivar ou reativar, a partir de uma data. Devolve o item alterado, ou null se o utilizador desistir.
+async function alternarAtiva(item, tipo, nota = '') {
+  const arquivar = item.ativa !== false;
+  const ok = await confirmar({
+    titulo: `${arquivar ? 'Arquivar' : 'Reativar'} ${tipo}`,
+    texto: arquivar
+      ? `A ${tipo} ${item.nome} deixa de aparecer, a partir da data indicada, nos dias em que não tenha valores.${nota} Todos os valores são preservados e pode reativá-la quando quiser.`
+      : `A ${tipo} ${item.nome} volta a aparecer e a contar para a completude a partir da data indicada.`,
+    html: campoData('vigDesde', 'A partir de', getHoje(), NOTA_VIGENCIA),
+    ok: arquivar ? 'Arquivar' : 'Reativar',
+  });
+  if (!ok) return null;
+  const de = lerVigencia(confirmar.campos.vigDesde);
+  if (de === undefined || !await confirmarRecuo(de)) return null;
+  return aplicarVigencia(item, { ativa: !arquivar }, de);
+}
+
+// Troca a ordem com o vizinho (nas enfermarias, dentro da mesma área).
+function moverNaEstrutura(tipo, id, dir) {
+  const lista = (tipo === 'area' ? AREAS : ENF_LISTA).map(x => ({ ...x }));
+  const alvo = lista.find(x => x.id === id);
+  const grupo = lista.filter(x => tipo === 'area' || x.area === alvo?.area);
+  const outro = grupo[grupo.indexOf(alvo) + dir];
+  if (!alvo || !outro) return null;
+  [alvo.ordem, outro.ordem] = [outro.ordem, alvo.ordem];
+  return tipo === 'area' ? Sync.guardarEstrutura(ENF_LISTA, lista) : Sync.guardarEstrutura(lista);
+}
+
+// Só se remove o que não tem valores em nenhum dia do registo partilhado (o dispositivo pode não os ter todos).
+async function semValoresEmLadoNenhum(campos, tipo) {
+  const tem = [...dados.values()].some(r => campos.some(c => valorCampo(r, c) !== null)) || await Sync.temValoresRemotos(campos);
+  if (tem === null) { toast('Não foi possível confirmar no registo partilhado se há valores. Tente de novo com ligação à rede.', 6000); return false; }
+  if (tem) { toast(`Esta ${tipo} tem dados históricos registados (pode arquivá-la)`); return false; }
+  return true;
+}
+
+async function verAuditoria() {
+  let itens;
+  try { itens = await Sync.auditoria(); }
+  catch (e) { console.warn(e); toast('Não foi possível obter o histórico da administração (sem rede?)', 5000); return; }
+  const quando = ts => new Date(ts).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  await confirmar({
+    titulo: 'Histórico da administração',
+    html: itens.length
+      ? `<table class="hist hist-adm"><thead><tr><th>Quando</th><th>Alteração</th><th>Por</th></tr></thead><tbody>${itens.map(h => `<tr><td>${esc(quando(h.ts))}</td><td>${esc(h.txt).replace(/\n/g, '<br>')}</td><td>${esc(nomeDe(h.por))}</td></tr>`).join('')}</tbody></table>${itens.length >= 200 ? '<p>Mostram-se as 200 alterações mais recentes.</p>' : ''}`
+      : '<p>Ainda não há alterações registadas (o histórico da administração existe desde a versão 2.2).</p>',
+    soFechar: true,
+  });
 }
 
 /* ---------- Tema claro / escuro ---------- */
@@ -484,15 +583,14 @@ document.addEventListener('click', async e => {
     const alvo = AREA_POR_ID[id];
     if (!alvo) return;
     if (alvo.ativa && areasAtivas().length <= 1) { toast('Tem de existir pelo menos uma área ativa'); return; }
-    if (alvo.ativa) {
-      const nEnfAtivas = ENF_LISTA.filter(x => x.area === id && x.ativa).length;
-      const notaEnf = nEnfAtivas ? ` As ${nEnfAtivas} enfermarias ativas associadas também deixam de aparecer nos novos registos.` : '';
-      if (!await confirmar({ titulo: 'Arquivar área', texto: `A área ${alvo.nome} deixa de aparecer em dias sem registos nessa área.${notaEnf} Todos os valores históricos são preservados e pode reativá-la quando quiser.`, ok: 'Arquivar' })) return;
-    }
-    const novasAreas = AREAS.map(a => a.id === id ? { ...a, ativa: !a.ativa } : { ...a });
-    await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+    const nEnfAtivas = ENF_LISTA.filter(x => x.area === id && x.ativa).length;
+    const nova = await alternarAtiva(alvo, 'área', nEnfAtivas ? ` ${nEnfAtivas === 1 ? 'A enfermaria ativa associada também deixa' : `As ${nEnfAtivas} enfermarias ativas associadas também deixam`} de aparecer nos novos registos.` : '');
+    if (nova) await Sync.guardarEstrutura(ENF_LISTA, AREAS.map(a => (a.id === id ? nova : { ...a })));
     return;
   }
+
+  const mov = e.target.closest('[data-mover]');
+  if (mov) { await moverNaEstrutura(mov.dataset.mover, mov.dataset.id, +mov.dataset.dir); return; }
 
   const areaRem = e.target.closest('[data-area-remover]');
   if (areaRem) {
@@ -500,9 +598,9 @@ document.addEventListener('click', async e => {
     const alvo = AREA_POR_ID[id];
     if (!alvo) return;
     if (AREA_BASE_IDS.has(id)) { toast('As áreas base não podem ser removidas (pode arquivá-las)'); return; }
-    if (ENF_LISTA.some(x => x.area === id)) { toast('Remova ou mova as enfermarias associadas antes de remover a área'); return; }
-    if ([...dados.values()].some(r => temValorArea(r, alvo))) { toast('Esta área tem dados históricos registados (pode arquivá-la)'); return; }
+    if (ENF_LISTA.some(x => areasDaEnf(x).has(id))) { toast('Remova ou mova (em todo o histórico) as enfermarias associadas antes de remover a área'); return; }
     if (alvo.ativa && areasAtivas().length <= 1) { toast('Tem de existir pelo menos uma área ativa'); return; }
+    if (!await semValoresEmLadoNenhum([...PROPS_AREA, 'obs'].map(p => `${p}_${id}`), 'área')) return;
     if (!await confirmar({ titulo: 'Remover área', texto: `A área ${alvo.nome} (${alvo.id}) será removida definitivamente da estrutura.`, ok: 'Remover', perigo: true })) return;
     const novasAreas = AREAS.filter(a => a.id !== id).map(a => ({ ...a }));
     if (await Sync.guardarEstrutura(ENF_LISTA, novasAreas)) { estado.exp.areas.delete(id); estado.areasAbertas.delete(id); }
@@ -517,9 +615,19 @@ document.addEventListener('click', async e => {
     const id = enfTog.dataset.enfToggle;
     const alvo = ENF_LISTA.find(x => x.id === id);
     if (!alvo) return;
-    if (alvo.ativa && !await confirmar({ titulo: 'Arquivar enfermaria', texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores históricos são preservados e pode reativá-la quando quiser.`, ok: 'Arquivar' })) return;
-    const lista = ENF_LISTA.map(x => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
-    Sync.guardarEstrutura(lista);
+    const nova = await alternarAtiva(alvo, 'enfermaria');
+    if (nova) await Sync.guardarEstrutura(ENF_LISTA.map(x => (x.id === id ? nova : { ...x })));
+    return;
+  }
+
+  const enfRem = e.target.closest('[data-enf-remover]');
+  if (enfRem) {
+    const id = enfRem.dataset.enfRemover;
+    const alvo = ENF_LISTA.find(x => x.id === id);
+    if (!alvo || ENF_BASE_IDS.has(id)) return;
+    if (!await semValoresEmLadoNenhum(PROPS_ENF.map(p => `${p}_${id}`), 'enfermaria')) return;
+    if (!await confirmar({ titulo: 'Remover enfermaria', texto: `A enfermaria ${alvo.nome} (${alvo.id}) não tem valores registados e será removida definitivamente da estrutura.`, ok: 'Remover', perigo: true })) return;
+    if (await Sync.guardarEstrutura(ENF_LISTA.filter(x => x.id !== id).map(x => ({ ...x })))) estado.exp.enf.delete(id);
     return;
   }
 
@@ -592,8 +700,12 @@ document.addEventListener('click', async e => {
   if (el.dataset.toggleArea) {
     const a = AREA_POR_ID[el.dataset.toggleArea];
     const f = estado.exp;
-    if (f.areas.has(a.id)) { f.areas.delete(a.id); a.todasEnf.forEach(en => f.enf.delete(en.id)); }
-    else { f.areas.add(a.id); a.todasEnf.forEach(en => f.enf.add(en.id)); }
+    const daArea = ENF_LISTA.filter(en => areasDaEnf(en).has(a.id));
+    if (f.areas.has(a.id)) {
+      f.areas.delete(a.id);
+      // Uma enfermaria que mudou de área continua selecionada enquanto outra das suas áreas o estiver.
+      daArea.filter(en => ![...areasDaEnf(en)].some(x => f.areas.has(x))).forEach(en => f.enf.delete(en.id));
+    } else { f.areas.add(a.id); daArea.forEach(en => f.enf.add(en.id)); }
     render(); return;
   }
   if (el.dataset.paletaOpcao) { definirPaleta(el.dataset.paletaOpcao); return; }
@@ -620,7 +732,7 @@ document.addEventListener('click', async e => {
       render(); garantirMes(estado.mesCal); break;
     }
     case 'desenrolar-todas': {
-      const areasVis = areasDoDia(dados.get(estado.data));
+      const areasVis = areasDoDia(dados.get(estado.data), estado.data);
       if (areasVis.every(a => estado.areasAbertas.has(a.id))) areasVis.forEach(a => estado.areasAbertas.delete(a.id));
       else areasVis.forEach(a => estado.areasAbertas.add(a.id));
       render(); break;
@@ -659,11 +771,12 @@ document.addEventListener('click', async e => {
       await confirmar({ titulo: `Histórico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
       break;
     }
+    case 'auditoria': await verAuditoria(); break;
     case 'limpar-fecho':
       await Sync.definirFechoPeriodo(null);
       break;
     case 'areas-todas': AREAS.forEach(a => estado.exp.areas.add(a.id)); ORDEM_ENF.forEach(id => estado.exp.enf.add(id)); render(); break;
-    case 'enf-todas': AREAS.filter(a => estado.exp.areas.has(a.id)).forEach(a => a.todasEnf.forEach(en => estado.exp.enf.add(en.id))); render(); break;
+    case 'enf-todas': ENF_LISTA.filter(en => [...areasDaEnf(en)].some(x => estado.exp.areas.has(x))).forEach(en => estado.exp.enf.add(en.id)); render(); break;
     case 'enf-nenhuma': estado.exp.enf.clear(); render(); break;
     case 'backup-exp': exportarCopia(); break;
     case 'instalar': instalar(); break;
@@ -808,8 +921,10 @@ document.addEventListener('submit', e => {
     if (!nome || !id) { toast('Indique um nome válido para a área'); return; }
     if (AREA_POR_ID[id]) { toast(`Já existe uma área com o código ${id}`); return; }
     if (AREAS.length >= MAX_AREAS_TOTAL) { toast(`Limite máximo de ${MAX_AREAS_TOTAL} áreas atingido`); return; }
-    const novasAreas = [...AREAS.map(a => ({ ...a })), { id, nome, cor, ativa: true, ordem: AREAS.length }];
-    Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+    const desde = lerVigencia(fd.get('desde'));
+    if (desde === undefined) return;
+    const nova = definirInicio({ id, nome, cor, ativa: true, ordem: AREAS.length }, desde);
+    Sync.guardarEstrutura(ENF_LISTA, [...AREAS.map(a => ({ ...a })), nova]);
     return;
   }
   if (form === 'add-enf') {
@@ -821,8 +936,11 @@ document.addEventListener('submit', e => {
     const opcional = fd.get('opcional') === 'on';
     if (!nome || !id) { toast('Indique um nome válido'); return; }
     if (ENF_LISTA.some(x => x.id === id)) { toast(`Já existe uma enfermaria com o código ${id}`); return; }
-    const lista = [...ENF_LISTA.map(x => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
-    Sync.guardarEstrutura(lista);
+    if (ENF_LISTA.length >= MAX_ENF_TOTAL) { toast(`Limite máximo de ${MAX_ENF_TOTAL} enfermarias atingido`); return; }
+    const desde = lerVigencia(fd.get('desde'));
+    if (desde === undefined) return;
+    const nova = definirInicio({ id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }, desde);
+    Sync.guardarEstrutura([...ENF_LISTA.map(x => ({ ...x })), nova]);
     return;
   }
   if (form === 'fecho-periodo') {
@@ -901,6 +1019,8 @@ Object.assign(globalThis, {
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
   estadoEstrutura, aplicarEstrutura, areasAtivas, areasDoDia, areasDoPeriodo,
   enfermariasDoDia, enfermariasDoPeriodo, temValorArea,
+  areasEm, areaEm, situacaoEm, aplicarVigencia, inicioDe, definirInicio, descreverAlteracoes, payloadEstrutura, fundirEstrutura,
+  importarCopia, exportarCopia,
   sanearIdEnf, sanearIdArea, pareceDadosDoente,
   lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
   somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,

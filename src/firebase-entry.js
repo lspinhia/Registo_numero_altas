@@ -7,6 +7,6 @@ export {
 export {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, setDoc, getDocs,
   query, where, writeBatch, runTransaction, onSnapshot, connectFirestoreEmulator, arrayUnion, arrayRemove, deleteField,
-  terminate, clearIndexedDbPersistence,
+  terminate, clearIndexedDbPersistence, serverTimestamp, orderBy, limit,
 } from 'firebase/firestore';
 export { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';

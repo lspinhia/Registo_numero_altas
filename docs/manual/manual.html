@@ -104,7 +104,7 @@
       <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
       <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
     </table>
-    <div class="nota"><p><b>Novidades das versões 2.0 / 2.1.</b> Gestão de <b>Áreas</b> e <b>Enfermarias</b> e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias <b>Dias úteis vs. Fim-de-semana</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
+    <div class="nota"><p><b>Novidades das versões 2.0 a 2.2.</b> Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias <b>Dias úteis vs. Fim-de-semana</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
   </div>
 </section>
 
@@ -292,16 +292,31 @@
         <li><b>Administradores</b>: podem, além disso, gerir as listas e os nomes e importar cópias de segurança.</li>
         <li><b>Nome</b> <span class="novo">NOVO</span>: altera o nome de um utilizador (o nome surge no cabeçalho desse utilizador, nas notificações e no histórico). Um nome vazio passa a mostrar o e-mail. Cada utilizador pode também alterar o próprio nome.</li>
         <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar de ambas as listas). Tem de existir sempre pelo menos um administrador.</li>
-        <li><b>Áreas, enfermarias e fecho</b>: criar, editar, arquivar ou remover áreas sem dados, gerir/mover enfermarias e fechar dias até uma data para não administradores. Estas alterações exigem ligação à rede.</li>
+        <li><b>Áreas, enfermarias e fecho de período</b>: em <b>Definições → Estrutura do Serviço</b> (ver o quadro abaixo). Exigem ligação à rede.</li>
+        <li><b>Histórico da administração</b> <span class="novo">NOVO</span>: quem alterou a estrutura, o fecho, os acessos e os nomes, e quando.</li>
       </ul>
       <div class="nota"><p><b>Importar cópias.</b> No registo partilhado, só administradores podem importar uma cópia de segurança. A importação compara campo a campo e só aplica valores mais recentes do que os atuais; nunca apaga valores que não constem da cópia.</p></div>
     </div>
     <figure><img src="img/acessos.png" alt=""><figcaption>Gestão de acessos, com nome e e-mail (vista de administrador)</figcaption></figure>
   </div>
   <div class="seccao">
+    <h3>Alterar a estrutura do Serviço <span class="novo">NOVO</span></h3>
+    <table>
+      <thead><tr><th>Operação</th><th>Efeito</th></tr></thead>
+      <tbody>
+        <tr><td><b>Mudar de área</b> ou tornar facultativa</td><td>Vale a partir da data indicada; os dias anteriores mantêm os totais por área e a completude. Se deixar a data vazia, corrige todo o histórico.</td></tr>
+        <tr><td><b>Em funcionamento desde</b></td><td>Antes desta data, a enfermaria ou a área não conta para a completude.</td></tr>
+        <tr><td><b>Arquivar</b> / <b>Reativar</b></td><td>A partir da data indicada. Os valores já registados nunca se perdem.</td></tr>
+        <tr><td><b>↑ ↓</b></td><td>Alteram a ordem de apresentação no registo, nos totais e na exportação.</td></tr>
+        <tr><td><b>Remover</b></td><td>Só para áreas e enfermarias acrescentadas e sem valores em nenhum dia.</td></tr>
+        <tr><td><b>Fechar período</b></td><td>Os dias até à data indicada só podem ser alterados por administradores, com confirmação.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="seccao">
     <h2><span class="n">10</span>Aspeto e cópias de segurança</h2>
     <p><b>Tema:</b> o botão com a lua ou o sol, no cabeçalho, alterna entre claro e escuro. Em <b>Definições → Aspeto</b> pode escolher <b>Automático</b> (segue o dispositivo), <b>Claro</b> ou <b>Escuro</b>, e a cor <b>Azul petróleo</b> ou <b>Cinzento</b>.</p>
-    <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos, incluindo as observações. Com o registo partilhado, os dados já estão guardados na nuvem; a cópia serve para arquivo próprio.</p>
+    <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos e observações, as áreas e enfermarias (com as datas de vigência) e o fecho de período; não inclui as contas autorizadas. Ao importar, a app mostra antes o que vai acrescentar à estrutura e avisa se houver valores que não reconhece. Com o registo partilhado, os dados já estão guardados na nuvem; a cópia serve para arquivo próprio.</p>
   </div>
 </section>
 

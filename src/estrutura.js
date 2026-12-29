@@ -1,3 +1,5 @@
+import { somaDias, fmtCurta, lerDataTexto } from './datas.js';
+
 /* ---------- Estrutura do Serviço (configurável em servicos/mi/config/estrutura) ---------- */
 export const INDICADORES = [
   { k: 'alt', nome: 'Altas', curto: 'Altas', enf: 'enf', man: 'man' },
@@ -13,6 +15,7 @@ export const MAX_OBS = 200; // tem de coincidir com MAX_OBS em scripts/gerar-reg
 export const MAX_NOME = 60; // tem de coincidir com MAX_NOME em scripts/gerar-regras.mjs
 export const MAX_ENF_TOTAL = 40;
 export const MAX_AREAS_TOTAL = 16;
+export const MAX_VIGENCIAS = 20;
 
 export const CORES_AREA = [
   { cor: '#0e7490', escuro: '#38bdf8', nome: 'Azul petróleo' },
@@ -86,6 +89,59 @@ export function pareceDadosDoente(txt) {
   return typeof txt === 'string' && /\b\d{8,9}\b/.test(txt);
 }
 
+/* ---------- Vigência ----------
+ * Os campos de cada enfermaria (area, ativa, opcional) e de cada área (ativa) descrevem a situação atual.
+ * «hist» guarda as situações anteriores, por ordem: cada uma vigorou até ao dia «ate» (inclusive).
+ * Sem «hist», a situação atual vale para todas as datas. O nome e a cor não têm vigência. */
+const dataOk = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && lerDataTexto(d) === d;
+const igual = (a, b) => (a.area ?? null) === (b.area ?? null) && a.ativa === b.ativa && !!a.opcional === !!b.opcional;
+const situacao = x => ('area' in x ? { area: x.area, ativa: x.ativa !== false, opcional: x.opcional === true } : { ativa: x.ativa !== false });
+
+function normalizarHist(raw, atual, areaPorId = null) {
+  const porAte = new Map();
+  (Array.isArray(raw) ? raw : []).forEach(h => {
+    if (!h || !dataOk(h.ate)) return;
+    porAte.set(h.ate, 'area' in atual
+      ? { ate: h.ate, area: !h.area || (areaPorId && !areaPorId[h.area]) ? atual.area : h.area, ativa: h.ativa !== false, opcional: h.opcional === true }
+      : { ate: h.ate, ativa: h.ativa !== false });
+  });
+  const lista = [...porAte.values()].sort((a, b) => a.ate.localeCompare(b.ate));
+  // Situações consecutivas iguais fundem-se na mais tardia.
+  return lista.filter((h, i) => !igual(h, i + 1 < lista.length ? lista[i + 1] : atual)).slice(-MAX_VIGENCIAS);
+}
+
+export function situacaoEm(item, data) {
+  const h = data ? (item.hist || []).find(x => data <= x.ate) : null;
+  return situacao(h || item);
+}
+
+const comHist = (item, hist) => { const { hist: _, ...resto } = item; return hist.length ? { ...resto, hist } : resto; };
+
+// Aplica uma nova situação a partir de «de» (inclusive); sem «de», corrige todo o histórico.
+export function aplicarVigencia(item, novo, de = null) {
+  const res = { ...item, ...novo };
+  if (!de) return comHist(res, []);
+  const vespera = somaDias(de, -1);
+  const hist = (item.hist || []).filter(h => h.ate < vespera);
+  hist.push({ ate: vespera, ...situacaoEm(item, vespera) });
+  return comHist(res, normalizarHist(hist, res));
+}
+
+// Primeiro dia em funcionamento (null = desde sempre).
+export const inicioDe = item => (item.hist?.[0]?.ativa === false ? somaDias(item.hist[0].ate, 1) : null);
+export function definirInicio(item, data = null) {
+  let hist = (item.hist || []).slice();
+  if (inicioDe(item)) hist.shift();
+  if (data) {
+    const vespera = somaDias(data, -1);
+    const primeira = situacaoEm({ ...item, hist }, data);
+    hist = [{ ate: vespera, ...primeira, ativa: false }, ...hist.filter(h => h.ate > vespera)];
+  }
+  return comHist(item, normalizarHist(hist, item));
+}
+// Todas as áreas a que a enfermaria pertence ou pertenceu.
+export const areasDaEnf = e => new Set([e.area, ...(e.hist || []).map(h => h.area)]);
+
 function normalizarAreas(lista) {
   const porId = new Map();
   if (Array.isArray(lista)) {
@@ -97,13 +153,8 @@ function normalizarAreas(lista) {
       const cor = typeof raw.cor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.cor)
         ? raw.cor.toLowerCase()
         : CORES_AREA[idx % CORES_AREA.length].cor;
-      porId.set(id, {
-        id,
-        nome,
-        cor,
-        ativa: raw.ativa !== false,
-        ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx,
-      });
+      const area = { id, nome, cor, ativa: raw.ativa !== false, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+      porId.set(id, comHist(area, normalizarHist(raw.hist, area)));
     });
   }
   // Garante que nenhuma das 4 áreas originais desaparece do histórico (no máximo fica arquivada).
@@ -125,14 +176,8 @@ function normalizarEnfermarias(lista, areaPorId) {
       const area = areaPorId[raw.area] ? raw.area : areaPadrao;
       const nome = typeof raw.nome === 'string' ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 32) : '';
       if (!id || !area || !nome) return;
-      porId.set(id, {
-        id,
-        nome,
-        area,
-        ativa: raw.ativa !== false,
-        opcional: raw.opcional === true,
-        ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx,
-      });
+      const enf = { id, nome, area, ativa: raw.ativa !== false, opcional: raw.opcional === true, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+      porId.set(id, comHist(enf, normalizarHist(raw.hist, enf, areaPorId)));
     });
   }
   // Garante que nenhuma das 12 enfermarias originais desaparece do histórico (no máximo fica arquivada).
@@ -147,6 +192,33 @@ function normalizarEnfermarias(lista, areaPorId) {
   });
   return [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_ENF_TOTAL).map((e, i) => ({ ...e, ordem: i }));
 }
+
+// Estrutura em vigor numa data: AREAS com «ativa», «enf» e «todasEnf» desse dia.
+let limitesVigencia = null;
+const cacheVigencia = new Map();
+export function areasEm(data) {
+  limitesVigencia ||= [...new Set([...AREAS, ...ENF_LISTA].flatMap(x => (x.hist || []).map(h => h.ate)))].sort();
+  if (!data || !limitesVigencia.length) return AREAS;
+  const n = limitesVigencia.filter(l => l < data).length;
+  if (n === limitesVigencia.length) return AREAS;
+  if (!cacheVigencia.has(n)) {
+    const lista = AREAS.map(a => ({ ...a, ...situacaoEm({ ativa: a.ativa, hist: a.hist }, data), enf: [], todasEnf: [] }));
+    const porId = Object.fromEntries(lista.map(a => [a.id, a]));
+    ENF_LISTA.forEach(e => {
+      const x = { ...e, ...situacaoEm(e, data) };
+      const a = porId[x.area];
+      if (!a) return;
+      a.todasEnf.push(x);
+      if (x.ativa) a.enf.push([x.id, x.nome]);
+    });
+    cacheVigencia.set(n, { lista, porId });
+  }
+  return cacheVigencia.get(n).lista;
+}
+export const areaEm = (area, data) => {
+  const lista = areasEm(data);
+  return lista === AREAS ? area : (lista.find(a => a.id === area.id) || area);
+};
 
 export function aplicarEstrutura(cfg = null, persistir = false) {
   const temCfg = !!(cfg && typeof cfg === 'object');
@@ -179,6 +251,8 @@ export function aplicarEstrutura(cfg = null, persistir = false) {
 
   Object.keys(ENF).forEach(k => { delete ENF[k]; });
   ORDEM_ENF.length = 0;
+  limitesVigencia = null;
+  cacheVigencia.clear();
   ENF_OPCIONAIS.clear();
   ENF_LISTA.length = 0;
   TODOS_CAMPOS.length = 0;
@@ -202,7 +276,7 @@ export function aplicarEstrutura(cfg = null, persistir = false) {
   if (persistir) {
     try {
       localStorage.setItem('estruturaLocal', JSON.stringify({
-        areas: AREAS.map(({ id, nome, cor, ativa, ordem }) => ({ id, nome, cor, ativa, ordem })),
+        areas: AREAS.map(({ id, nome, cor, ativa, ordem, hist }) => ({ id, nome, cor, ativa, ordem, ...(hist ? { hist } : {}) })),
         enfermarias: ENF_LISTA,
         fechadosAte: estadoEstrutura.fechadosAte,
       }));
@@ -224,16 +298,72 @@ export function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEs
   const areaIds = listaAreas.filter(a => !AREA_BASE_IDS.has(a.id)).map(a => a.id);
   const listaEnf = normalizarEnfermarias(enfermarias, mapaAreas);
   const enfIds = listaEnf.filter(e => !ENF_BASE_IDS.has(e.id)).map(e => e.id);
-  return { areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
+  return { esquema: 2, areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
 }
 
 // Impressão canónica das áreas e enfermarias (sem a data de fecho), para detetar alterações concorrentes.
 export function assinaturaEstrutura(enfermarias, areas) {
   const p = payloadEstrutura(enfermarias || [], null, areas || []);
   return JSON.stringify([
-    p.areas.map(a => [a.id, a.nome, a.cor, a.ativa, a.ordem]),
-    p.enfermarias.map(e => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem]),
+    p.areas.map(a => [a.id, a.nome, a.cor, a.ativa, a.ordem, (a.hist || []).map(h => [h.ate, h.ativa])]),
+    p.enfermarias.map(e => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, (e.hist || []).map(h => [h.ate, h.area, h.ativa, h.opcional])]),
   ]);
+}
+
+// Acrescenta à estrutura atual as áreas e enfermarias que só existem na cópia; o que já existe não é alterado.
+export function fundirEstrutura(copia, areas = AREAS, enfermarias = ENF_LISTA) {
+  const p = payloadEstrutura(copia?.enfermarias || [], null, copia?.areas || []);
+  const novasAreas = p.areas.filter(a => !areas.some(x => x.id === a.id));
+  const novasEnf = p.enfermarias.filter(e => !enfermarias.some(x => x.id === e.id));
+  return {
+    areas: [...areas.map(a => ({ ...a })), ...novasAreas.map((a, i) => ({ ...a, ordem: areas.length + i }))],
+    enfermarias: [...enfermarias.map(e => ({ ...e })), ...novasEnf.map((e, i) => ({ ...e, ordem: enfermarias.length + i }))],
+    novas: [...novasAreas, ...novasEnf].map(x => x.nome),
+    cabe: areas.length + novasAreas.length <= MAX_AREAS_TOTAL && enfermarias.length + novasEnf.length <= MAX_ENF_TOTAL,
+  };
+}
+
+const estadoTxt = x => (x.ativa ? 'ativa' : 'arquivada');
+// Situações anteriores de uma área ou enfermaria, em texto.
+export function textoVigencia(item, nomeArea = id => id) {
+  const ini = inicioDe(item);
+  const hist = (item.hist || []).slice(ini ? 1 : 0);
+  return [
+    ...(ini ? [`desde ${fmtCurta(ini)}`] : []),
+    ...hist.map(h => `até ${fmtCurta(h.ate)}: ${[...('area' in h ? [nomeArea(h.area)] : []), estadoTxt(h), ...(h.opcional ? ['facultativa'] : [])].join(', ')}`),
+  ].join(' · ');
+}
+
+// Diferenças entre duas estruturas, em frases curtas, para o histórico da administração.
+export function descreverAlteracoes(antes, depois) {
+  const p0 = payloadEstrutura(antes?.enfermarias || [], antes?.fechadosAte || null, antes?.areas || []);
+  const p1 = payloadEstrutura(depois.enfermarias || [], depois.fechadosAte || null, depois.areas || []);
+  const nomes = Object.fromEntries([...p0.areas, ...p1.areas].map(a => [a.id, a.nome]));
+  const nomeArea = id => nomes[id] || id;
+  const res = [];
+  const comparar = (tipo, l0, l1) => {
+    const m0 = new Map(l0.map(x => [x.id, x])), m1 = new Map(l1.map(x => [x.id, x]));
+    l1.forEach(x => {
+      const v = m0.get(x.id), rot = `${tipo} ${x.nome} (${x.id})`;
+      const vig = textoVigencia(x, nomeArea);
+      if (!v) { res.push(`${rot}: criada${x.area ? ` na ${nomeArea(x.area)}` : ''}${vig ? `, ${vig}` : ''}`); return; }
+      const d = [];
+      if (v.nome !== x.nome) d.push(`nome «${v.nome}» → «${x.nome}»`);
+      if (v.cor !== x.cor) d.push('cor alterada');
+      if (v.area !== x.area) d.push(`${nomeArea(v.area)} → ${nomeArea(x.area)}`);
+      if (v.ativa !== x.ativa) d.push(x.ativa ? 'reativada' : 'arquivada');
+      if (v.opcional !== x.opcional) d.push(x.opcional ? 'passa a facultativa' : 'passa a obrigatória');
+      if (JSON.stringify(v.hist || []) !== JSON.stringify(x.hist || [])) d.push(`vigência: ${vig || 'desde sempre'}`);
+      if (d.length) res.push(`${rot}: ${d.join('; ')}`);
+    });
+    l0.forEach(x => { if (!m1.has(x.id)) res.push(`${tipo} ${x.nome} (${x.id}): removida`); });
+    const comuns = l => l.map(x => x.id).filter(id => m0.has(id) && m1.has(id)).join();
+    if (comuns(l0) !== comuns(l1)) res.push(`Ordem das ${tipo === 'Área' ? 'áreas' : 'enfermarias'} alterada`);
+  };
+  comparar('Área', p0.areas, p1.areas);
+  comparar('Enfermaria', p0.enfermarias, p1.enfermarias);
+  if (p0.fechadosAte !== p1.fechadosAte) res.push(p1.fechadosAte ? `Período fechado até ${fmtCurta(p1.fechadosAte)}` : 'Período reaberto');
+  return res;
 }
 
 export function temValorEnf(rec, id) {
@@ -244,27 +374,34 @@ export function temValorArea(rec, area) {
   return !!rec && !!area && (
     PROPS_AREA.some(p => Number.isInteger(rec[p]?.[area.id]) && rec[p][area.id] >= 0)
     || (typeof rec.obs?.[area.id] === 'string' && !!rec.obs[area.id].trim())
-    || (area.todasEnf || []).some(e => temValorEnf(rec, e.id))
+    || (areaEm(area, rec.data).todasEnf || []).some(e => temValorEnf(rec, e.id))
   );
 }
 
 export const areasAtivas = () => AREAS.filter(a => a.ativa !== false);
-export const areasDoDia = rec => AREAS.filter(a => a.ativa !== false || temValorArea(rec, a));
-export const areasDoPeriodo = (datas, dadosMap) => AREAS.filter(a => a.ativa !== false || datas.some(d => temValorArea(dadosMap.get(d), a)));
+// Áreas a mostrar num dia, tal como estavam em vigor nessa data.
+export const areasDoDia = (rec, data = rec?.data) => areasEm(data).filter(a => a.ativa !== false || temValorArea(rec, a));
+export const areasDoPeriodo = (datas, dadosMap) => AREAS.filter(a => (datas.length
+  ? datas.some(d => areaEm(a, d).ativa !== false || temValorArea(dadosMap.get(d), a))
+  : a.ativa !== false));
 
-// Enfermarias a mostrar para uma área num dia: todas as ativas + arquivadas que tenham valores nesse dia.
-export function enfermariasDoDia(area, rec) {
-  return area.todasEnf
+// Enfermarias a mostrar para uma área num dia: as ativas nessa data + arquivadas que tenham valores nesse dia.
+export function enfermariasDoDia(area, rec, data = rec?.data) {
+  return areaEm(area, data).todasEnf
     .filter(e => e.ativa || temValorEnf(rec, e.id))
     .map(e => [e.id, e.nome, e]);
 }
 
-// Enfermarias a mostrar/exportar num período: ativas + arquivadas com valores em qualquer dia do período.
+// Enfermarias a mostrar/exportar num período: as que em algum dia pertenceram à área, ativas ou com valores.
 export function enfermariasDoPeriodo(area, datas, dadosMap) {
-  return area.todasEnf
-    .filter(e => e.ativa || datas.some(d => temValorEnf(dadosMap.get(d), e.id)))
-    .map(e => [e.id, e.nome, e]);
+  if (!datas.length) return area.todasEnf.filter(e => e.ativa).map(e => [e.id, e.nome, e]);
+  const visiveis = new Set(datas.flatMap(d => enfermariasDoDia(area, dadosMap.get(d), d).map(([id]) => id)));
+  return ENF_LISTA.filter(e => visiveis.has(e.id)).map(e => [e.id, e.nome, e]);
 }
+
+// Enfermarias contadas num dia: ativas em áreas ativas nessa data + arquivadas com valores.
+export const enfermariasEmVigor = (rec, data = rec?.data) => areasDoDia(rec, data).flatMap(a => enfermariasDoDia(a, rec, data)
+  .filter(([id]) => a.ativa !== false || temValorEnf(rec, id)));
 
 // Inicializa com a estrutura predefinida (substituída pela cópia local / Firestore no arranque).
 aplicarEstrutura(null, false);

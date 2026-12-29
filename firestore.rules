@@ -1,5 +1,5 @@
 rules_version = '2';
-// Registo de Altas - regras v2.1 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.2 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -112,10 +112,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Depois da primeira gravação pela v2.2 (esquema 2, com datas de vigência), as versões anteriores deixam de
+    // poder alterar a estrutura, e cada alteração tem de ser acompanhada da sua entrada em «auditoria».
+    function esquemaOk(n) {
+      let ant = resource == null ? {} : resource.data;
+      return n.get('esquema', 1) == 2
+        ? n.aud is string && n.aud.matches('^[A-Za-z0-9]{20}$') && n.aud != ant.get('aud', '')
+          && !exists(/databases/$(database)/documents/servicos/mi/auditoria/$(n.aud))
+          && getAfter(/databases/$(database)/documents/servicos/mi/auditoria/$(n.aud)).data.tipo == 'estrutura'
+        : !('esquema' in ant) && !('esquema' in n) && !('aud' in n);
+    }
+
     match /servicos/mi/config/estrutura {
       allow get: if autorizado();
       allow create, update: if admin()
-        && request.resource.data.keys().hasOnly(['areas', 'areaIds', 'enfermarias', 'enfIds', 'fechadosAte'])
+        && esquemaOk(request.resource.data)
+        && request.resource.data.keys().hasOnly(['areas', 'areaIds', 'enfermarias', 'enfIds', 'fechadosAte', 'esquema', 'aud'])
         && request.resource.data.get('areas', []) is list
         && request.resource.data.get('areas', []).size() <= 16
         && request.resource.data.get('areaIds', []) is list
@@ -133,6 +145,18 @@ service cloud.firestore {
       allow create, update: if autorizado()
         && diaOk(dia, request.resource.data, resource == null ? {} : resource.data.get('campos', {}));
       allow delete: if false;
+    }
+
+    // Histórico da administração: estrutura, fecho de período, acessos e nomes. Só se acrescenta.
+    match /servicos/mi/auditoria/{id} {
+      allow read: if admin();
+      allow create: if autorizado()
+        && request.resource.data.keys().hasOnly(['quando', 'por', 'tipo', 'txt'])
+        && request.resource.data.quando == request.time
+        && request.resource.data.por == email()
+        && (request.resource.data.tipo == 'nome' || (request.resource.data.tipo in ['estrutura', 'acesso'] && admin()))
+        && request.resource.data.txt is string && request.resource.data.txt.size() > 0 && request.resource.data.txt.size() <= 1500;
+      allow update, delete: if false;
     }
 
     match /servicos/mi/historico/{id} {

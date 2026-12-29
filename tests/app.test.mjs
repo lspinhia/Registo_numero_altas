@@ -29,6 +29,7 @@ const servidor = createServer(async (req, res) => {
   catch { res.writeHead(404); res.end(); }
 }).listen(0, 'localhost');
 await new Promise(r => servidor.once('listening', r));
+const PARTE = process.env.PARTE || ''; // «local» ou «partilha» para correr só uma das partes
 const URL_APP = `http://localhost:${servidor.address().port}/`;
 
 const exe = process.env.CHROME || ['/usr/bin/google-chrome', '/opt/pw-browsers/chromium'].find(existsSync);
@@ -64,7 +65,7 @@ async function descarregar(X, seletor, nome) {
 }
 
 /* ===================== 1. Modo local (sem Firebase) ===================== */
-{
+if (PARTE !== 'partilha') {
   const L = await pagina('local');
   verifica('áreas recolhidas por defeito', await L.p.isHidden('#corpo-A'));
   await L.p.click('[data-desenrolar="A"] .area-botao');
@@ -272,9 +273,9 @@ async function descarregar(X, seletor, nome) {
   verifica('Definições: aspeto, dados, privacidade e sobre', (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3 && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1);
   const manual = await L.p.evaluate(async () => { const r = await fetch('docs/Manual_Registo_Altas.pdf'); const b = new Uint8Array(await r.arrayBuffer()); return r.ok && String.fromCharCode(...b.slice(0, 4)); });
   verifica('manual em PDF disponível na app', manual === '%PDF');
-  // Cópia de segurança (formato 2, com marcas temporais)
+  // Cópia de segurança (formato 3, com marcas temporais e estrutura)
   const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
-  verifica('cópia de segurança no formato 2 com meta', copia.formato === 2 && copia.dias.every(d => d.meta && d.meta.ts));
+  verifica('cópia de segurança no formato 3 com meta e estrutura', copia.formato === 3 && copia.estrutura.enfermarias.length === 12 && copia.dias.every(d => d.meta && d.meta.ts));
   verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
   const rodape = await L.p.evaluate(() => [document.querySelector('footer.copyright').textContent, VERSAO, DATA_VERSAO]);
   verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · desenvolvido com Claude Code`, rodape[0]);
@@ -287,7 +288,9 @@ async function descarregar(X, seletor, nome) {
 /* ===================== 2. Registo partilhado (emuladores) ===================== */
 const PROJ = 'demo-altas';
 const emuladores = await fetch(`http://127.0.0.1:8080/`).then(() => true).catch(() => false);
-if (!emuladores) {
+if (PARTE === 'local') {
+  console.log('\nPARTE=local: parte partilhada não executada.');
+} else if (!emuladores) {
   console.log('\nEmuladores do Firebase não encontrados (127.0.0.1:8080): parte partilhada não executada.');
 } else {
   await fetch(`http://127.0.0.1:9099/emulator/v1/projects/${PROJ}/accounts`, { method: 'DELETE' });
@@ -475,6 +478,50 @@ if (!emuladores) {
     return [r, !!ENF.CONT2, ENF['3B'].nome, document.getElementById('toast').textContent];
   });
   verifica('estrutura desatualizada não se sobrepõe à do servidor', confl[0] === false && confl[1] && confl[2] === 'Med. 3-B' && /Outro administrador/.test(confl[3]), confl.join(' | '));
+  // Vigência, ordenação, remoção, histórico da administração e cópia completa (v2.2)
+  await A.p.evaluate(() => Sync.definirFechoPeriodo(null)); await espera(800);
+  const ontem = await A.p.evaluate(() => { const d = somaDias(hojeIso(), -1); editar(d, r => { r.enf['1D'] = 4; }); return d; }); await espera(1500);
+  const totais = X => X.p.evaluate(d => [totalArea(dados.get(d), AREA_POR_ID.A), totalArea(dados.get(d), AREA_POR_ID.C), dados.get(d).enf['1D']].join(), ontem);
+  const antesMover = await totais(A);
+  await A.p.click('[data-tab="definicoes"]');
+  await A.p.click('[data-enf-editar="1D"]'); await esperarDialogo(A);
+  await A.p.selectOption('#enfAreaNovo', 'A'); await responder(A, true); await espera(2000);
+  verifica('mover enfermaria a partir de hoje mantém os totais de ontem (nos dois dispositivos)', (await totais(A)) === antesMover && (await totais(B)) === antesMover && (await B.p.evaluate(() => ENF['1D'].area.id)) === 'A', antesMover);
+  verifica('a lista mostra a situação anterior', /até .*Área C, ativa/.test(await A.p.textContent('.est-area:has([data-enf-editar="1D"])')));
+  await A.p.click('[data-enf-editar="1D"]'); await esperarDialogo(A);
+  await A.p.selectOption('#enfAreaNovo', 'C'); await A.p.fill('#enfDesde', ''); await responder(A, true); await espera(2000);
+  verifica('sem data, a correção abrange todo o histórico', (await A.p.evaluate(() => !ENF_LISTA.find(e => e.id === '1D').hist)) && (await totais(A)) === antesMover);
+  await A.p.click('[data-mover="enf"][data-id="3C"][data-dir="-1"]'); await espera(1500);
+  verifica('ordenar enfermarias', (await B.p.evaluate(() => ORDEM_ENF.slice(0, 2).join())) === '3C,3B');
+  await A.p.click('[data-mover="enf"][data-id="3C"][data-dir="1"]'); await espera(1500);
+  await A.p.click('[data-enf-remover="CONT2"]'); await esperarDialogo(A); await responder(A, true); await espera(1500);
+  verifica('remover enfermaria sem valores', (await A.p.evaluate(() => !ENF.CONT2)) && (await B.p.evaluate(() => !ENF.CONT2)));
+  await A.p.fill('[data-form="add-enf"] input[name="nome"]', 'Cont 3'); await A.p.click('[data-form="add-enf"] button[type="submit"]'); await espera(1500);
+  verifica('enfermaria nova só conta a partir de hoje', await A.p.evaluate(d => !areasEm(d).some(a => a.enf.some(([id]) => id === 'CONT3')) && areasEm(hojeIso()).some(a => a.enf.some(([id]) => id === 'CONT3')), ontem));
+  await B.p.evaluate(() => { editar(hojeIso(), r => { r.enf.CONT3 = 2; }); }); await espera(2500);
+  verifica('enfermaria com valores não se pode remover', (await A.p.locator('[data-enf-remover="CONT3"]').count()) === 0 && (await A.p.evaluate(() => Sync.temValoresRemotos(['enf_CONT3']))) === true);
+  await A.p.click('[data-acao="auditoria"]'); await esperarDialogo(A);
+  const aud = (await dialogo(A)) || '';
+  verifica('histórico da administração regista estrutura e acessos', /Cont 3 \(CONT3\): criada/.test(aud) && /CONT2\): removida/.test(aud) && /Área C → Área A/.test(aud) && /admin2@exemplo\.pt/.test(aud), aud.slice(0, 120));
+  await A.p.screenshot({ path: join(SAIDA, 'auditoria.png') });
+  await responder(A, true);
+  const copia22 = JSON.parse(await readFile(await descarregar(A, '[data-acao="backup-exp"]', 'copia22.json'), 'utf8'));
+  verifica('cópia de segurança inclui a estrutura', copia22.formato === 3 && copia22.estrutura.enfermarias.some(e => e.id === 'CONT3' && e.hist?.length === 1) && copia22.estrutura.areas.some(a => a.id === 'E'));
+  const G = await pagina('restauro');
+  await G.p.click('[data-tab="definicoes"]');
+  await G.p.setInputFiles('[data-ficheiro="backup"]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia22)) });
+  await esperarDialogo(G); const dEst = await dialogo(G); await responder(G, true);
+  await esperarDialogo(G); await responder(G, true); await espera(800);
+  verifica('importar numa instalação nova repõe estrutura e valores personalizados', /Cont 3/.test(dEst) && (await G.p.evaluate(() => [dados.get(hojeIso())?.enf.CONT3, inicioDe(ENF_LISTA.find(e => e.id === 'CONT3')) === hojeIso()].join())) === '2,true', dEst);
+  await G.ctx.close();
+  const H = await pagina('restauro-antigo');
+  await H.p.click('[data-tab="definicoes"]');
+  const { estrutura: _, ...antiga } = copia22;
+  await H.p.setInputFiles('[data-ficheiro="backup"]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(antiga)) });
+  await esperarDialogo(H); const dAnt = await dialogo(H); await responder(H, false);
+  verifica('cópia sem estrutura: avisa dos valores não reconhecidos', /não será importado|não serão importados/.test(dAnt) && /CONT3/.test(dAnt), dAnt);
+  await H.ctx.close();
+  await A.p.screenshot({ path: join(SAIDA, 'estrutura.png'), fullPage: true });
   // Edição sem rede num dia entretanto fechado (v2.1.1)
   await B.ctx.setOffline(true); await espera(300);
   const diaF = await B.p.evaluate(() => { const d = somaDias(hojeIso(), -3); editar(d, r => { r.enf['3C'] = 5; }); return d; });

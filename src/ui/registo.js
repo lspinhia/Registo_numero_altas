@@ -1,5 +1,5 @@
 import {
-  AREAS, AREA_POR_ID, ORDEM_ENF, estiloCorArea, areasAtivas, areasDoDia,
+  AREAS, AREA_POR_ID, estiloCorArea, areasDoDia, areaEm, enfermariasEmVigor,
   enfermariasDoDia, pareceDadosDoente, INDICADORES, MAX_OBS,
 } from '../estrutura.js';
 import {
@@ -112,7 +112,7 @@ function campoSimples(campo, valor, rotulo, disabled = false) {
 export function cartaoArea(a, rec, somenteLeitura = false) {
   const aberto = temManual(rec, a) || estado.manualAberto.has(a.id);
   const desenrolada = estado.areasAbertas.has(a.id);
-  const listaEnf = enfermariasDoDia(a, rec);
+  const listaEnf = enfermariasDoDia(a, rec, estado.data);
   const dis = somenteLeitura ? 'disabled' : '';
   const obsVal = obsArea(rec, a) ?? '';
   const linha = (rot, pEnf, pRet, pFda, id, rotAria, arq = false) => `<div class="linha3${arq ? ' linha-arq' : ''}">
@@ -149,7 +149,7 @@ export function cartaoArea(a, rec, somenteLeitura = false) {
 
 export function vistaRegisto() {
   const rec = dados.get(estado.data);
-  const areasVis = areasDoDia(rec);
+  const areasVis = areasDoDia(rec, estado.data);
   const fechado = diaFechado(estado.data);
   const bloqueado = fechado && Sync.ativo && !Sync.admin;
   const bannerFechado = fechado
@@ -189,7 +189,7 @@ export function atualizarResumo() {
     elA.hidden = !div.length;
     elA.textContent = div.map(i => divergeReal(rec, a, i.k)
       ? `⚠ ${i.nome}: o total manual (${manualArea(rec, a, i.k)}) difere da soma das enfermarias (${somaArea(rec, a, i.k)}).`
-      : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias está incompleta (${enfComValor(rec, a, i.k)}/${a.enf.length}).`).join(' ') + (div.length ? ' Prevalece o total manual.' : '');
+      : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias está incompleta (${enfComValor(rec, a, i.k)}/${areaEm(a, estado.data).enf.length}).`).join(' ') + (div.length ? ' Prevalece o total manual.' : '');
     elA.classList.toggle('suave', !div.some(i => divergeReal(rec, a, i.k)));
     q(`[data-aviso-mini="${a.id}"]`).hidden = !INDICADORES.some(i => divergeReal(rec, a, i.k));
     const obsTxt = obsArea(rec, a);
@@ -206,7 +206,7 @@ export function atualizarResumo() {
   const temObs = AREAS.some(a => obsArea(rec, a));
   q('#resumoSub').textContent = er.cls === 'vazio'
     ? (temObs ? 'Ainda sem registo (apenas observações)' : 'Ainda sem registo')
-    : `${er.completo ? 'Registo completo' : `Registo incompleto: ${er.n} de ${areasAtivas().length} áreas completas`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
+    : `${er.completo ? 'Registo completo' : `Registo incompleto: ${er.n} de ${er.N} áreas completas`} · ${enfRegistadas(rec)} de ${enfermariasEmVigor(rec, estado.data).length} enfermarias`;
   const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
     const arfa = textoArFa(rec);

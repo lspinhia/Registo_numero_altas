@@ -466,6 +466,11 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .lista-enf { list-style: none; margin: 0; padding: 0; }
 .enf-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--linha); font-size: .9rem; }
 .enf-item.enf-arq { opacity: .7; }
+.enf-item .ua-acoes { flex-wrap: wrap; justify-content: flex-end; }
+.vigencia { display: block; color: var(--suave); font-size: .78rem; line-height: 1.35; margin-top: 2px; }
+.btn-mover { padding: 4px 8px; font-size: 1rem; line-height: 1; }
+.btn-mover:disabled { opacity: .3; }
+.modal table.hist-adm td:nth-child(2) { overflow-wrap: anywhere; }
 .form-enf { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--linha); }
 .form-enf input[type="text"], .form-enf select, dialog.modal select { height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); width: 100%; }
 .est-subtit { font-size: .82rem; font-weight: 700; color: var(--suave); text-transform: uppercase; letter-spacing: .5px; margin: 4px 0 6px; }

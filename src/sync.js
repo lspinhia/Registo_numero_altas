@@ -1,6 +1,6 @@
 import { hojeIso, somaDias, iso, lerDataTexto, fmtCurta } from './datas.js';
 import {
-  AREAS, aplicarEstrutura, payloadEstrutura, assinaturaEstrutura, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
+  AREAS, aplicarEstrutura, payloadEstrutura, assinaturaEstrutura, descreverAlteracoes, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
 } from './estrutura.js';
 import {
   campoValido, valorValido, rotuloCampo, valorCampo, definirValorCampo, novoRec,
@@ -116,6 +116,7 @@ export const Sync = {
   refConfig() { return this.fb.doc(this.db, 'servicos', SERVICO, 'config', 'acesso'); },
   refEstrutura() { return this.fb.doc(this.db, 'servicos', SERVICO, 'config', 'estrutura'); },
   refDia(data) { return this.fb.doc(this.db, 'servicos', SERVICO, 'dias', data); },
+  colAuditoria() { return this.fb.collection(this.db, 'servicos', SERVICO, 'auditoria'); },
   colDias() { return this.fb.collection(this.db, 'servicos', SERVICO, 'dias'); },
 
   verificarAcesso() {
@@ -147,6 +148,9 @@ export const Sync = {
 
   ligarEstrutura() {
     this.desligarEstrutura();
+    // Os dias só se leem depois da estrutura: sem ela, os valores das enfermarias personalizadas seriam ignorados.
+    let pronta;
+    this._estruturaPronta = Promise.race([new Promise(r => { pronta = r; }), new Promise(r => setTimeout(r, 5000))]);
     this.cancelarEstrutura = this.fb.onSnapshot(this.refEstrutura(), { includeMetadataChanges: true }, snap => {
       if (snap.metadata.hasPendingWrites) return;
       if (snap.exists()) {
@@ -160,8 +164,10 @@ export const Sync = {
         aplicarEstrutura(null, false);
         try { localStorage.removeItem('estruturaLocal'); } catch { /* ignora */ }
       }
+      if (!snap.metadata.fromCache || !navigator.onLine) pronta();
       hooks.renderRemoto();
     }, e => {
+      pronta();
       if (e.code !== 'permission-denied') console.warn('Estrutura não obtida', e);
     });
   },
@@ -177,6 +183,7 @@ export const Sync = {
     const antesAreas = new Set(AREAS.map(a => a.id));
     const antes = new Set(ORDEM_ENF);
     let conflito = false, payload;
+    const F = this.fb;
     try {
       await this.fb.runTransaction(this.db, async tx => {
         const snap = await tx.get(this.refEstrutura());
@@ -184,7 +191,12 @@ export const Sync = {
         payload = construir(servidor);
         conflito = !payload;
         if (conflito) { payload = servidor; return; }
+        const txt = descreverAlteracoes(servidor, payload);
+        if (!txt.length) return;
+        const ref = F.doc(this.colAuditoria());
+        payload.aud = ref.id; // as regras exigem que cada alteração tenha a sua entrada no histórico
         tx.set(this.refEstrutura(), payload);
+        tx.set(ref, this.entradaAuditoria('estrutura', txt.join('\n')));
       });
     } catch (e) { this.falha(e); return false; }
     aplicarEstrutura(payload, true);
@@ -208,10 +220,38 @@ export const Sync = {
       data ? `Período fechado até ${fmtCurta(data)}` : 'Período reaberto');
   },
 
+  /* ---------- Histórico da administração ---------- */
+  entradaAuditoria(tipo, txt) {
+    return { quando: this.fb.serverTimestamp(), por: this.email, tipo, txt: txt.length > 1500 ? `${txt.slice(0, 1499)}…` : txt };
+  },
+  async gravarAcesso(corpo, tipo, txt) {
+    const lote = this.fb.writeBatch(this.db);
+    lote.set(this.refConfig(), corpo, { merge: true });
+    lote.set(this.fb.doc(this.colAuditoria()), this.entradaAuditoria(tipo, txt));
+    await lote.commit();
+  },
+  async auditoria(max = 200) {
+    const F = this.fb;
+    const snap = await F.getDocs(F.query(this.colAuditoria(), F.orderBy('quando', 'desc'), F.limit(max)));
+    if (snap.metadata.fromCache && !navigator.onLine) throw new Error('sem rede');
+    return snap.docs.map(d => { const x = d.data(); return { ts: x.quando?.toMillis?.() || 0, por: x.por, tipo: x.tipo, txt: x.txt }; });
+  },
+
+  // Há algum valor nestes campos, em qualquer data do registo partilhado? (null = não foi possível saber)
+  async temValoresRemotos(campos) {
+    if (!navigator.onLine) return null;
+    try {
+      const snap = await this.fb.getDocs(this.colDias());
+      if (snap.metadata.fromCache) return null;
+      return snap.docs.some(d => campos.some(c => { const v = d.data().campos?.[c]?.v; return v !== null && v !== undefined; }));
+    } catch (e) { console.warn(e); return null; }
+  },
+
   async tornarAdmin() {
     try {
       await this.fb.setDoc(this.refConfig(), { admins: [this.email], emails: [] });
       toast('Ficou como administrador do acesso');
+      this.fb.setDoc(this.fb.doc(this.colAuditoria()), this.entradaAuditoria('acesso', `Acesso configurado; administrador: ${this.email}`)).catch(e => console.warn(e));
     } catch (e) { this.falha(e); }
   },
 
@@ -228,7 +268,8 @@ export const Sync = {
     const outra = lista === 'admins' ? 'emails' : 'admins';
     if (!adicionar && !(this.config?.[outra] || []).map(x => String(x).toLowerCase()).includes(email) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
     try {
-      await F.setDoc(this.refConfig(), corpo, { merge: true });
+      const papel = lista === 'admins' ? 'administrador' : 'utilizador';
+      await this.gravarAcesso(corpo, 'acesso', adicionar ? `Acesso de ${papel} concedido a ${email}${nome ? ` (${nome})` : ''}` : `Acesso de ${papel} retirado a ${email}`);
       toast(adicionar ? 'Acesso concedido' : 'Acesso retirado');
     } catch (e) { this.falha(e); }
   },
@@ -237,7 +278,8 @@ export const Sync = {
     const F = this.fb;
     nome = limparNome(nome);
     try {
-      await F.setDoc(this.refConfig(), { nomes: { [email]: nome ?? F.deleteField() } }, { merge: true });
+      const antes = limparNome(this.nomes[email]);
+      await this.gravarAcesso({ nomes: { [email]: nome ?? F.deleteField() } }, 'nome', `Nome de ${email}: ${antes ? `«${antes}»` : 'sem nome'} → ${nome ? `«${nome}»` : 'sem nome'}`);
       toast(nome ? 'Nome guardado' : 'Nome removido');
     } catch (e) { this.falha(e); }
   },
@@ -247,6 +289,9 @@ export const Sync = {
     this.pararDias();
     this.estado = 'a-ligar';
     this.primeiraSincronizacao = true;
+    const geracao = this._geracao;
+    await this._estruturaPronta;
+    if (this._geracao !== geracao || !this.ativo) return;
     const chaveTotal = this.chaveSincTotal();
     if (localStorage.getItem('sincTotal') === '1' && !localStorage.getItem(chaveTotal)) {
       localStorage.setItem(chaveTotal, '1');
@@ -663,7 +708,7 @@ export const Sync = {
       'auth/operation-not-allowed': 'O início de sessão com Google não está ativado no projeto Firebase.',
       'auth/too-many-requests': 'Demasiadas tentativas. Tente mais tarde.',
       'unavailable': 'Sem ligação ao servidor. Tente de novo quando houver rede.',
-      'permission-denied': 'Acesso recusado pelas regras de segurança do Firestore.',
+      'permission-denied': `Acesso recusado pelas regras de segurança do Firestore.${this.admin ? ' Confirme na consola do Firebase que estão publicadas as regras da versão 2.2.' : ''}`,
     };
     this.erro = msgs[e && e.code] || `Erro de sincronização${e && e.code ? ` (${e.code})` : ''}.`;
     if (e && e.code === 'permission-denied') this.estado = 'erro';
