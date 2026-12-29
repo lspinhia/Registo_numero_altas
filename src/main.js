@@ -6,7 +6,7 @@ import {
   enfermariasDoDia, enfermariasDoPeriodo, sanearIdEnf, pareceDadosDoente,
 } from './estrutura.js';
 import {
-  deIso, iso, hojeIso, somaDias, fmtCurta, fmtLonga, inicioSemana, semanaIso,
+  pad, deIso, iso, hojeIso, somaDias, fmtCurta, fmtLonga, inicioSemana, semanaIso,
   ultimoDiaMes, lerDataTexto, periodoValido,
 } from './datas.js';
 import {

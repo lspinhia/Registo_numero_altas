@@ -153,8 +153,8 @@
   var DIAS_ABREV = ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "s\xE1b."];
   var INICIAIS = ["S", "T", "Q", "Q", "S", "S", "D"];
   var MAX_DIAS_PERIODO = 5 * 366;
-  var pad2 = (n) => String(n).padStart(2, "0");
-  var iso = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  var pad = (n) => String(n).padStart(2, "0");
+  var iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   var deIso = (s) => {
     const [y, m, d] = s.split("-").map(Number);
     return new Date(y, m - 1, d);
@@ -2183,7 +2183,7 @@
     let cel = INICIAIS.map((l) => `<div class="cal-sem" aria-hidden="true">${l}</div>`).join("");
     for (let i = 0; i < offset; i++) cel += "<div></div>";
     for (let d = 1; d <= n; d++) {
-      const s = `${ano}-${pad2(mes + 1)}-${pad2(d)}`;
+      const s = `${ano}-${pad(mes + 1)}-${pad(d)}`;
       const rec = dados.get(s);
       const t = totalServico(rec);
       const er = estadoRegisto(rec);
@@ -2318,7 +2318,7 @@
       const nDiasMes = ultimoDiaMes(ano, mes);
       let totalMes = 0, diasReg = 0, diasInc = 0;
       for (let d = 1; d <= nDiasMes; d++) {
-        const rDia = dados.get(`${ano}-${pad2(mes + 1)}-${pad2(d)}`);
+        const rDia = dados.get(`${ano}-${pad(mes + 1)}-${pad(d)}`);
         const eDia = estadoRegisto(rDia);
         if (eDia.cls !== "vazio") diasReg++;
         if (eDia.cls === "parcial") diasInc++;
@@ -2533,9 +2533,9 @@
   }
   function vistaTotaisMes() {
     const { ano, mes } = estado.mesCal;
-    const dias = Array.from({ length: ultimoDiaMes(ano, mes) }, (_, i) => `${ano}-${pad2(mes + 1)}-${pad2(i + 1)}`);
+    const dias = Array.from({ length: ultimoDiaMes(ano, mes) }, (_, i) => `${ano}-${pad(mes + 1)}-${pad(i + 1)}`);
     const dAnt = new Date(ano, mes - 1, 1);
-    const diasAnt = Array.from({ length: ultimoDiaMes(dAnt.getFullYear(), dAnt.getMonth()) }, (_, i) => `${dAnt.getFullYear()}-${pad2(dAnt.getMonth() + 1)}-${pad2(i + 1)}`);
+    const diasAnt = Array.from({ length: ultimoDiaMes(dAnt.getFullYear(), dAnt.getMonth()) }, (_, i) => `${dAnt.getFullYear()}-${pad(dAnt.getMonth() + 1)}-${pad(i + 1)}`);
     return vistaTotaisPeriodo(
       dias,
       (sub) => `<div class="cal-cab cartao" style="margin-bottom:12px">
@@ -2569,7 +2569,7 @@
     const somaA = Object.fromEntries(AREAS.map((a) => [a.id, 0]));
     for (let m = 0; m < 12; m++) {
       const n = ultimoDiaMes(ano, m);
-      const diasMes = Array.from({ length: n }, (_, i) => `${ano}-${pad2(m + 1)}-${pad2(i + 1)}`);
+      const diasMes = Array.from({ length: n }, (_, i) => `${ano}-${pad(m + 1)}-${pad(i + 1)}`);
       diasAno.push(...diasMes);
       const st = estatisticasPeriodo(diasMes, dados);
       pontosMes.push({ rotulo: MESES[m].slice(0, 3), tip: `${MESES[m]} de ${ano}`, v: st.nAlt ? st.totalAlt : null });
@@ -2590,7 +2590,7 @@
           }
         });
       }
-      linhasMes.push(`<tr data-mes="${ano}-${pad2(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${AREAS.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
+      linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${AREAS.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
     }
     const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
@@ -2652,7 +2652,7 @@
       ["Ontem", somaDias(hoje, -1), somaDias(hoje, -1)],
       ["Esta semana", seg, hoje],
       ["Semana anterior", somaDias(seg, -7), somaDias(seg, -1)],
-      ["Este m\xEAs", `${y}-${pad2(m + 1)}-01`, hoje],
+      ["Este m\xEAs", `${y}-${pad(m + 1)}-01`, hoje],
       ["M\xEAs anterior", iso(pm), iso(new Date(y, m, 0))],
       ["\xDAltimos 30 dias", somaDias(hoje, -29), hoje],
       ["Este ano", `${y}-01-01`, hoje],
