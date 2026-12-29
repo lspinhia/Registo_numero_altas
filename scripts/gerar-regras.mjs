@@ -125,8 +125,8 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Depois da primeira gravação pela v2.2 (esquema 2, com datas de vigência), as versões anteriores deixam de
-    // poder alterar a estrutura, e cada alteração tem de ser acompanhada da sua entrada em «auditoria».
+    // Depois da primeira gravacao pela v2.2 (esquema 2, com datas de vigencia), as versoes anteriores deixam de
+    // poder alterar a estrutura, e cada alteracao tem de ser acompanhada da sua entrada em 'auditoria'.
     function esquemaOk(n) {
       let ant = resource == null ? {} : resource.data;
       return n.get('esquema', 1) == 2
@@ -160,7 +160,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Histórico da administração: estrutura, fecho de período, acessos e nomes. Só se acrescenta.
+    // Historico da administracao: estrutura, fecho de periodo, acessos e nomes. So se acrescenta.
     match /servicos/mi/auditoria/{id} {
       allow read: if admin();
       allow create: if autorizado()
@@ -180,5 +180,7 @@ service cloud.firestore {
   }
 }
 `;
+// A consola do Firebase já recusou regras com caracteres acentuados («unknown error»).
+if (/[^\x00-\x7F]/.test(regras)) throw new Error('As regras só podem conter caracteres ASCII');
 writeFileSync(new URL('../firestore.rules', import.meta.url), regras);
 console.log(`firestore.rules gerado (${CAMPOS.length} campos).`);
