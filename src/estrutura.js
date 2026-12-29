@@ -2,9 +2,9 @@ import { somaDias, fmtCurta, lerDataTexto } from './datas.js';
 
 /* ---------- Estrutura do Serviço (configurável em servicos/mi/config/estrutura) ---------- */
 export const INDICADORES = [
-  { k: 'alt', nome: 'Altas', curto: 'Altas', enf: 'enf', man: 'man' },
-  { k: 'ret', nome: 'Altas retidas', curto: 'Retidas', enf: 'ret', man: 'mret' },
-  { k: 'fda', nome: 'Fora de área', curto: 'Fora de área', enf: 'fda', man: 'mfda' },
+  { k: 'alt', nome: 'Altas', curto: 'Altas', enf: 'enf', man: 'man', def: 'Número de altas do dia.' },
+  { k: 'ret', nome: 'Altas retidas', curto: 'Retidas', enf: 'ret', man: 'mret', def: 'Doentes que já poderiam estar fora do hospital, por alta ou por transferência para outra tipologia assistencial.' },
+  { k: 'fda', nome: 'Fora de área', curto: 'Fora de área', enf: 'fda', man: 'mfda', def: 'Doentes com residência fora da área de influência do hospital.' },
 ];
 export const IND = Object.fromEntries(INDICADORES.map(i => [i.k, i]));
 export const PROPS_ENF = INDICADORES.map(i => i.enf);
@@ -16,6 +16,7 @@ export const MAX_NOME = 60; // tem de coincidir com MAX_NOME em scripts/gerar-re
 export const MAX_ENF_TOTAL = 40;
 export const MAX_AREAS_TOTAL = 16;
 export const MAX_VIGENCIAS = 20;
+export const MAX_LOTACAO = 200;
 
 export const CORES_AREA = [
   { cor: '#0e7490', escuro: '#38bdf8', nome: 'Azul petróleo' },
@@ -177,6 +178,7 @@ function normalizarEnfermarias(lista, areaPorId) {
       const nome = typeof raw.nome === 'string' ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 32) : '';
       if (!id || !area || !nome) return;
       const enf = { id, nome, area, ativa: raw.ativa !== false, opcional: raw.opcional === true, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+      if (Number.isInteger(raw.lotacao) && raw.lotacao > 0 && raw.lotacao <= MAX_LOTACAO) enf.lotacao = raw.lotacao;
       porId.set(id, comHist(enf, normalizarHist(raw.hist, enf, areaPorId)));
     });
   }
@@ -306,7 +308,7 @@ export function assinaturaEstrutura(enfermarias, areas) {
   const p = payloadEstrutura(enfermarias || [], null, areas || []);
   return JSON.stringify([
     p.areas.map(a => [a.id, a.nome, a.cor, a.ativa, a.ordem, (a.hist || []).map(h => [h.ate, h.ativa])]),
-    p.enfermarias.map(e => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, (e.hist || []).map(h => [h.ate, h.area, h.ativa, h.opcional])]),
+    p.enfermarias.map(e => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, e.lotacao || 0, (e.hist || []).map(h => [h.ate, h.area, h.ativa, h.opcional])]),
   ]);
 }
 
@@ -353,6 +355,7 @@ export function descreverAlteracoes(antes, depois) {
       if (v.area !== x.area) d.push(`${nomeArea(v.area)} → ${nomeArea(x.area)}`);
       if (v.ativa !== x.ativa) d.push(x.ativa ? 'reativada' : 'arquivada');
       if (v.opcional !== x.opcional) d.push(x.opcional ? 'passa a facultativa' : 'passa a obrigatória');
+      if ((v.lotacao || 0) !== (x.lotacao || 0)) d.push(`lotação ${v.lotacao || 'não indicada'} → ${x.lotacao || 'não indicada'}`);
       if (JSON.stringify(v.hist || []) !== JSON.stringify(x.hist || [])) d.push(`vigência: ${vig || 'desde sempre'}`);
       if (d.length) res.push(`${rot}: ${d.join('; ')}`);
     });

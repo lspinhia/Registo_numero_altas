@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.2.0";
+  var VERSAO = "2.3.0";
   var DATA_VERSAO = "2026-12-29";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -80,6 +80,37 @@
     if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) return null;
     return iso(dt);
   }
+  function pascoa(ano) {
+    const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+    const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+    const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const n = h + l - 7 * m + 114;
+    return `${ano}-${pad(Math.floor(n / 31))}-${pad(n % 31 + 1)}`;
+  }
+  var FERIADOS_FIXOS = {
+    "01-01": "Ano Novo",
+    "04-25": "Dia da Liberdade",
+    "05-01": "Dia do Trabalhador",
+    "06-10": "Dia de Portugal",
+    "06-13": "Santo Ant\xF3nio (feriado municipal de Lisboa)",
+    "08-15": "Assun\xE7\xE3o de Nossa Senhora",
+    "10-05": "Implanta\xE7\xE3o da Rep\xFAblica",
+    "11-01": "Todos os Santos",
+    "12-01": "Restaura\xE7\xE3o da Independ\xEAncia",
+    "12-08": "Imaculada Concei\xE7\xE3o",
+    "12-25": "Natal"
+  };
+  var cacheFeriados = /* @__PURE__ */ new Map();
+  function feriado(s) {
+    const ano = Number(s.slice(0, 4));
+    if (!cacheFeriados.has(ano)) {
+      const p = pascoa(ano);
+      cacheFeriados.set(ano, { [somaDias(p, -2)]: "Sexta-feira Santa", [p]: "P\xE1scoa", [somaDias(p, 60)]: "Corpo de Deus" });
+    }
+    return FERIADOS_FIXOS[s.slice(5)] || cacheFeriados.get(ano)[s] || null;
+  }
+  var ehFimSemana = (s) => [0, 6].includes(deIso(s).getDay());
   function rotuloRelativo(s) {
     const h = hojeIso();
     if (s === h) return "Hoje";
@@ -91,9 +122,9 @@
 
   // src/estrutura.js
   var INDICADORES = [
-    { k: "alt", nome: "Altas", curto: "Altas", enf: "enf", man: "man" },
-    { k: "ret", nome: "Altas retidas", curto: "Retidas", enf: "ret", man: "mret" },
-    { k: "fda", nome: "Fora de \xE1rea", curto: "Fora de \xE1rea", enf: "fda", man: "mfda" }
+    { k: "alt", nome: "Altas", curto: "Altas", enf: "enf", man: "man", def: "N\xFAmero de altas do dia." },
+    { k: "ret", nome: "Altas retidas", curto: "Retidas", enf: "ret", man: "mret", def: "Doentes que j\xE1 poderiam estar fora do hospital, por alta ou por transfer\xEAncia para outra tipologia assistencial." },
+    { k: "fda", nome: "Fora de \xE1rea", curto: "Fora de \xE1rea", enf: "fda", man: "mfda", def: "Doentes com resid\xEAncia fora da \xE1rea de influ\xEAncia do hospital." }
   ];
   var IND = Object.fromEntries(INDICADORES.map((i) => [i.k, i]));
   var PROPS_ENF = INDICADORES.map((i) => i.enf);
@@ -105,6 +136,7 @@
   var MAX_ENF_TOTAL = 40;
   var MAX_AREAS_TOTAL = 16;
   var MAX_VIGENCIAS = 20;
+  var MAX_LOTACAO = 200;
   var CORES_AREA = [
     { cor: "#0e7490", escuro: "#38bdf8", nome: "Azul petr\xF3leo" },
     { cor: "#4f46e5", escuro: "#a5b4fc", nome: "\xCDndigo" },
@@ -229,6 +261,7 @@
         const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
         if (!id || !area || !nome) return;
         const enf = { id, nome, area, ativa: raw.ativa !== false, opcional: raw.opcional === true, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+        if (Number.isInteger(raw.lotacao) && raw.lotacao > 0 && raw.lotacao <= MAX_LOTACAO) enf.lotacao = raw.lotacao;
         porId.set(id, comHist(enf, normalizarHist(raw.hist, enf, areaPorId)));
       });
     }
@@ -342,7 +375,7 @@
     const p = payloadEstrutura(enfermarias || [], null, areas || []);
     return JSON.stringify([
       p.areas.map((a) => [a.id, a.nome, a.cor, a.ativa, a.ordem, (a.hist || []).map((h) => [h.ate, h.ativa])]),
-      p.enfermarias.map((e) => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, (e.hist || []).map((h) => [h.ate, h.area, h.ativa, h.opcional])])
+      p.enfermarias.map((e) => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, e.lotacao || 0, (e.hist || []).map((h) => [h.ate, h.area, h.ativa, h.opcional])])
     ]);
   }
   function fundirEstrutura(copia, areas = AREAS, enfermarias = ENF_LISTA) {
@@ -386,6 +419,7 @@
         if (v.area !== x.area) d.push(`${nomeArea(v.area)} \u2192 ${nomeArea(x.area)}`);
         if (v.ativa !== x.ativa) d.push(x.ativa ? "reativada" : "arquivada");
         if (v.opcional !== x.opcional) d.push(x.opcional ? "passa a facultativa" : "passa a obrigat\xF3ria");
+        if ((v.lotacao || 0) !== (x.lotacao || 0)) d.push(`lota\xE7\xE3o ${v.lotacao || "n\xE3o indicada"} \u2192 ${x.lotacao || "n\xE3o indicada"}`);
         if (JSON.stringify(v.hist || []) !== JSON.stringify(x.hist || [])) d.push(`vig\xEAncia: ${vig || "desde sempre"}`);
         if (d.length) res.push(`${rot}: ${d.join("; ")}`);
       });
@@ -640,8 +674,7 @@
       if (semContagens(rec)) continue;
       const alt = totalServico(rec, AREAS, "alt");
       if (alt === null) continue;
-      const dow = deIso(s).getDay();
-      if (dow === 0 || dow === 6) {
+      if (ehFimSemana(s) || feriado(s)) {
         fSoma += alt;
         fDias++;
       } else {
@@ -653,6 +686,47 @@
       uteis: { soma: uSoma, dias: uDias, media: uDias ? uSoma / uDias : null },
       fds: { soma: fSoma, dias: fDias, media: fDias ? fSoma / fDias : null }
     };
+  }
+  var JANELA_FALTAS = 60;
+  function diasEmFalta(dadosMap, hoje, fechadosAte = null) {
+    let inicio = null;
+    for (const [d, r] of dadosMap) if (!semContagens(r) && (!inicio || d < inicio)) inicio = d;
+    if (!inicio) return [];
+    let de = somaDias(hoje, -JANELA_FALTAS);
+    if (inicio > de) de = inicio;
+    if (fechadosAte && fechadosAte >= de) de = somaDias(fechadosAte, 1);
+    const res = [];
+    for (let d = somaDias(hoje, -1); d >= de; d = somaDias(d, -1)) {
+      const er = estadoRegisto(dadosMap.get(d));
+      if (!er.completo) res.push({ data: d, cls: er.cls, txt: er.txt });
+    }
+    return res;
+  }
+  var MIN_DIAS_HABITUAL = 10;
+  function avisosPlausibilidade(rec, area, dadosMap) {
+    if (!rec) return [];
+    const avisos = [];
+    for (const [id, nome, e] of enfermariasDoDia(area, rec)) {
+      for (const i of INDICADORES) {
+        const v = valorEnf(rec, id, i.k);
+        if (v === null || v === 0) continue;
+        if (e.lotacao && v > e.lotacao) {
+          avisos.push(`${nome}, ${i.nome.toLowerCase()}: ${v} excede a lota\xE7\xE3o (${e.lotacao}).`);
+          continue;
+        }
+        const ant = [];
+        for (let k = 1; k <= 60; k++) {
+          const x = valorEnf(dadosMap.get(somaDias(rec.data, -k)), id, i.k);
+          if (x !== null) ant.push(x);
+        }
+        if (ant.length < MIN_DIAS_HABITUAL) continue;
+        const media = ant.reduce((s, x) => s + x, 0) / ant.length;
+        const dp = Math.sqrt(ant.reduce((s, x) => s + (x - media) ** 2, 0) / ant.length);
+        const max = Math.max(...ant);
+        if (v > max && v > media + 3 * Math.max(dp, 1)) avisos.push(`${nome}, ${i.nome.toLowerCase()}: ${v} est\xE1 muito acima do habitual (m\xE9dia ${fmtMedia(media)}, m\xE1ximo ${max} nos 60 dias anteriores).`);
+      }
+    }
+    return avisos;
   }
 
   // src/bd.js
@@ -782,6 +856,7 @@
     vistaTotais: "dia",
     manualAberto: /* @__PURE__ */ new Set(),
     areasAbertas: /* @__PURE__ */ new Set(),
+    faltasAbertas: false,
     exp: {
       de: `${_hoje.slice(0, 8)}01`,
       ate: _hoje,
@@ -2091,6 +2166,7 @@
       ["Enfermarias", filt.enf],
       ["Dias com registo no per\xEDodo", ts[0].nComRegisto],
       ...ts[0].nExcluidos ? [["Dias com registo incompleto exclu\xEDdos", ts[0].nExcluidos]] : [],
+      ...ts.map((t) => [`Defini\xE7\xE3o \u2014 ${t.nomeInd}`, IND[t.ind].def]),
       ["Gerado em", (/* @__PURE__ */ new Date()).toLocaleString("pt-PT")],
       [],
       cabR,
@@ -2190,6 +2266,7 @@
       });
       y = doc.lastAutoTable.finalY + 6;
       const legenda = [
+        `${t.nomeInd}: ${IND[t.ind].def}`,
         t.linhas.some((l) => l.manuais.some(Boolean)) ? "* Total da \xE1rea introduzido manualmente." : "",
         t.temIncompletos ? "\u2020 Registo incompleto: nem todas as \xE1reas t\xEAm total completo nesse dia." : "",
         corpo.length ? "M\xE9dia di\xE1ria: soma da coluna \xF7 n\xFAmero de dias com valor nessa coluna." : ""
@@ -2516,7 +2593,7 @@
     return `<section class="cartao caixa-data">
     <div class="data-nav">
       <button class="icone" data-acao="dia-ant" aria-label="Dia anterior">${SVG.esq}</button>
-      <div class="data-txt"><div class="data-longa">${fmtLonga(estado.data)}</div><div class="data-sub">${rel}</div></div>
+      <div class="data-txt"><div class="data-longa">${fmtLonga(estado.data)}</div><div class="data-sub">${[rel, feriado(estado.data) ? `Feriado: ${feriado(estado.data)}` : ""].filter(Boolean).join(" \xB7 ")}</div></div>
       <button class="icone" data-acao="dia-seg" aria-label="Dia seguinte">${SVG.dir}</button>
     </div>
     <form class="data-manual" data-form="data-manual" autocomplete="off">
@@ -2544,10 +2621,10 @@
       if (er.cls !== "vazio") diasReg++;
       if (er.cls === "parcial") diasInc++;
       if (t !== null) totalMes += t;
-      const dow = deIso(s).getDay();
-      const cls = ["cal-dia", er.cls !== "vazio" ? "com" : "", er.cls === "parcial" ? "parcial" : "", s === estado.data ? "sel" : "", s === hoje ? "hoje" : "", dow === 0 || dow === 6 ? "fds" : ""].join(" ");
+      const fer = feriado(s);
+      const cls = ["cal-dia", er.cls !== "vazio" ? "com" : "", er.cls === "parcial" ? "parcial" : "", s === estado.data ? "sel" : "", s === hoje ? "hoje" : "", ehFimSemana(s) || fer ? "fds" : ""].join(" ");
       const arfa = textoArFa(rec);
-      cel += `<button class="${cls}" data-dia="${s}" ${s === estado.data ? 'aria-current="date"' : ""} aria-label="${fmtLonga(s)}${t !== null ? `, ${pl(t, "alta", "altas")}` : ""}${arfa ? `, ${ariaArFa(rec)}` : ""}${er.cls === "parcial" ? ", registo incompleto" : ""}"><span>${d}</span><small>${t !== null ? t : ""}</small><em class="cal-arfa">${arfa}</em></button>`;
+      cel += `<button class="${cls}" data-dia="${s}" ${fer ? `title="${fer}"` : ""} ${s === estado.data ? 'aria-current="date"' : ""} aria-label="${fmtLonga(s)}${fer ? ` (feriado: ${fer})` : ""}${t !== null ? `, ${pl(t, "alta", "altas")}` : ""}${arfa ? `, ${ariaArFa(rec)}` : ""}${er.cls === "parcial" ? ", registo incompleto" : ""}"><span>${d}</span><small>${t !== null ? t : ""}</small><em class="cal-arfa">${arfa}</em></button>`;
     }
     return `<section class="cartao">
     <div class="cal-cab">
@@ -2558,6 +2635,17 @@
     <div class="cal-grelha">${cel}</div>
     <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>em cada dia: total de altas e, por baixo, altas retidas/fora de \xE1rea</span></div>
   </section>`;
+  }
+  function conteudoFaltas() {
+    const lista = diasEmFalta(dados, getHoje(), estadoEstrutura.fechadosAte);
+    if (!lista.length) return "";
+    const semReg = lista.filter((x) => x.cls === "vazio").length, inc = lista.length - semReg;
+    const partes = [semReg ? `${semReg} sem registo` : "", inc ? `${inc} ${inc === 1 ? "incompleto" : "incompletos"}` : ""].filter(Boolean).join(", ");
+    return `<details class="cartao faltas" ${estado.faltasAbertas ? "open" : ""}>
+    <summary><b>${pl(lista.length, "dia em falta", "dias em falta")}</b> <small>${partes}</small></summary>
+    <div class="chips">${lista.map((x) => `<button type="button" class="chip-falta ${x.cls}" data-dia="${x.data}" aria-label="${fmtLonga(x.data)}: ${x.txt}">${diaAbrev(x.data)} ${fmtCurta(x.data).slice(0, 5)}${x.cls === "parcial" ? " \u25D0" : ""}</button>`).join("")}</div>
+    <p class="info">\xDAltimos ${JANELA_FALTAS} dias, at\xE9 ontem, sem os per\xEDodos fechados. \u25D0 registo incompleto. Toque num dia para o abrir.</p>
+  </details>`;
   }
   function stepper(campo, valor, rotulo, disabled = false) {
     const dis = disabled ? "disabled" : "";
@@ -2595,8 +2683,9 @@
     </div>
     <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? "" : "hidden"}>
       <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
-      ${listaEnf.length ? `<div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de \xE1rea</span></div>
+      ${listaEnf.length ? `<div class="linha3 cab3"><button type="button" class="link ajuda-ind" data-acao="definicoes-ind">O que contar?</button><span>Altas</span><span>Retidas</span><span>Fora de \xE1rea</span></div>
       ${listaEnf.map(([id, nome, meta2]) => linha(nome, "enf", "ret", "fda", id, nome, meta2 && meta2.ativa === false)).join("")}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta \xE1rea. Pode adicionar enfermarias em Defini\xE7\xF5es ou usar o total manual.</p>'}
+      <div class="obs-aviso" data-plaus="${esc(a.id)}" role="status" hidden></div>
       <div class="manual">
         <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? "checked" : ""} ${dis}><span class="pista"></span><span>Introduzir os totais da \xE1rea manualmente</span></label>
         <div data-manual-linha="${esc(a.id)}" ${aberto ? "" : "hidden"}>${linha(`Total ${a.id}`, "man", "mret", "mfda", a.id, `total manual da ${a.nome}`)}</div>
@@ -2614,7 +2703,7 @@
     const bloqueado = fechado && Sync.ativo && !Sync.admin;
     const bannerFechado = fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
     const todasAbertas = areasVis.length > 0 && areasVis.every((a) => estado.areasAbertas.has(a.id));
-    return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${bannerFechado}
+    return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}<div id="diasFalta">${conteudoFaltas()}</div>${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Servi\xE7o neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">\u2014</div>
@@ -2645,10 +2734,24 @@
       elA.textContent = div.map((i) => divergeReal(rec, a, i.k) ? `\u26A0 ${i.nome}: o total manual (${manualArea(rec, a, i.k)}) difere da soma das enfermarias (${somaArea(rec, a, i.k)}).` : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias est\xE1 incompleta (${enfComValor(rec, a, i.k)}/${areaEm(a, estado.data).enf.length}).`).join(" ") + (div.length ? " Prevalece o total manual." : "");
       elA.classList.toggle("suave", !div.some((i) => divergeReal(rec, a, i.k)));
       q(`[data-aviso-mini="${a.id}"]`).hidden = !INDICADORES.some((i) => divergeReal(rec, a, i.k));
+      const elPl = q(`[data-plaus="${a.id}"]`);
+      if (elPl) {
+        const pls = avisosPlausibilidade(rec, a, dados);
+        elPl.hidden = !pls.length;
+        elPl.textContent = pls.length ? `\u26A0 Confirme: ${pls.join(" ")}` : "";
+      }
       const obsTxt = obsArea(rec, a);
       q(`[data-obs-mini="${a.id}"]`).hidden = !obsTxt;
       const elObsAv = q(`[data-obs-aviso="${a.id}"]`);
       if (elObsAv) elObsAv.hidden = !pareceDadosDoente(obsTxt);
+    }
+    const elFaltas = q("#diasFalta");
+    if (elFaltas) {
+      const h = conteudoFaltas();
+      if (elFaltas.dataset.html !== h) {
+        elFaltas.innerHTML = h;
+        elFaltas.dataset.html = h;
+      }
     }
     const ts = totalServico(rec);
     const elTot = q("#resumoTotal");
@@ -2750,8 +2853,8 @@
     const m = mediasSemanaFds(dias, dados);
     if (!m.uteis.dias && !m.fds.dias) return "";
     return `<section class="cartao grelha-uteis">
-    <div><span class="gu-rot">Dias \xFAteis (seg.\u2013sex.)</span><b class="gu-val">${fmtMedia(m.uteis.media)}</b><small>${pl(m.uteis.dias, "dia", "dias")} \xB7 ${m.uteis.soma} altas</small></div>
-    <div><span class="gu-rot">Fim-de-semana (s\xE1b.\u2013dom.)</span><b class="gu-val">${fmtMedia(m.fds.media)}</b><small>${pl(m.fds.dias, "dia", "dias")} \xB7 ${m.fds.soma} altas</small></div>
+    <div><span class="gu-rot">Dias \xFAteis (exceto feriados)</span><b class="gu-val">${fmtMedia(m.uteis.media)}</b><small>${pl(m.uteis.dias, "dia", "dias")} \xB7 ${pl(m.uteis.soma, "alta", "altas")}</small></div>
+    <div><span class="gu-rot">Fins de semana e feriados</span><b class="gu-val">${fmtMedia(m.fds.media)}</b><small>${pl(m.fds.dias, "dia", "dias")} \xB7 ${pl(m.fds.soma, "alta", "altas")}</small></div>
   </section>`;
   }
   function blocoPesquisaObs() {
@@ -3726,6 +3829,8 @@
       ${campoData("enfInicio", "Em funcionamento desde", inicio, "Vazio: desde sempre. Antes desta data, a enfermaria n\xE3o conta para a completude.")}
       <label class="campo" style="margin:0 0 12px">\xC1rea<select id="enfAreaNovo">${optsArea}</select></label>
       <label class="interruptor" style="margin:0 0 12px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? "checked" : ""}><span class="pista"></span><span>Enfermaria facultativa (n\xE3o afeta a completude)</span></label>
+      <label class="campo" style="margin:0 0 6px">Lota\xE7\xE3o (camas)<input type="number" id="enfLotacao" inputmode="numeric" min="1" max="${MAX_LOTACAO}" step="1" value="${enf.lotacao || ""}"></label>
+      <p class="info" style="margin:0 0 14px">Opcional. Se um valor registado a exceder, a app pede que o confirme, sem impedir o registo.</p>
       ${campoData("enfDesde", "Mudan\xE7a de \xE1rea ou de car\xE1ter facultativo a partir de", getHoje(), NOTA_VIGENCIA)}`,
       ok: "Guardar"
     });
@@ -3741,7 +3846,15 @@
     const novoInicio = lerVigencia(c.enfInicio);
     const de = lerVigencia(c.enfDesde);
     if (novoInicio === void 0 || de === void 0) return;
+    const lotTxt = String(c.enfLotacao || "").trim();
+    const lotacao = lotTxt ? Number(lotTxt) : null;
+    if (lotacao !== null && !(Number.isInteger(lotacao) && lotacao > 0 && lotacao <= MAX_LOTACAO)) {
+      toast(`A lota\xE7\xE3o tem de ser um n\xFAmero inteiro entre 1 e ${MAX_LOTACAO}`);
+      return;
+    }
     let nova = { ...enf, nome };
+    if (lotacao) nova.lotacao = lotacao;
+    else delete nova.lotacao;
     if ((novoInicio || "") !== inicio) {
       if (!await confirmarRecuo(novoInicio && inicio ? [novoInicio, inicio].sort()[0] : null)) return;
       nova = definirInicio(nova, novoInicio);
@@ -4163,6 +4276,13 @@
         await confirmar({ titulo: `Hist\xF3rico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
         break;
       }
+      case "definicoes-ind":
+        await confirmar({
+          titulo: "O que contar em cada indicador",
+          html: `<dl class="lista-def">${INDICADORES.map((i) => `<dt>${esc(i.nome)}</dt><dd>${esc(i.def)}</dd>`).join("")}</dl><p class="info">S\xE3o tr\xEAs contagens independentes: as altas retidas e as de fora de \xE1rea n\xE3o somam ao total de altas. Vazio (\xAB\u2014\xBB) significa \xABn\xE3o registado\xBB; para indicar zero, introduza 0.</p>`,
+          soFechar: true
+        });
+        break;
       case "auditoria":
         await verAuditoria();
         break;
@@ -4418,6 +4538,9 @@
       irPara(d);
     }
   });
+  document.addEventListener("toggle", (e) => {
+    if (e.target.matches?.(".faltas")) estado.faltasAbertas = e.target.open;
+  }, true);
   document.addEventListener("focusout", () => {
     setTimeout(() => {
       if (renderPendente && !(document.activeElement && document.activeElement.matches("input, select"))) render();
@@ -4564,6 +4687,10 @@
     comparacaoPeriodo,
     diasComparaveis,
     mediasSemanaFds,
+    diasEmFalta,
+    avisosPlausibilidade,
+    feriado,
+    pascoa,
     construirTabela,
     construirTabelas,
     gerarCSV,

@@ -16,6 +16,7 @@ export const estado = {
   vistaTotais: 'dia',
   manualAberto: new Set(),
   areasAbertas: new Set(),
+  faltasAbertas: false,
   exp: {
     de: `${_hoje.slice(0, 8)}01`,
     ate: _hoje,

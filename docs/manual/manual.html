@@ -92,8 +92,8 @@
     <table>
       <tr><th style="width:32%">Campo</th><th>Significado na aplicação</th></tr>
       <tr><td><b>Altas</b></td><td>Número de altas do dia. É o indicador principal e o que determina os totais do Serviço.</td></tr>
-      <tr><td><b>Altas retidas</b></td><td>Contagem própria, segundo os critérios do Serviço. Não se soma às altas.</td></tr>
-      <tr><td><b>Fora de área</b></td><td>Contagem própria, segundo os critérios do Serviço. Não se soma às altas.</td></tr>
+      <tr><td><b>Altas retidas</b></td><td>Doentes que já poderiam estar fora do hospital, por alta ou por transferência para outra tipologia assistencial. Não se somam às altas.</td></tr>
+      <tr><td><b>Fora de área</b></td><td>Doentes com residência fora da área de influência do hospital. Não se somam às altas.</td></tr>
       <tr><td><b>Obs.</b> <span class="novo">NOVO</span></td><td>Uma linha de texto livre por área e por dia (até 200 caracteres), para registar circunstâncias relevantes. Não se destina a dados de doentes.</td></tr>
     </table>
     <p>O Serviço está organizado em quatro áreas:</p>
@@ -104,7 +104,7 @@
       <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
       <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
     </table>
-    <div class="nota"><p><b>Novidades das versões 2.0 a 2.2.</b> Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias <b>Dias úteis vs. Fim-de-semana</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
+    <div class="nota"><p><b>Novidades das versões 2.0 a 2.3.</b> <b>Dias em falta</b> e avisos de valores a confirmar (secção 4); Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
   </div>
 </section>
 
@@ -159,6 +159,8 @@
       <p>Ao descer na página, quando a caixa da data deixa de estar visível, aparece logo abaixo do cabeçalho uma <b>barra compacta</b> com a data selecionada e as setas <span class="tecla">‹</span> <span class="tecla">›</span>, para mudar de dia sem voltar ao topo. <span class="novo">NOVO</span></p>
       <h3>Resumo do dia</h3>
       <p>Por baixo do calendário, uma faixa mostra o total de altas do Serviço nesse dia, as altas retidas e as fora de área, e indica se o registo do dia está <b>completo</b> ou <b>incompleto</b> (ver secção 5).</p>
+      <h3>Dias em falta <span class="novo">NOVO</span></h3>
+      <p>Se, nos últimos 60 dias, houver dias sem registo ou incompletos, surge sob o calendário a indicação <b>«… dias em falta»</b>. Toque nela para ver a lista e num dia para o abrir.</p>
     </div>
     <figure><img src="img/registo.png" alt=""><figcaption>Separador Registo: data, calendário e resumo do dia</figcaption></figure>
   </div>
@@ -169,6 +171,7 @@
       <p>Em cada enfermaria há três colunas: <b>Altas</b>, <b>Retidas</b> e <b>Fora de área</b>. Escreva o número diretamente ou, nas altas, use os botões <span class="tecla">−</span> e <span class="tecla">+</span>. A tecla <span class="tecla">Enter</span> passa ao campo seguinte.</p>
       <p><b>Os valores são guardados automaticamente</b>, à medida que se escreve; não há botão «Guardar».</p>
       <div class="nota"><p><b>Vazio não é zero.</b> Um campo vazio («—») significa «ainda não registado». Para indicar que não houve altas, escreva <b>0</b>.</p></div>
+      <p><b>Valores a confirmar.</b> <span class="novo">NOVO</span> A app assinala, sem bloquear, um valor superior à lotação ou muito acima do habitual nessa enfermaria (com pelo menos 10 dias anteriores registados). <b>O que contar?</b>, no topo de cada área, mostra a definição de cada indicador.</p>
     </div>
     <figure><img src="img/area.png" alt=""><figcaption>Área expandida, com as três colunas e o campo «Obs.»</figcaption></figure>
   </div>
@@ -221,7 +224,7 @@
       <h3>Semana <span class="novo">NOVO</span></h3>
       <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
       <h3>Mês e Ano</h3>
-      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias <b>Dias úteis vs. Fim-de-semana</b>; gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
+      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b> (nacionais e 13 de junho, em Lisboa); gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
       <h3>Observações do período</h3>
       <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> no fim da página. Toque numa observação para abrir o dia.</p>
       <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
@@ -305,18 +308,19 @@
       <thead><tr><th>Operação</th><th>Efeito</th></tr></thead>
       <tbody>
         <tr><td><b>Mudar de área</b> ou tornar facultativa</td><td>Vale a partir da data indicada; os dias anteriores mantêm os totais por área e a completude. Se deixar a data vazia, corrige todo o histórico.</td></tr>
+        <tr><td><b>Lotação (camas)</b></td><td>Opcional. A app assinala, sem bloquear, os valores que a excedam.</td></tr>
         <tr><td><b>Em funcionamento desde</b></td><td>Antes desta data, a enfermaria ou a área não conta para a completude.</td></tr>
         <tr><td><b>Arquivar</b> / <b>Reativar</b></td><td>A partir da data indicada. Os valores já registados nunca se perdem.</td></tr>
         <tr><td><b>↑ ↓</b></td><td>Alteram a ordem de apresentação no registo, nos totais e na exportação.</td></tr>
         <tr><td><b>Remover</b></td><td>Só para áreas e enfermarias acrescentadas e sem valores em nenhum dia.</td></tr>
-        <tr><td><b>Fechar período</b></td><td>Os dias até à data indicada só podem ser alterados por administradores, com confirmação.</td></tr>
+        <tr><td><b>Fechar período</b></td><td>Os dias até à data indicada só podem ser alterados por administradores.</td></tr>
       </tbody>
     </table>
   </div>
   <div class="seccao">
     <h2><span class="n">10</span>Aspeto e cópias de segurança</h2>
     <p><b>Tema:</b> o botão com a lua ou o sol, no cabeçalho, alterna entre claro e escuro. Em <b>Definições → Aspeto</b> pode escolher <b>Automático</b> (segue o dispositivo), <b>Claro</b> ou <b>Escuro</b>, e a cor <b>Azul petróleo</b> ou <b>Cinzento</b>.</p>
-    <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos e observações, as áreas e enfermarias (com as datas de vigência) e o fecho de período; não inclui as contas autorizadas. Ao importar, a app mostra antes o que vai acrescentar à estrutura e avisa se houver valores que não reconhece.</p>
+    <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos e observações, as áreas e enfermarias (com as datas de vigência) e o fecho de período; não inclui as contas autorizadas. A importação mostra antes o que vai acrescentar.</p>
   </div>
 </section>
 

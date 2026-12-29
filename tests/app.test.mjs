@@ -273,6 +273,26 @@ if (PARTE !== 'partilha') {
   verifica('Definições: aspeto, dados, privacidade e sobre', (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3 && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1);
   const manual = await L.p.evaluate(async () => { const r = await fetch('docs/Manual_Registo_Altas.pdf'); const b = new Uint8Array(await r.arrayBuffer()); return r.ok && String.fromCharCode(...b.slice(0, 4)); });
   verifica('manual em PDF disponível na app', manual === '%PDF');
+  // Dias em falta e plausibilidade (v2.3)
+  await L.p.evaluate(() => { for (let i = 3; i <= 20; i++) editar(somaDias(hojeIso(), -i), r => { ORDEM_ENF.forEach(id => { r.enf[id] = 1; }); }, true); editar(somaDias(hojeIso(), -1), r => { PROPS_REC.forEach(p => { r[p] = {}; }); }, true); editar(somaDias(hojeIso(), -2), r => { PROPS_REC.forEach(p => { r[p] = {}; }); r.enf['3B'] = 1; }, true); estado.tab = 'registo'; estado.data = hojeIso(); render(); });
+  const faltas = () => L.p.locator('.chip-falta').count();
+  const nFaltas = await faltas();
+  await L.p.click('.faltas summary');
+  await L.p.locator('.chip-falta').first().click();
+  const aberto = await L.p.evaluate(() => estado.data);
+  verifica('dias em falta: abre o dia escolhido', nFaltas === 2 && await L.p.evaluate(d => d < hojeIso() && !estadoRegisto(dados.get(d)).completo, aberto), `${nFaltas} | ${aberto}`);
+  await L.p.evaluate(() => { AREAS.forEach(a => estado.areasAbertas.add(a.id)); render(); ORDEM_ENF.forEach(id => editar(estado.data, r => { r.enf[id] = 1; }, true)); render(); });
+  verifica('dias em falta: o dia completado sai da lista, que continua aberta', (await faltas()) === nFaltas - 1 && await L.p.evaluate(() => document.querySelector('.faltas')?.open !== false));
+  await preencher(L, 'enf:3B', 60);
+  verifica('valor muito acima do habitual: aviso que não bloqueia', /60 está muito acima do habitual/.test(await L.p.textContent('[data-plaus="A"]')) && (await valor(L, 'enf:3B')) === 60);
+  await L.p.click('.ajuda-ind >> nth=0');
+  verifica('definição dos indicadores acessível no registo', /já poderiam estar fora do hospital/.test(await dialogo(L)) && /residência fora da área/.test(await dialogo(L)));
+  await L.p.screenshot({ path: join(SAIDA, 'definicoes.png') });
+  await responder(L, true);
+  await L.p.screenshot({ path: join(SAIDA, 'faltas.png'), fullPage: true });
+  await preencher(L, 'enf:3B', 1);
+  verifica('corrigido o valor, o aviso desaparece', await L.p.isHidden('[data-plaus="A"]'));
+  await L.p.click('[data-tab="definicoes"]');
   // Cópia de segurança (formato 3, com marcas temporais e estrutura)
   const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
   verifica('cópia de segurança no formato 3 com meta e estrutura', copia.formato === 3 && copia.estrutura.enfermarias.length === 12 && copia.dias.every(d => d.meta && d.meta.ts));
@@ -491,6 +511,8 @@ if (PARTE === 'local') {
   await A.p.click('[data-enf-editar="1D"]'); await esperarDialogo(A);
   await A.p.selectOption('#enfAreaNovo', 'C'); await A.p.fill('#enfDesde', ''); await responder(A, true); await espera(2000);
   verifica('sem data, a correção abrange todo o histórico', (await A.p.evaluate(() => !ENF_LISTA.find(e => e.id === '1D').hist)) && (await totais(A)) === antesMover);
+  await A.p.click('[data-enf-editar="2A"]'); await esperarDialogo(A); await A.p.fill('#enfLotacao', '20'); await responder(A, true); await espera(1500);
+  verifica('lotação da enfermaria guardada e partilhada', (await B.p.evaluate(() => ENF_LISTA.find(e => e.id === '2A').lotacao)) === 20);
   await A.p.click('[data-mover="enf"][data-id="3C"][data-dir="-1"]'); await espera(1500);
   verifica('ordenar enfermarias', (await B.p.evaluate(() => ORDEM_ENF.slice(0, 2).join())) === '3C,3B');
   await A.p.click('[data-mover="enf"][data-id="3C"][data-dir="1"]'); await espera(1500);

@@ -1,15 +1,15 @@
 import {
-  AREAS, AREA_POR_ID, estiloCorArea, areasDoDia, areaEm, enfermariasEmVigor,
+  AREAS, AREA_POR_ID, estiloCorArea, areasDoDia, areaEm, enfermariasEmVigor, estadoEstrutura,
   enfermariasDoDia, pareceDadosDoente, INDICADORES, MAX_OBS,
 } from '../estrutura.js';
 import {
   INICIAIS, pad, deIso, fmtCurta, fmtLonga, diaAbrev, nomeMes, ultimoDiaMes,
-  rotuloRelativo, maiusc,
+  rotuloRelativo, maiusc, feriado, ehFimSemana,
 } from '../datas.js';
 import {
   esc, fmtNum, pl, totalArea, totalServico, origemArea, divergeArea, divergeReal,
   enfComValor, manualArea, somaArea, temManual, obsArea, estadoRegisto,
-  enfRegistadas, semContagens, textoArFa, ariaArFa,
+  enfRegistadas, semContagens, textoArFa, ariaArFa, diasEmFalta, avisosPlausibilidade, JANELA_FALTAS,
 } from '../calculos.js';
 import { dados } from '../bd.js';
 import { estado, getHoje, diaFechado } from '../estado.js';
@@ -51,7 +51,7 @@ export function blocoData() {
   return `<section class="cartao caixa-data">
     <div class="data-nav">
       <button class="icone" data-acao="dia-ant" aria-label="Dia anterior">${SVG.esq}</button>
-      <div class="data-txt"><div class="data-longa">${fmtLonga(estado.data)}</div><div class="data-sub">${rel}</div></div>
+      <div class="data-txt"><div class="data-longa">${fmtLonga(estado.data)}</div><div class="data-sub">${[rel, feriado(estado.data) ? `Feriado: ${feriado(estado.data)}` : ''].filter(Boolean).join(' · ')}</div></div>
       <button class="icone" data-acao="dia-seg" aria-label="Dia seguinte">${SVG.dir}</button>
     </div>
     <form class="data-manual" data-form="data-manual" autocomplete="off">
@@ -80,10 +80,10 @@ export function blocoCalendario() {
     if (er.cls !== 'vazio') diasReg++;
     if (er.cls === 'parcial') diasInc++;
     if (t !== null) totalMes += t;
-    const dow = deIso(s).getDay();
-    const cls = ['cal-dia', er.cls !== 'vazio' ? 'com' : '', er.cls === 'parcial' ? 'parcial' : '', s === estado.data ? 'sel' : '', s === hoje ? 'hoje' : '', (dow === 0 || dow === 6) ? 'fds' : ''].join(' ');
+    const fer = feriado(s);
+    const cls = ['cal-dia', er.cls !== 'vazio' ? 'com' : '', er.cls === 'parcial' ? 'parcial' : '', s === estado.data ? 'sel' : '', s === hoje ? 'hoje' : '', ehFimSemana(s) || fer ? 'fds' : ''].join(' ');
     const arfa = textoArFa(rec);
-    cel += `<button class="${cls}" data-dia="${s}" ${s === estado.data ? 'aria-current="date"' : ''} aria-label="${fmtLonga(s)}${t !== null ? `, ${pl(t, 'alta', 'altas')}` : ''}${arfa ? `, ${ariaArFa(rec)}` : ''}${er.cls === 'parcial' ? ', registo incompleto' : ''}"><span>${d}</span><small>${t !== null ? t : ''}</small><em class="cal-arfa">${arfa}</em></button>`;
+    cel += `<button class="${cls}" data-dia="${s}" ${fer ? `title="${fer}"` : ''} ${s === estado.data ? 'aria-current="date"' : ''} aria-label="${fmtLonga(s)}${fer ? ` (feriado: ${fer})` : ''}${t !== null ? `, ${pl(t, 'alta', 'altas')}` : ''}${arfa ? `, ${ariaArFa(rec)}` : ''}${er.cls === 'parcial' ? ', registo incompleto' : ''}"><span>${d}</span><small>${t !== null ? t : ''}</small><em class="cal-arfa">${arfa}</em></button>`;
   }
   return `<section class="cartao">
     <div class="cal-cab">
@@ -94,6 +94,19 @@ export function blocoCalendario() {
     <div class="cal-grelha">${cel}</div>
     <div class="cal-legenda"><span><i style="background:var(--realce)"></i>registo completo</span><span><i class="leg-parcial"></i>registo incompleto</span><span><i style="box-shadow:inset 0 0 0 2px var(--primaria-2)"></i>hoje</span><span>em cada dia: total de altas e, por baixo, altas retidas/fora de área</span></div>
   </section>`;
+}
+
+// Dias por registar ou incompletos, com ligação direta a cada um.
+function conteudoFaltas() {
+  const lista = diasEmFalta(dados, getHoje(), estadoEstrutura.fechadosAte);
+  if (!lista.length) return '';
+  const semReg = lista.filter(x => x.cls === 'vazio').length, inc = lista.length - semReg;
+  const partes = [semReg ? `${semReg} sem registo` : '', inc ? `${inc} ${inc === 1 ? 'incompleto' : 'incompletos'}` : ''].filter(Boolean).join(', ');
+  return `<details class="cartao faltas" ${estado.faltasAbertas ? 'open' : ''}>
+    <summary><b>${pl(lista.length, 'dia em falta', 'dias em falta')}</b> <small>${partes}</small></summary>
+    <div class="chips">${lista.map(x => `<button type="button" class="chip-falta ${x.cls}" data-dia="${x.data}" aria-label="${fmtLonga(x.data)}: ${x.txt}">${diaAbrev(x.data)} ${fmtCurta(x.data).slice(0, 5)}${x.cls === 'parcial' ? ' ◐' : ''}</button>`).join('')}</div>
+    <p class="info">Últimos ${JANELA_FALTAS} dias, até ontem, sem os períodos fechados. ◐ registo incompleto. Toque num dia para o abrir.</p>
+  </details>`;
 }
 
 function stepper(campo, valor, rotulo, disabled = false) {
@@ -134,8 +147,9 @@ export function cartaoArea(a, rec, somenteLeitura = false) {
     </div>
     <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? '' : 'hidden'}>
       <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
-      ${listaEnf.length ? `<div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
+      ${listaEnf.length ? `<div class="linha3 cab3"><button type="button" class="link ajuda-ind" data-acao="definicoes-ind">O que contar?</button><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
       ${listaEnf.map(([id, nome, meta]) => linha(nome, 'enf', 'ret', 'fda', id, nome, meta && meta.ativa === false)).join('')}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta área. Pode adicionar enfermarias em Definições ou usar o total manual.</p>'}
+      <div class="obs-aviso" data-plaus="${esc(a.id)}" role="status" hidden></div>
       <div class="manual">
         <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? 'checked' : ''} ${dis}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>
         <div data-manual-linha="${esc(a.id)}" ${aberto ? '' : 'hidden'}>${linha(`Total ${a.id}`, 'man', 'mret', 'mfda', a.id, `total manual da ${a.nome}`)}</div>
@@ -158,7 +172,7 @@ export function vistaRegisto() {
       : '🔒 Período fechado: como administrador, pode efetuar correções mediante confirmação.'}</div>`
     : '';
   const todasAbertas = areasVis.length > 0 && areasVis.every(a => estado.areasAbertas.has(a.id));
-  return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${bannerFechado}
+  return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}<div id="diasFalta">${conteudoFaltas()}</div>${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Serviço neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">—</div>
@@ -192,11 +206,19 @@ export function atualizarResumo() {
       : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias está incompleta (${enfComValor(rec, a, i.k)}/${areaEm(a, estado.data).enf.length}).`).join(' ') + (div.length ? ' Prevalece o total manual.' : '');
     elA.classList.toggle('suave', !div.some(i => divergeReal(rec, a, i.k)));
     q(`[data-aviso-mini="${a.id}"]`).hidden = !INDICADORES.some(i => divergeReal(rec, a, i.k));
+    const elPl = q(`[data-plaus="${a.id}"]`);
+    if (elPl) {
+      const pls = avisosPlausibilidade(rec, a, dados);
+      elPl.hidden = !pls.length;
+      elPl.textContent = pls.length ? `⚠ Confirme: ${pls.join(' ')}` : '';
+    }
     const obsTxt = obsArea(rec, a);
     q(`[data-obs-mini="${a.id}"]`).hidden = !obsTxt;
     const elObsAv = q(`[data-obs-aviso="${a.id}"]`);
     if (elObsAv) elObsAv.hidden = !pareceDadosDoente(obsTxt);
   }
+  const elFaltas = q('#diasFalta');
+  if (elFaltas) { const h = conteudoFaltas(); if (elFaltas.dataset.html !== h) { elFaltas.innerHTML = h; elFaltas.dataset.html = h; } }
   const ts = totalServico(rec);
   const elTot = q('#resumoTotal');
   if (!elTot) return;
