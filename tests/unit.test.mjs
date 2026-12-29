@@ -320,4 +320,24 @@ describe('exportação CSV e regressão de sincronização 60 dias', () => {
     await p2;
     assert.equal(modal.open, false);
   });
+
+  it('aplicarRemoto só limpa pendentes e atualiza remoto quando confirmado pelo servidor', () => {
+    app.eval(`
+      dados.clear(); meta.clear(); pendentesLocais.clear(); Sync.remoto.clear();
+      const d = '2026-12-29';
+      marcarPendente(d, 'enf_2A', 9, 1000, 'colega@exemplo.pt');
+      // Eco otimista (hasPendingWrites / cache): não deve limpar pendente nem atualizar Sync.remoto.
+      Sync.aplicarRemoto({ data: d, campos: { enf_2A: { v: 9, ts: 1000, por: 'colega@exemplo.pt' } } }, d, null, false);
+    `);
+    assert.equal(app.eval('pendentesLocais.size'), 1);
+    assert.equal(app.eval("Sync.remoto.get('2026-12-29')"), undefined);
+
+    app.eval(`{
+      const d = '2026-12-29';
+      // Confirmação do servidor: atualiza Sync.remoto e limpa o pendente.
+      Sync.aplicarRemoto({ data: d, campos: { enf_2A: { v: 9, ts: 1000, por: 'colega@exemplo.pt' } } }, d, null, true);
+    }`);
+    assert.equal(app.eval('pendentesLocais.size'), 0);
+    assert.equal(app.eval("Sync.remoto.get('2026-12-29')?.enf_2A?.v"), 9);
+  });
 });

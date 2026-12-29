@@ -1702,7 +1702,7 @@ const Sync = {
         const snap = await F.getDocs(this.colDias());
         if (!snap.metadata.fromCache) {
           let mudou = false;
-          snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) mudou = true; });
+          snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id, null, true)) mudou = true; });
           localStorage.setItem(chaveTotal, '1');
           if (mudou) renderRemoto();
         }
@@ -1713,9 +1713,10 @@ const Sync = {
       let mudou = false;
       // Alterações de outros utilizadores recebidas em direto (não na carga inicial nem da cache).
       const alteracoes = !this.primeiraSincronizacao && !snap.metadata.fromCache ? [] : null;
+      const confirmado = !snap.metadata.hasPendingWrites && !snap.metadata.fromCache;
       snap.docChanges().forEach(ch => {
         if (ch.type === 'removed') return; // eliminações estão vedadas pelas regras
-        if (this.aplicarRemoto(ch.doc.data(), ch.doc.id, alteracoes)) mudou = true;
+        if (this.aplicarRemoto(ch.doc.data(), ch.doc.id, alteracoes, confirmado)) mudou = true;
       });
       if (alteracoes && alteracoes.length) Notificacoes.registar(alteracoes);
       if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
@@ -1755,7 +1756,8 @@ const Sync = {
     try {
       const snap = await F.getDocs(F.query(this.colDias(), F.where('data', '>=', `${meses[0]}-01`), F.where('data', '<=', `${meses[meses.length - 1]}-31`)));
       let mudou = false;
-      snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) mudou = true; });
+      const confirmado = !snap.metadata.fromCache;
+      snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id, null, confirmado)) mudou = true; });
       if (!snap.metadata.fromCache) {
         const tsBusca = Date.now();
         meses.forEach(m => this.buscados.set(m, tsBusca));
@@ -1777,9 +1779,9 @@ const Sync = {
   },
 
   // Aplica um dia vindo do servidor, campo a campo (prevalece o carimbo mais recente).
-  aplicarRemoto(d, id, alteracoes = null) {
+  aplicarRemoto(d, id, alteracoes = null, confirmado = true) {
     if (!d || typeof d.data !== 'string' || lerDataTexto(d.data) !== d.data || (id && id !== d.data) || !d.campos) return false;
-    const conhecidos = { ...(this.remoto.get(d.data) || {}) };
+    const conhecidos = confirmado ? { ...(this.remoto.get(d.data) || {}) } : null;
     const m = obterMeta(d.data);
     const atual = dados.get(d.data);
     const rec = novoRec(d.data, atual);
@@ -1790,10 +1792,12 @@ const Sync = {
       const ts = tsNum(info.ts);
       const v = valorValido(c, info.v);
       const por = typeof info.por === 'string' ? info.por : '';
-      conhecidos[c] = { v, ts, por };
+      if (confirmado) {
+        conhecidos[c] = { v, ts, por };
+        const pend = pendentesLocais.get(chavePendente(d.data, c));
+        if (pend && ts >= pend.ts) limparPendentes([pend]);
+      }
       verTs(ts);
-      const pend = pendentesLocais.get(chavePendente(d.data, c));
-      if (pend && ts >= pend.ts) limparPendentes([pend]);
       if (ts > tsNum(m.ts[c])) {
         const anterior = valorCampo(atual, c);
         if (anterior !== v && this.email && m.por[c] === this.email && por && por !== this.email) avisos.push(`${rotuloCampo(c)}: ${fmtNum(anterior)} → ${fmtNum(v)}, por ${nomeDe(por)}`);
@@ -1803,7 +1807,7 @@ const Sync = {
         mudou = true;
       }
     }
-    this.remoto.set(d.data, conhecidos);
+    if (confirmado) this.remoto.set(d.data, conhecidos);
     if (mudou) {
       rec.atualizado = new Date(Math.max(...Object.values(m.ts).map(tsNum))).toISOString();
       guardarMeta(d.data, m); gravarLocal(rec);
@@ -1979,7 +1983,8 @@ const Sync = {
       try {
         const F = this.fb;
         const snap = await F.getDocs(F.query(this.colDias(), F.where('data', '==', data)));
-        snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id)) renderRemoto(); });
+        const confirmado = !snap.metadata.fromCache;
+        snap.forEach(d => { if (this.aplicarRemoto(d.data(), d.id, null, confirmado)) renderRemoto(); });
       } catch (err) { console.warn(err); }
       const pendsDia = [...pendentesLocais.values()].filter(p => p.data === data && (!p.por || p.por === this.email));
       if (!pendsDia.length) { this.tentativas.delete(data); return; }
