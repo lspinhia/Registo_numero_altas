@@ -3,20 +3,20 @@ import {
   AREAS, AREA_POR_ID, AREA_BASE_IDS, ENF_BASE_IDS, CORES_AREA, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
   areasEm, areaEm, situacaoEm, aplicarVigencia, inicioDe, definirInicio, areasDaEnf, descreverAlteracoes,
-  payloadEstrutura, fundirEstrutura, MAX_NOME, MAX_AREAS_TOTAL, MAX_ENF_TOTAL, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
+  payloadEstrutura, fundirEstrutura, MAX_NOME, MAX_AREAS_TOTAL, MAX_ENF_TOTAL, MAX_LOTACAO, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
   areasAtivas, areasDoDia, areasDoPeriodo, enfermariasDoDia, enfermariasDoPeriodo,
   sanearIdEnf, sanearIdArea, temValorArea, temValorEnf, pareceDadosDoente,
 } from './estrutura.js';
 import {
   pad, deIso, iso, hojeIso, somaDias, fmtCurta, fmtLonga, inicioSemana, semanaIso,
-  ultimoDiaMes, lerDataTexto, periodoValido,
+  ultimoDiaMes, lerDataTexto, periodoValido, feriado, pascoa,
 } from './datas.js';
 import {
   esc, fmtNum, pl, novoRec, registoVazio, semContagens, limparObs, obsArea,
   limparNome, valorCampo, definirValorCampo, sanear, somaArea, manualArea,
   totalArea, divergeArea, divergeReal, temManual, totalServico, areaCompleta,
   estadoRegisto, textoArFa, rotuloCampo, estatisticasPeriodo, comparacaoPeriodo,
-  diasComparaveis, mediasSemanaFds,
+  diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade,
 } from './calculos.js';
 import {
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
@@ -423,6 +423,8 @@ async function editarEnfermaria(id) {
       ${campoData('enfInicio', 'Em funcionamento desde', inicio, 'Vazio: desde sempre. Antes desta data, a enfermaria não conta para a completude.')}
       <label class="campo" style="margin:0 0 12px">Área<select id="enfAreaNovo">${optsArea}</select></label>
       <label class="interruptor" style="margin:0 0 12px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? 'checked' : ''}><span class="pista"></span><span>Enfermaria facultativa (não afeta a completude)</span></label>
+      <label class="campo" style="margin:0 0 6px">Lotação (camas)<input type="number" id="enfLotacao" inputmode="numeric" min="1" max="${MAX_LOTACAO}" step="1" value="${enf.lotacao || ''}"></label>
+      <p class="info" style="margin:0 0 14px">Opcional. Se um valor registado a exceder, a app pede que o confirme, sem impedir o registo.</p>
       ${campoData('enfDesde', 'Mudança de área ou de caráter facultativo a partir de', getHoje(), NOTA_VIGENCIA)}`,
     ok: 'Guardar',
   });
@@ -435,7 +437,11 @@ async function editarEnfermaria(id) {
   const novoInicio = lerVigencia(c.enfInicio);
   const de = lerVigencia(c.enfDesde);
   if (novoInicio === undefined || de === undefined) return;
+  const lotTxt = String(c.enfLotacao || '').trim();
+  const lotacao = lotTxt ? Number(lotTxt) : null;
+  if (lotacao !== null && !(Number.isInteger(lotacao) && lotacao > 0 && lotacao <= MAX_LOTACAO)) { toast(`A lotação tem de ser um número inteiro entre 1 e ${MAX_LOTACAO}`); return; }
   let nova = { ...enf, nome };
+  if (lotacao) nova.lotacao = lotacao; else delete nova.lotacao;
   if ((novoInicio || '') !== inicio) {
     if (!await confirmarRecuo(novoInicio && inicio ? [novoInicio, inicio].sort()[0] : null)) return;
     nova = definirInicio(nova, novoInicio);
@@ -771,6 +777,13 @@ document.addEventListener('click', async e => {
       await confirmar({ titulo: `Histórico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
       break;
     }
+    case 'definicoes-ind':
+      await confirmar({
+        titulo: 'O que contar em cada indicador',
+        html: `<dl class="lista-def">${INDICADORES.map(i => `<dt>${esc(i.nome)}</dt><dd>${esc(i.def)}</dd>`).join('')}</dl><p class="info">São três contagens independentes: as altas retidas e as de fora de área não somam ao total de altas. Vazio («—») significa «não registado»; para indicar zero, introduza 0.</p>`,
+        soFechar: true,
+      });
+      break;
     case 'auditoria': await verAuditoria(); break;
     case 'limpar-fecho':
       await Sync.definirFechoPeriodo(null);
@@ -961,6 +974,7 @@ document.addEventListener('submit', e => {
   }
 });
 
+document.addEventListener('toggle', e => { if (e.target.matches?.('.faltas')) estado.faltasAbertas = e.target.open; }, true);
 document.addEventListener('focusout', () => {
   setTimeout(() => { if (renderPendente && !(document.activeElement && document.activeElement.matches('input, select'))) render(); }, 50);
 });
@@ -1025,7 +1039,7 @@ Object.assign(globalThis, {
   lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
   somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,
   semContagens, registoVazio, textoArFa, limparObs, limparNome, sanear, textoPdf,
-  estatisticasPeriodo, comparacaoPeriodo, diasComparaveis, mediasSemanaFds,
+  estatisticasPeriodo, comparacaoPeriodo, diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, feriado, pascoa,
   construirTabela, construirTabelas, gerarCSV, gerarHistoricoCSV, gerarXLSX, gerarPDF,
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
   estado, diaFechado, confirmar, toast, toastDesfazer, obsPendentes,

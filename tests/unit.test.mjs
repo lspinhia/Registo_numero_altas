@@ -578,3 +578,54 @@ describe('estrutura com datas de vigência (v2.2)', () => {
     assert.equal(S.ENF.CONT1.area.id, 'E');
   });
 });
+
+describe('dias em falta, feriados e plausibilidade (v2.3)', () => {
+  const plano = x => JSON.parse(JSON.stringify(x));
+  const TODAS = ['3B', '3C', '1A', '1B', '1C', '1D', '2A', '2C', '2B', '2D', '2F'];
+  const rec = (data, enf) => ({ data, enf, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+  const cheio = data => rec(data, Object.fromEntries(TODAS.map(id => [id, 1])));
+
+  it('feriados nacionais, incluindo os móveis', () => {
+    const S = carregarApp().ctx;
+    assert.deepEqual([2024, 2025, 2026, 2027, 2038].map(a => S.pascoa(a)), ['2024-03-31', '2025-04-20', '2026-04-05', '2027-03-28', '2038-04-25']);
+    assert.equal(S.feriado('2027-03-26'), 'Sexta-feira Santa');
+    assert.equal(S.feriado('2027-05-27'), 'Corpo de Deus');
+    assert.equal(S.feriado('2026-12-08'), 'Imaculada Conceição');
+    assert.match(S.feriado('2027-06-13'), /Lisboa/);
+    assert.equal(S.feriado('2026-12-09'), null);
+  });
+
+  it('um feriado em dia de semana não conta como dia útil', () => {
+    const S = carregarApp().ctx;
+    ['2026-12-07', '2026-12-08'].forEach(d => S.dados.set(d, cheio(d))); // segunda-feira e feriado (terça-feira)
+    const m = S.mediasSemanaFds(['2026-12-07', '2026-12-08'], S.dados);
+    assert.deepEqual([m.uteis.dias, m.fds.dias], [1, 1]);
+  });
+
+  it('dias em falta: desde o primeiro registo até ontem, sem períodos fechados', () => {
+    const S = carregarApp().ctx;
+    assert.equal(S.diasEmFalta(S.dados, '2026-12-10').length, 0);
+    S.dados.set('2026-12-04', cheio('2026-12-04'));
+    S.dados.set('2026-12-06', rec('2026-12-06', { '3B': 1 }));
+    S.dados.set('2026-12-08', cheio('2026-12-08'));
+    const lista = f => plano(S.diasEmFalta(S.dados, '2026-12-10', f)).map(x => `${x.data.slice(8)}${x.cls[0]}`).join();
+    assert.equal(lista(null), '09v,07v,06p,05v');
+    assert.equal(lista('2026-12-06'), '09v,07v');
+    S.dados.set('2026-01-01', cheio('2026-01-01'));
+    assert.equal(S.diasEmFalta(S.dados, '2026-12-10').length, 58); // janela de 60 dias, dois completos
+  });
+
+  it('plausibilidade: lotação e valores muito acima do habitual, só com histórico suficiente', () => {
+    const S = carregarApp().ctx;
+    const A = S.AREA_POR_ID.A;
+    const hoje = rec('2026-12-20', { '3B': 9 });
+    for (let i = 1; i <= 9; i++) S.dados.set(S.somaDias('2026-12-20', -i), cheio(S.somaDias('2026-12-20', -i)));
+    assert.equal(S.avisosPlausibilidade(hoje, A, S.dados).length, 0);
+    S.dados.set('2026-12-10', cheio('2026-12-10'));
+    assert.match(S.avisosPlausibilidade(hoje, A, S.dados)[0], /Med\. 3-B, altas: 9 está muito acima do habitual \(média 1,0, máximo 1/);
+    assert.equal(S.avisosPlausibilidade(rec('2026-12-20', { '3B': 4 }), A, S.dados).length, 0);
+    S.aplicarEstrutura({ areas: S.AREAS.map(a => ({ ...a })), enfermarias: S.ENF_LISTA.map(e => ({ ...e, ...(e.id === '3B' ? { lotacao: 3 } : { lotacao: -2 }) })) });
+    assert.equal(S.ENF_LISTA.find(e => e.id === '3C').lotacao, undefined);
+    assert.match(S.avisosPlausibilidade(rec('2026-12-20', { '3B': 4 }), S.AREA_POR_ID.A, S.dados)[0], /4 excede a lotação \(3\)/);
+  });
+});

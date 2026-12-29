@@ -84,8 +84,8 @@ function blocoUteisFds(dias) {
   const m = mediasSemanaFds(dias, dados);
   if (!m.uteis.dias && !m.fds.dias) return '';
   return `<section class="cartao grelha-uteis">
-    <div><span class="gu-rot">Dias úteis (seg.–sex.)</span><b class="gu-val">${fmtMedia(m.uteis.media)}</b><small>${pl(m.uteis.dias, 'dia', 'dias')} · ${m.uteis.soma} altas</small></div>
-    <div><span class="gu-rot">Fim-de-semana (sáb.–dom.)</span><b class="gu-val">${fmtMedia(m.fds.media)}</b><small>${pl(m.fds.dias, 'dia', 'dias')} · ${m.fds.soma} altas</small></div>
+    <div><span class="gu-rot">Dias úteis (exceto feriados)</span><b class="gu-val">${fmtMedia(m.uteis.media)}</b><small>${pl(m.uteis.dias, 'dia', 'dias')} · ${pl(m.uteis.soma, 'alta', 'altas')}</small></div>
+    <div><span class="gu-rot">Fins de semana e feriados</span><b class="gu-val">${fmtMedia(m.fds.media)}</b><small>${pl(m.fds.dias, 'dia', 'dias')} · ${pl(m.fds.soma, 'alta', 'altas')}</small></div>
   </section>`;
 }
 

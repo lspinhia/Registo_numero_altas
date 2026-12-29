@@ -60,6 +60,33 @@ export function lerDataTexto(t) {
   return iso(dt);
 }
 
+/* ---------- Feriados nacionais (Código do Trabalho, art. 234.º) e municipal de Lisboa ---------- */
+export function pascoa(ano) { // algoritmo de Meeus/Jones/Butcher
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return `${ano}-${pad(Math.floor(n / 31))}-${pad((n % 31) + 1)}`;
+}
+const FERIADOS_FIXOS = {
+  '01-01': 'Ano Novo', '04-25': 'Dia da Liberdade', '05-01': 'Dia do Trabalhador', '06-10': 'Dia de Portugal',
+  '06-13': 'Santo António (feriado municipal de Lisboa)',
+  '08-15': 'Assunção de Nossa Senhora', '10-05': 'Implantação da República', '11-01': 'Todos os Santos',
+  '12-01': 'Restauração da Independência', '12-08': 'Imaculada Conceição', '12-25': 'Natal',
+};
+const cacheFeriados = new Map();
+// Nome do feriado nessa data, ou null.
+export function feriado(s) {
+  const ano = Number(s.slice(0, 4));
+  if (!cacheFeriados.has(ano)) {
+    const p = pascoa(ano);
+    cacheFeriados.set(ano, { [somaDias(p, -2)]: 'Sexta-feira Santa', [p]: 'Páscoa', [somaDias(p, 60)]: 'Corpo de Deus' });
+  }
+  return FERIADOS_FIXOS[s.slice(5)] || cacheFeriados.get(ano)[s] || null;
+}
+export const ehFimSemana = s => [0, 6].includes(deIso(s).getDay());
+
 export function rotuloRelativo(s) {
   const h = hojeIso();
   if (s === h) return 'Hoje';

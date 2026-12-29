@@ -1,6 +1,6 @@
-import { lerDataTexto, deIso } from './datas.js';
+import { lerDataTexto, ehFimSemana, feriado, somaDias } from './datas.js';
 import {
-  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, areasEm, areaEm,
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, areasEm, areaEm, enfermariasDoDia,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, MAX_OBS, MAX_NOME,
 } from './estrutura.js';
 
@@ -194,6 +194,7 @@ export function diasComparaveis(dias, diasAnterior, hoje, dadosMap) {
   return { atual, anterior: diasAnterior.slice(0, atual.length), parcial: atual.length < dias.length };
 }
 
+// Dias úteis face a fins de semana e feriados (nacionais e municipal de Lisboa).
 export function mediasSemanaFds(dias, dadosMap) {
   let uSoma = 0, uDias = 0, fSoma = 0, fDias = 0;
   for (const s of dias) {
@@ -201,12 +202,53 @@ export function mediasSemanaFds(dias, dadosMap) {
     if (semContagens(rec)) continue;
     const alt = totalServico(rec, AREAS, 'alt');
     if (alt === null) continue;
-    const dow = deIso(s).getDay();
-    if (dow === 0 || dow === 6) { fSoma += alt; fDias++; }
+    if (ehFimSemana(s) || feriado(s)) { fSoma += alt; fDias++; }
     else { uSoma += alt; uDias++; }
   }
   return {
     uteis: { soma: uSoma, dias: uDias, media: uDias ? uSoma / uDias : null },
     fds: { soma: fSoma, dias: fDias, media: fDias ? fSoma / fDias : null },
   };
+}
+
+/* ---------- Dias em falta e plausibilidade (v2.3) ---------- */
+export const JANELA_FALTAS = 60;
+// Dias sem registo ou incompletos, do mais recente para o mais antigo: até ontem, nos últimos 60 dias,
+// a partir do primeiro dia registado e sem contar os dias de períodos fechados.
+export function diasEmFalta(dadosMap, hoje, fechadosAte = null) {
+  let inicio = null;
+  for (const [d, r] of dadosMap) if (!semContagens(r) && (!inicio || d < inicio)) inicio = d;
+  if (!inicio) return [];
+  let de = somaDias(hoje, -JANELA_FALTAS);
+  if (inicio > de) de = inicio;
+  if (fechadosAte && fechadosAte >= de) de = somaDias(fechadosAte, 1);
+  const res = [];
+  for (let d = somaDias(hoje, -1); d >= de; d = somaDias(d, -1)) {
+    const er = estadoRegisto(dadosMap.get(d));
+    if (!er.completo) res.push({ data: d, cls: er.cls, txt: er.txt });
+  }
+  return res;
+}
+
+export const MIN_DIAS_HABITUAL = 10;
+// Valores que convém confirmar numa área: acima da lotação da enfermaria, ou muito acima do habitual nela
+// (mais do que todos os valores dos 60 dias anteriores e do que a média mais três desvios-padrão). Não bloqueiam nada.
+export function avisosPlausibilidade(rec, area, dadosMap) {
+  if (!rec) return [];
+  const avisos = [];
+  for (const [id, nome, e] of enfermariasDoDia(area, rec)) {
+    for (const i of INDICADORES) {
+      const v = valorEnf(rec, id, i.k);
+      if (v === null || v === 0) continue;
+      if (e.lotacao && v > e.lotacao) { avisos.push(`${nome}, ${i.nome.toLowerCase()}: ${v} excede a lotação (${e.lotacao}).`); continue; }
+      const ant = [];
+      for (let k = 1; k <= 60; k++) { const x = valorEnf(dadosMap.get(somaDias(rec.data, -k)), id, i.k); if (x !== null) ant.push(x); }
+      if (ant.length < MIN_DIAS_HABITUAL) continue;
+      const media = ant.reduce((s, x) => s + x, 0) / ant.length;
+      const dp = Math.sqrt(ant.reduce((s, x) => s + (x - media) ** 2, 0) / ant.length);
+      const max = Math.max(...ant);
+      if (v > max && v > media + 3 * Math.max(dp, 1)) avisos.push(`${nome}, ${i.nome.toLowerCase()}: ${v} está muito acima do habitual (média ${fmtMedia(media)}, máximo ${max} nos 60 dias anteriores).`);
+    }
+  }
+  return avisos;
 }

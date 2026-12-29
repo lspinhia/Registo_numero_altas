@@ -217,6 +217,7 @@ export async function gerarXLSX(f, ts) {
     ['Enfermarias', filt.enf],
     ['Dias com registo no período', ts[0].nComRegisto],
     ...(ts[0].nExcluidos ? [['Dias com registo incompleto excluídos', ts[0].nExcluidos]] : []),
+    ...ts.map(t => [`Definição — ${t.nomeInd}`, IND[t.ind].def]),
     ['Gerado em', new Date().toLocaleString('pt-PT')],
     [],
     cabR,
@@ -314,6 +315,7 @@ export async function gerarPDF(f, ts, copyright = '') {
     });
     y = doc.lastAutoTable.finalY + 6;
     const legenda = [
+      `${t.nomeInd}: ${IND[t.ind].def}`,
       t.linhas.some(l => l.manuais.some(Boolean)) ? '* Total da área introduzido manualmente.' : '',
       t.temIncompletos ? '† Registo incompleto: nem todas as áreas têm total completo nesse dia.' : '',
       corpo.length ? 'Média diária: soma da coluna ÷ número de dias com valor nessa coluna.' : '',
