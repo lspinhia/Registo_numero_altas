@@ -114,7 +114,7 @@ function abrirModal({ titulo, texto = '', html = '', ok = 'Confirmar', cancelar 
     const fim = () => {
       d.removeEventListener('close', fim);
       confirmar.campos = {};
-      d.querySelectorAll('input[id]').forEach(i => { confirmar.campos[i.id] = i.type === 'checkbox' ? i.checked : i.value; });
+      d.querySelectorAll('input[id], select[id]').forEach(i => { confirmar.campos[i.id] = i.type === 'checkbox' ? i.checked : i.value; });
       d.innerHTML = '';
       if (renderPendente) setTimeout(() => onRenderRemoto(), 0);
       if (origem && origem.isConnected) origem.focus();

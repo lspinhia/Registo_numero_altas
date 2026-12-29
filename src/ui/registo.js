@@ -1,6 +1,6 @@
 import {
-  AREAS, AREA_POR_ID, ORDEM_ENF, corTextoArea, enfermariasDoDia, pareceDadosDoente,
-  INDICADORES, MAX_OBS,
+  AREAS, AREA_POR_ID, ORDEM_ENF, estiloCorArea, areasAtivas, areasDoDia,
+  enfermariasDoDia, pareceDadosDoente, INDICADORES, MAX_OBS,
 } from '../estrutura.js';
 import {
   INICIAIS, pad, deIso, fmtCurta, fmtLonga, diaAbrev, nomeMes, ultimoDiaMes,
@@ -121,34 +121,35 @@ export function cartaoArea(a, rec, somenteLeitura = false) {
       ${campoSimples(`${pRet}:${id}`, rec?.[pRet]?.[id], `Altas retidas, ${rotAria}`, somenteLeitura)}
       ${campoSimples(`${pFda}:${id}`, rec?.[pFda]?.[id], `Fora de área, ${rotAria}`, somenteLeitura)}
     </div>`;
-  return `<section class="cartao area ${desenrolada ? 'aberta' : ''}" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
-    <header class="area-cab" data-desenrolar="${a.id}">
-      <h2 class="area-h"><button type="button" class="area-botao" aria-expanded="${desenrolada}" aria-controls="corpo-${a.id}"><span class="area-nome">${a.nome}</span><span class="area-sub">${listaEnf.map(e => esc(e[1])).join(' · ')}</span></button></h2>
-      <div class="area-total"><span class="n" data-total-area="${a.id}">—</span><span class="origem" data-origem-area="${a.id}"></span></div>
+  return `<section class="cartao area ${desenrolada ? 'aberta' : ''}" style="${estiloCorArea(a)}">
+    <header class="area-cab" data-desenrolar="${esc(a.id)}">
+      <h2 class="area-h"><button type="button" class="area-botao" aria-expanded="${desenrolada}" aria-controls="corpo-${esc(a.id)}"><span class="area-nome">${esc(a.nome)}${a.ativa === false ? ' <small class="badge-arq">arquivada</small>' : ''}</span><span class="area-sub">${listaEnf.length ? listaEnf.map(e => esc(e[1])).join(' · ') : 'Sem enfermarias'}</span></button></h2>
+      <div class="area-total"><span class="n" data-total-area="${esc(a.id)}">—</span><span class="origem" data-origem-area="${esc(a.id)}"></span></div>
       <span class="chev">${SVG_CHEV}</span>
     </header>
     <div class="area-mini">
-      <span>Retidas <b data-tot-ret="${a.id}">—</b></span><span>Fora de área <b data-tot-fda="${a.id}">—</b></span>
-      <span class="aviso-mini" data-aviso-mini="${a.id}" hidden>⚠ divergência</span>
-      <span class="obs-mini" data-obs-mini="${a.id}" ${obsVal ? '' : 'hidden'} title="Tem observação">Obs.</span>
+      <span>Retidas <b data-tot-ret="${esc(a.id)}">—</b></span><span>Fora de área <b data-tot-fda="${esc(a.id)}">—</b></span>
+      <span class="aviso-mini" data-aviso-mini="${esc(a.id)}" hidden>⚠ divergência</span>
+      <span class="obs-mini" data-obs-mini="${esc(a.id)}" ${obsVal ? '' : 'hidden'} title="Tem observação">Obs.</span>
     </div>
-    <div class="area-corpo" id="corpo-${a.id}" ${desenrolada ? '' : 'hidden'}>
-      <div class="aviso" data-aviso-area="${a.id}" hidden></div>
-      <div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
-      ${listaEnf.map(([id, nome, meta]) => linha(nome, 'enf', 'ret', 'fda', id, nome, meta && meta.ativa === false)).join('')}
+    <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? '' : 'hidden'}>
+      <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
+      ${listaEnf.length ? `<div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
+      ${listaEnf.map(([id, nome, meta]) => linha(nome, 'enf', 'ret', 'fda', id, nome, meta && meta.ativa === false)).join('')}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta área. Pode adicionar enfermarias em Definições ou usar o total manual.</p>'}
       <div class="manual">
-        <label class="interruptor"><input type="checkbox" data-manual-toggle="${a.id}" ${aberto ? 'checked' : ''} ${dis}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>
-        <div data-manual-linha="${a.id}" ${aberto ? '' : 'hidden'}>${linha(`Total ${a.id}`, 'man', 'mret', 'mfda', a.id, `total manual da ${a.nome}`)}</div>
+        <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? 'checked' : ''} ${dis}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>
+        <div data-manual-linha="${esc(a.id)}" ${aberto ? '' : 'hidden'}>${linha(`Total ${a.id}`, 'man', 'mret', 'mfda', a.id, `total manual da ${a.nome}`)}</div>
       </div>
-      <label class="obs-linha"><span>Obs.</span><input type="text" data-campo="obs:${a.id}" maxlength="${MAX_OBS}" value="${esc(obsVal)}" placeholder="Observações da área (opcional)" autocomplete="off" enterkeyhint="next" aria-label="Observações, ${a.nome}" ${dis}></label>
-      <div class="obs-aviso" data-obs-aviso="${a.id}" ${pareceDadosDoente(obsVal) ? '' : 'hidden'}>⚠ Este texto contém uma sequência numérica longa (8–9 dígitos). Confirme que não inclui dados identificativos de doentes.</div>
-      ${somenteLeitura ? '' : `<div class="area-rodape"><button type="button" class="link btn-area-zero" data-area-zero="${a.id}">Área sem altas (0)</button></div>`}
+      <label class="obs-linha"><span>Obs.</span><input type="text" data-campo="obs:${esc(a.id)}" maxlength="${MAX_OBS}" value="${esc(obsVal)}" placeholder="Observações da área (opcional)" autocomplete="off" enterkeyhint="next" aria-label="Observações, ${esc(a.nome)}" ${dis}></label>
+      <div class="obs-aviso" data-obs-aviso="${esc(a.id)}" ${pareceDadosDoente(obsVal) ? '' : 'hidden'}>⚠ Este texto contém uma sequência numérica longa (8–9 dígitos). Confirme que não inclui dados identificativos de doentes.</div>
+      ${somenteLeitura ? '' : `<div class="area-rodape"><button type="button" class="link btn-area-zero" data-area-zero="${esc(a.id)}">Área sem altas (0)</button></div>`}
     </div>
   </section>`;
 }
 
 export function vistaRegisto() {
   const rec = dados.get(estado.data);
+  const areasVis = areasDoDia(rec);
   const fechado = diaFechado(estado.data);
   const bloqueado = fechado && Sync.ativo && !Sync.admin;
   const bannerFechado = fechado
@@ -156,14 +157,15 @@ export function vistaRegisto() {
       ? '🔒 Período fechado pelo administrador (apenas consulta).'
       : '🔒 Período fechado: como administrador, pode efetuar correções mediante confirmação.'}</div>`
     : '';
+  const todasAbertas = areasVis.length > 0 && areasVis.every(a => estado.areasAbertas.has(a.id));
   return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Serviço neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">—</div>
     </section>
-    ${AREAS.map(a => cartaoArea(a, rec, bloqueado)).join('')}
+    ${areasVis.map(a => cartaoArea(a, rec, bloqueado)).join('')}
     <div class="acoes-dia">
-      <button class="btn sec" data-acao="desenrolar-todas">${estado.areasAbertas.size === AREAS.length ? 'Recolher todas as áreas' : 'Expandir todas as áreas'}</button>
+      <button class="btn sec" data-acao="desenrolar-todas">${todasAbertas ? 'Recolher todas as áreas' : 'Expandir todas as áreas'}</button>
       ${bloqueado ? '' : '<button class="btn sec" data-acao="sem-altas">Dia sem altas (todos os indicadores a 0)</button>'}
       ${Sync.ativo ? '<button class="btn sec" data-acao="historico-dia">Histórico de alterações do dia</button>' : ''}
       ${bloqueado ? '' : '<button class="btn perigo" data-acao="limpar-dia">Apagar registo do dia</button>'}
@@ -204,7 +206,7 @@ export function atualizarResumo() {
   const temObs = AREAS.some(a => obsArea(rec, a));
   q('#resumoSub').textContent = er.cls === 'vazio'
     ? (temObs ? 'Ainda sem registo (apenas observações)' : 'Ainda sem registo')
-    : `${er.completo ? 'Registo completo' : `Registo incompleto: ${er.n} de ${AREAS.length} áreas completas`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
+    : `${er.completo ? 'Registo completo' : `Registo incompleto: ${er.n} de ${areasAtivas().length} áreas completas`} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
   const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
   if (cel) {
     const arfa = textoArFa(rec);

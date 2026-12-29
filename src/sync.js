@@ -1,6 +1,6 @@
 import { hojeIso, somaDias, iso, lerDataTexto, fmtCurta } from './datas.js';
 import {
-  aplicarEstrutura, payloadEstrutura, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
+  AREAS, aplicarEstrutura, payloadEstrutura, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
 } from './estrutura.js';
 import {
   campoValido, valorValido, rotuloCampo, valorCampo, definirValorCampo, novoRec,
@@ -146,9 +146,11 @@ export const Sync = {
     this.cancelarEstrutura = this.fb.onSnapshot(this.refEstrutura(), { includeMetadataChanges: true }, snap => {
       if (snap.metadata.hasPendingWrites) return;
       if (snap.exists()) {
+        const antesAreas = new Set(AREAS.map(a => a.id));
         const antes = new Set(ORDEM_ENF);
         aplicarEstrutura(snap.data(), true);
-        // Garante que novas enfermarias ficam selecionadas por defeito na exportação.
+        // Garante que novas áreas ativas e enfermarias ficam selecionadas por defeito na exportação.
+        AREAS.forEach(a => { if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id); });
         ORDEM_ENF.forEach(id => { if (!antes.has(id)) estado.exp.enf.add(id); });
       } else if (!snap.metadata.fromCache) {
         aplicarEstrutura(null, false);
@@ -164,13 +166,15 @@ export const Sync = {
     if (this.cancelarEstrutura) { this.cancelarEstrutura(); this.cancelarEstrutura = null; }
   },
 
-  async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte) {
+  async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
     if (!this.admin) { toast('Só os administradores podem alterar a estrutura do Serviço'); return false; }
-    const payload = payloadEstrutura(enfermarias, fechadosAte);
+    const payload = payloadEstrutura(enfermarias, fechadosAte, areas);
     try {
       await this.fb.setDoc(this.refEstrutura(), payload);
+      const antesAreas = new Set(AREAS.map(a => a.id));
       const antes = new Set(ORDEM_ENF);
       aplicarEstrutura(payload, true);
+      AREAS.forEach(a => { if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id); });
       ORDEM_ENF.forEach(id => { if (!antes.has(id)) estado.exp.enf.add(id); });
       toast('Estrutura do Serviço guardada');
       hooks.render();
@@ -179,7 +183,7 @@ export const Sync = {
   },
 
   async definirFechoPeriodo(data) {
-    return this.guardarEstrutura(ENF_LISTA, data || null);
+    return this.guardarEstrutura(ENF_LISTA, data || null, AREAS);
   },
 
   async tornarAdmin() {

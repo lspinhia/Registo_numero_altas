@@ -1,6 +1,6 @@
-import { AREAS, INDICADORES, corTextoArea, enfermariasDoPeriodo } from '../estrutura.js';
+import { INDICADORES, estiloCorArea, areasDoPeriodo, enfermariasDoPeriodo } from '../estrutura.js';
 import { deIso, iso, pad, somaDias, inicioSemana, periodoValido } from '../datas.js';
-import { pl } from '../calculos.js';
+import { esc, pl } from '../calculos.js';
 import { dados } from '../bd.js';
 import { estado, getHoje } from '../estado.js';
 import { Sync } from '../sync.js';
@@ -31,13 +31,14 @@ export function atalhosPeriodo() {
 export function vistaExportar() {
   const f = estado.exp;
   const at = atalhosPeriodo();
-  const areasSel = AREAS.filter(a => f.areas.has(a.id));
-  if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
-    Sync.garantirPeriodo(f.de, f.ate).then(mudou => { if (mudou && estado.tab === 'exportar') onRenderRemoto(); });
-  }
   const datasValidas = [];
   if (f.de <= f.ate && periodoValido(f)) {
     for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) datasValidas.push(d);
+  }
+  const areasVis = areasDoPeriodo(datasValidas, dados);
+  const areasSel = areasVis.filter(a => f.areas.has(a.id));
+  if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
+    Sync.garantirPeriodo(f.de, f.ate).then(mudou => { if (mudou && estado.tab === 'exportar') onRenderRemoto(); });
   }
   const tabs = construirTabelas(f);
   const tab = tabs[0] || { nComRegisto: 0, nExcluidos: 0, temIncompletos: false };
@@ -59,14 +60,14 @@ export function vistaExportar() {
     </section>
     <section class="cartao">
       <h2 class="tit">Áreas <span><button class="link" data-acao="areas-todas">Todas</button></span></h2>
-      <div class="chips">${AREAS.map(a => `<button class="chip ${f.areas.has(a.id) ? 'ativo' : ''}" style="--cor:${a.cor}" data-toggle-area="${a.id}">${a.nome}</button>`).join('')}</div>
+      <div class="chips">${areasVis.map(a => `<button class="chip ${f.areas.has(a.id) ? 'ativo' : ''}" style="--cor:${a.cor}" data-toggle-area="${esc(a.id)}">${esc(a.nome)}${a.ativa === false ? ' (arq.)' : ''}</button>`).join('')}</div>
     </section>
     <section class="cartao">
       <h2 class="tit">Enfermarias <span><button class="link" data-acao="enf-todas">Todas</button><button class="link" data-acao="enf-nenhuma">Nenhuma</button></span></h2>
       ${areasSel.length ? areasSel.map(a => {
         const lista = enfermariasDoPeriodo(a, datasValidas, dados);
-        return `<div class="grupo-enf" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}"><h3>${a.nome}</h3>
-          <div class="chips">${lista.map(([id, nome, meta]) => `<button class="chip ${f.enf.has(id) ? 'ativo' : ''}" data-toggle-enf="${id}">${nome}${meta && meta.ativa === false ? ' (arq.)' : ''}</button>`).join('')}</div></div>`;
+        return `<div class="grupo-enf" style="${estiloCorArea(a)}"><h3>${esc(a.nome)}${a.ativa === false ? ' (arq.)' : ''}</h3>
+          <div class="chips">${lista.map(([id, nome, meta]) => `<button class="chip ${f.enf.has(id) ? 'ativo' : ''}" data-toggle-enf="${esc(id)}">${esc(nome)}${meta && meta.ativa === false ? ' (arq.)' : ''}</button>`).join('')}</div></div>`;
       }).join('') : '<p class="info">Selecione pelo menos uma área.</p>'}
       <p class="info">O ficheiro inclui as enfermarias selecionadas e o total de cada área selecionada.</p>
     </section>

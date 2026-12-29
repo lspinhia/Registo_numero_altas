@@ -414,3 +414,52 @@ describe('segurança e produção (v2.0.1)', () => {
     assert.ok(!xlsx.includes('"0.18.5"'), 'SheetJS não deve ser 0.18.5');
   });
 });
+
+describe('áreas configuráveis (v2.1)', () => {
+  const app = carregarApp();
+
+  it('cria, edita, arquiva e remove áreas preservando histórico e completude', () => {
+    assert.equal(app.call('sanearIdArea', 'Área Extra 1'), 'AREAEXTRA1');
+    app.eval(`
+      aplicarEstrutura({
+        areas: [
+          { id: 'A', nome: 'Área A', cor: '#0e7490', ativa: true, ordem: 0 },
+          { id: 'B', nome: 'Área B', cor: '#4f46e5', ativa: true, ordem: 1 },
+          { id: 'C', nome: 'Área C', cor: '#c2410c', ativa: true, ordem: 2 },
+          { id: 'D', nome: 'Área D', cor: '#be185d', ativa: true, ordem: 3 },
+          { id: 'E', nome: 'Contingência', cor: '#047857', ativa: true, ordem: 4 },
+          { id: 'TMP', nome: 'Temporária', cor: '#7c3aed', ativa: true, ordem: 5 },
+        ],
+        enfermarias: [
+          ...ENF_LISTA.map(e => ({ ...e })),
+          { id: 'CE1', nome: 'Cont. E-1', area: 'E', ativa: true, opcional: false, ordem: 12 },
+        ],
+      }, false);
+    `);
+    assert.equal(app.eval('AREA_POR_ID.E.nome'), 'Contingência');
+    assert.equal(app.eval('ENF.CE1.area.id'), 'E');
+    assert.equal(app.eval('TODOS_CAMPOS.includes("man_E") && TODOS_CAMPOS.includes("obs_E")'), true);
+
+    // Área ativa sem enfermarias obrigatórias (TMP) não bloqueia completude.
+    const areaTmp = app.eval('AREA_POR_ID.TMP');
+    const recBase = { data: '2026-12-20', enf: { '3B': 1 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} };
+    assert.equal(app.call('areaCompleta', recBase, areaTmp), true);
+
+    // Arquivar área E oculta-a em dias sem valores, mas mantém-na visível em dias com histórico (man_E / obs_E / CE1).
+    app.eval(`
+      aplicarEstrutura({
+        areas: AREAS.filter(a => a.id !== 'TMP').map(a => a.id === 'E' ? { ...a, ativa: false } : { ...a }),
+        enfermarias: ENF_LISTA.map(e => ({ ...e })),
+      }, false);
+    `);
+    assert.equal(app.eval('AREA_POR_ID.TMP'), undefined);
+    const recSemE = { data: '2026-12-21', enf: { '3B': 1 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} };
+    const recComObsE = { data: '2026-12-10', enf: {}, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: { E: 'Abertura de contingência' } };
+    const recComManE = { data: '2026-12-11', enf: {}, ret: {}, fda: {}, man: { E: 4 }, mret: {}, mfda: {}, obs: {} };
+    assert.equal(app.call('areasDoDia', recSemE).some(a => a.id === 'E'), false);
+    assert.equal(app.call('areasDoDia', recComObsE).some(a => a.id === 'E'), true);
+    assert.equal(app.call('areasDoDia', recComManE).some(a => a.id === 'E'), true);
+    assert.equal(app.call('areaCompleta', recSemE, app.eval('AREA_POR_ID.E')), true);
+    app.eval('aplicarEstrutura(null, false)');
+  });
+});

@@ -1,6 +1,6 @@
 import { lerDataTexto, deIso } from './datas.js';
 import {
-  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS,
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS, areasAtivas,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, MAX_OBS, MAX_NOME,
 } from './estrutura.js';
 
@@ -127,20 +127,22 @@ export function divergeReal(rec, area, ind = 'alt') {
   return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === area.enf.length;
 }
 
-/* Completude do registo de um dia (indicador Altas): uma área está completa quando tem total manual
- * de altas ou todas as enfermarias ativas e obrigatórias com valor (UCIMI e arquivadas não são obrigatórias). */
+/* Completude do registo de um dia (indicador Altas): uma área está completa quando está arquivada,
+ * tem total manual de altas, não tem enfermarias obrigatórias ativas, ou tem todas preenchidas. */
 export function areaCompleta(rec, a) {
+  if (a.ativa === false) return true;
   if (manualArea(rec, a) !== null) return true;
   const obrigatorias = a.todasEnf.filter(e => e.ativa !== false && !ENF_OPCIONAIS.has(e.id));
-  if (!obrigatorias.length) return enfComValor(rec, a) > 0;
+  if (!obrigatorias.length) return true;
   return obrigatorias.every(e => valorEnf(rec, e.id) !== null);
 }
 export function estadoRegisto(rec) {
   if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
-  const n = AREAS.filter(a => areaCompleta(rec, a)).length;
-  return n === AREAS.length
+  const ativas = areasAtivas();
+  const n = ativas.filter(a => areaCompleta(rec, a)).length;
+  return n === ativas.length
     ? { cls: 'completo', completo: true, n, txt: 'Completo' }
-    : { cls: 'parcial', completo: false, n, txt: `Incompleto (${n}/${AREAS.length} áreas)` };
+    : { cls: 'parcial', completo: false, n, txt: `Incompleto (${n}/${ativas.length} áreas)` };
 }
 
 // Linha «x/x» (altas retidas/fora de área) do quadrado do calendário; vazia quando nenhum está preenchido.
