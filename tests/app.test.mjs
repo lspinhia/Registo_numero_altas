@@ -5,11 +5,12 @@ import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { chromium, devices } from 'playwright';
 
 const RAIZ = fileURLToPath(new URL('../', import.meta.url));
-const SAIDA = process.env.SAIDA || '/tmp/teste-altas';
+const SAIDA = process.env.SAIDA || join(tmpdir(), 'teste-altas');
 await mkdir(SAIDA, { recursive: true });
 const TIPOS = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.txt': 'text/plain' };
 const servidor = createServer(async (req, res) => {
@@ -65,7 +66,7 @@ async function descarregar(X, seletor, nome) {
   await preencher(L, 'enf:3B', 3); await preencher(L, 'ret:3B', 1); await preencher(L, 'fda:3B', 2);
   await preencher(L, 'enf:3C', 2);
   verifica('total do Serviço com dados parciais', (await L.p.textContent('#resumoTotal')) === '5');
-  verifica('resumo indica registo incompleto', /incompleto/i.test(await L.p.textContent('#resumoSub')));
+  verifica('resumo indica registo incompleto (1 de 4 áreas completas)', /1 de 4 áreas completas/i.test(await L.p.textContent('#resumoSub')));
   verifica('calendário assinala dia incompleto', await L.p.evaluate(() => document.querySelector(`.cal-dia[data-dia="${estado.data}"]`).classList.contains('parcial')));
   // dia completo: as restantes áreas
   // a UCIMI não é necessária para o registo estar completo
@@ -144,6 +145,8 @@ async function descarregar(X, seletor, nome) {
   await L.p.click('[data-seg="mes"]');
   await L.p.screenshot({ path: join(SAIDA, 'mes.png'), fullPage: true });
   verifica('vista mensal com área e enfermaria', (await L.p.locator('.tit-seccao', { hasText: 'Por área no mês' }).count()) === 1);
+  const ponto = await L.p.evaluate(() => { const el = document.querySelector('.grelha-ind .ponto'); if (!el) return null; const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+  verifica('pontos de cor visíveis nos totais', !!ponto && ponto.w > 0 && ponto.h > 0, JSON.stringify(ponto));
   verifica('vista mensal marca dias incompletos', (await L.p.locator('.marca-inc').count()) > 0);
   verifica('segmentado com aria-pressed', (await L.p.getAttribute('[data-seg="mes"]', 'aria-pressed')) === 'true');
   // Média por coluna = soma ÷ dias com valor (M4)
@@ -316,6 +319,24 @@ if (!emuladores) {
   verifica('importação não substitui valor mais recente', (await valor(B, 'enf:3C', dataHoje)) !== 99);
   await B.p.evaluate(() => Sync.garantirPeriodo('2026-01-01', '2026-01-31')); await espera(1000);
   verifica('valor importado sincronizado (mês antigo obtido a pedido)', (await valor(B, 'enf:2F', '2026-01-15')) === 11);
+  // Regressão 60 dias: recarregar com dia sincronizado >60 dias em meta (mas fora de Sync.remoto) não gera erro.
+  await B.p.evaluate(() => { localStorage.setItem(Sync.chaveSincTotal(), '1'); });
+  await B.p.reload(); await B.p.waitForSelector('.area'); await espera(3500);
+  verifica('regressão 60 dias: recarregar não reenvia dias antigos nem mostra erro', (await B.p.evaluate(() => Sync.avisoRecusa)) === '' && (await B.p.evaluate(() => pendentesLocais.size)) === 0);
+  // Fila de diálogos concorrentes
+  const modalOk = await B.p.evaluate(async () => {
+    const p1 = confirmar({ titulo: 'Primeiro', texto: '1', soFechar: true });
+    const p2 = confirmar({ titulo: 'Segundo', texto: '2', soFechar: true });
+    const t1 = document.getElementById('mTit')?.textContent;
+    document.querySelector('#modal [data-r="1"]').click();
+    await p1;
+    await new Promise(r => setTimeout(r, 50));
+    const t2 = document.getElementById('mTit')?.textContent;
+    document.querySelector('#modal [data-r="1"]').click();
+    await p2;
+    return [t1, t2];
+  });
+  verifica('diálogos concorrentes ficam em fila sem colisão', modalOk[0] === 'Primeiro' && modalOk[1] === 'Segundo', modalOk.join(' -> '));
   // Colega não pode importar
   await B.p.click('[data-tab="definicoes"]');
   await B.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
