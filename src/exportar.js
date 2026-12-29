@@ -1,6 +1,6 @@
 import { VERSAO } from './versao.js';
 import {
-  AREAS, INDICADORES, IND, TODOS_CAMPOS, ORDEM_ENF, enfermariasDoPeriodo,
+  AREAS, INDICADORES, IND, TODOS_CAMPOS, ORDEM_ENF, areasDoPeriodo, enfermariasDoPeriodo,
 } from './estrutura.js';
 import {
   fmtCurta, diaSemana, diaAbrev, somaDias, hojeIso, periodoValido,
@@ -28,16 +28,17 @@ export const podePartilhar = (() => {
 })();
 
 export function construirTabela(f, ind = 'alt') {
-  const areas = AREAS.filter(a => f.areas.has(a.id));
   const datasValidas = [];
-  if (f.de <= f.ate && areas.length && periodoValido(f)) {
+  if (f.de <= f.ate && periodoValido(f)) {
     for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) datasValidas.push(d);
   }
+  const areasVis = areasDoPeriodo(datasValidas, dados);
+  const areas = areasVis.filter(a => f.areas.has(a.id));
   const grupos = areas.map(a => ({
     area: a,
     enf: enfermariasDoPeriodo(a, datasValidas, dados).filter(([id]) => f.enf.has(id)),
   }));
-  const todas = areas.length === AREAS.length;
+  const todas = areas.length === areasVis.length;
   const rotTotal = todas ? 'Total do Serviço' : 'Total das áreas selecionadas';
   const colunas = [];
   grupos.forEach(g => {
@@ -280,8 +281,8 @@ export async function gerarPDF(f, ts, copyright = '') {
     const h1 = [{ content: 'Data', rowSpan: 2 }, { content: 'Dia', rowSpan: 2 }];
     const h2 = [];
     t.grupos.forEach(g => {
-      h1.push({ content: g.area.nome, colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: 'center' } });
-      g.enf.forEach(([, nome]) => h2.push({ content: nome.replace('Med. ', ''), styles: { fillColor: clarear(hexRgb(g.area.cor), .25) } }));
+      h1.push({ content: textoPdf(g.area.nome), colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: 'center' } });
+      g.enf.forEach(([, nome]) => h2.push({ content: textoPdf(nome.replace('Med. ', '')), styles: { fillColor: clarear(hexRgb(g.area.cor), .25) } }));
       h2.push({ content: 'Total', styles: { fillColor: clarear(hexRgb(g.area.cor), .1) } });
     });
     h1.push({ content: t.rotTotal === 'Total do Serviço' ? 'Total do Serviço' : 'Total', rowSpan: 2, styles: { fillColor: PRIM } });
@@ -341,7 +342,7 @@ export async function gerarPDF(f, ts, copyright = '') {
     autoTable(doc, {
       startY: y + 3,
       head: [['Data', 'Dia', 'Área', 'Observação']],
-      body: base.linhas.flatMap(l => base.areas.filter(a => obsArea(dados.get(l.data), a)).map(a => [fmtCurta(l.data), diaAbrev(l.data), a.nome, textoPdf(obsArea(dados.get(l.data), a))])),
+      body: base.linhas.flatMap(l => base.areas.filter(a => obsArea(dados.get(l.data), a)).map(a => [fmtCurta(l.data), diaAbrev(l.data), textoPdf(a.nome), textoPdf(obsArea(dados.get(l.data), a))])),
       theme: 'striped',
       margin: { left: 10, right: 10, bottom: 14 },
       styles: { fontSize: 8.5, cellPadding: 1.4 },

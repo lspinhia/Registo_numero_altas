@@ -1,5 +1,8 @@
 import { VERSAO, COPYRIGHT } from '../versao.js';
-import { AREAS, ENF_LISTA, MAX_NOME, estadoEstrutura, corTextoArea } from '../estrutura.js';
+import {
+  AREAS, AREA_BASE_IDS, CORES_AREA, ENF_LISTA, MAX_NOME, estadoEstrutura,
+  estiloCorArea, areasAtivas, temValorArea,
+} from '../estrutura.js';
 import { esc, limparNome, pl } from '../calculos.js';
 import { dados, pendentesLocais } from '../bd.js';
 import { Sync } from '../sync.js';
@@ -124,28 +127,55 @@ function blocoSincronizacao() {
 
 function blocoEstrutura() {
   if (!Sync.ativo || !Sync.admin) return '';
-  const porArea = AREAS.map(a => {
+  const nAtivas = areasAtivas().length;
+  const listaAreas = AREAS.map(a => {
+    const nEnf = ENF_LISTA.filter(e => e.area === a.id && e.ativa).length;
+    const totalEnf = ENF_LISTA.filter(e => e.area === a.id).length;
+    const podeRemover = !AREA_BASE_IDS.has(a.id) && totalEnf === 0 && ![...dados.values()].some(r => temValorArea(r, a));
+    const podeArquivar = !(a.ativa && nAtivas <= 1);
+    return `<li class="enf-item${a.ativa ? '' : ' enf-arq'}">
+      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} · ${pl(nEnf, 'enf.', 'enf.')})</small>${a.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</span>
+      <span class="ua-acoes">
+        <button type="button" class="link" data-area-editar="${esc(a.id)}">Editar</button>
+        ${podeArquivar ? `<button type="button" class="link${a.ativa ? ' perigo-link' : ''}" data-area-toggle="${esc(a.id)}">${a.ativa ? 'Arquivar' : 'Reativar'}</button>` : ''}
+        ${podeRemover ? `<button type="button" class="link perigo-link" data-area-remover="${esc(a.id)}">Remover</button>` : ''}
+      </span>
+    </li>`;
+  }).join('');
+  const porArea = AREAS.filter(a => a.ativa || ENF_LISTA.some(e => e.area === a.id)).map(a => {
     const itens = ENF_LISTA.filter(e => e.area === a.id);
-    return `<div class="est-area" style="--cor-txt:${corTextoArea(a.id)}">
-      <h3>${a.nome}</h3>
-      <ul class="lista-enf">${itens.map(e => `<li class="enf-item${e.ativa ? '' : ' enf-arq'}">
+    return `<div class="est-area" style="${estiloCorArea(a)}">
+      <h3>${esc(a.nome)}${a.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</h3>
+      ${itens.length ? `<ul class="lista-enf">${itens.map(e => `<li class="enf-item${e.ativa ? '' : ' enf-arq'}">
         <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ''}${e.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</span>
         <span class="ua-acoes">
           <button type="button" class="link" data-enf-editar="${esc(e.id)}">Editar</button>
           <button type="button" class="link${e.ativa ? ' perigo-link' : ''}" data-enf-toggle="${esc(e.id)}">${e.ativa ? 'Arquivar' : 'Reativar'}</button>
         </span>
-      </li>`).join('')}</ul>
+      </li>`).join('')}</ul>` : '<p class="info" style="margin:2px 0 6px">Sem enfermarias nesta área.</p>'}
     </div>`;
   }).join('');
+  const optsAreas = areasAtivas().map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('');
   return `<h2 class="tit-seccao">Estrutura do Serviço (administrador)</h2>
     <section class="cartao">
-      <p class="info" style="margin-top:0">Adicione enfermarias de contingência ou arquive enfermarias temporariamente encerradas. As enfermarias arquivadas preservam sempre os dados históricos.</p>
+      <p class="info" style="margin-top:0">Crie, edite, arquive ou remova áreas e enfermarias (por exemplo, contingências). Áreas ou enfermarias com histórico nunca perdem dados ao serem arquivadas.</p>
+      <h3 class="est-subtit">Áreas</h3>
+      <ul class="lista-enf lista-areas">${listaAreas}</ul>
+      <form class="form-enf form-area" data-form="add-area" autocomplete="off">
+        <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Contingência)" required aria-label="Nome da nova área">
+        <input type="text" name="id" maxlength="12" placeholder="Código (opcional, ex.: E)" aria-label="Código da nova área">
+        <select name="cor" aria-label="Cor da nova área">
+          ${CORES_AREA.map(c => `<option value="${c.cor}">${c.nome}</option>`).join('')}
+        </select>
+        <button type="submit" class="btn sec pequeno">Adicionar área</button>
+      </form>
+      <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
       ${porArea}
       <form class="form-enf" data-form="add-enf" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Contingência 1)" required aria-label="Nome da nova enfermaria">
         <input type="text" name="id" maxlength="12" placeholder="Código (opcional, ex.: CONT1)" aria-label="Código da nova enfermaria">
         <select name="area" aria-label="Área">
-          ${AREAS.map(a => `<option value="${a.id}">${a.nome}</option>`).join('')}
+          ${optsAreas}
         </select>
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (não afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>

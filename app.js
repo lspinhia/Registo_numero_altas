@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.0.1";
+  var VERSAO = "2.1.0";
   var DATA_VERSAO = "2026-12-29";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -18,11 +18,22 @@
   var MAX_OBS = 200;
   var MAX_NOME = 60;
   var MAX_ENF_TOTAL = 40;
+  var MAX_AREAS_TOTAL = 16;
+  var CORES_AREA = [
+    { cor: "#0e7490", escuro: "#38bdf8", nome: "Azul petr\xF3leo" },
+    { cor: "#4f46e5", escuro: "#a5b4fc", nome: "\xCDndigo" },
+    { cor: "#c2410c", escuro: "#fb923c", nome: "Laranja" },
+    { cor: "#be185d", escuro: "#f472b6", nome: "Rosa" },
+    { cor: "#047857", escuro: "#34d399", nome: "Verde esmeralda" },
+    { cor: "#7c3aed", escuro: "#c4b5fd", nome: "Violeta" },
+    { cor: "#b45309", escuro: "#fbbf24", nome: "\xC2mbar" },
+    { cor: "#0369a1", escuro: "#60a5fa", nome: "Azul" }
+  ];
   var AREAS_BASE = [
-    { id: "A", nome: "\xC1rea A", cor: "#0e7490" },
-    { id: "B", nome: "\xC1rea B", cor: "#4f46e5" },
-    { id: "C", nome: "\xC1rea C", cor: "#c2410c" },
-    { id: "D", nome: "\xC1rea D", cor: "#be185d" }
+    { id: "A", nome: "\xC1rea A", cor: "#0e7490", ativa: true, ordem: 0 },
+    { id: "B", nome: "\xC1rea B", cor: "#4f46e5", ativa: true, ordem: 1 },
+    { id: "C", nome: "\xC1rea C", cor: "#c2410c", ativa: true, ordem: 2 },
+    { id: "D", nome: "\xC1rea D", cor: "#be185d", ativa: true, ordem: 3 }
   ];
   var ENFERMARIAS_BASE = [
     { id: "3B", nome: "Med. 3-B", area: "A", ativa: true, opcional: false, ordem: 0 },
@@ -38,29 +49,62 @@
     { id: "2D", nome: "Med. 2-D", area: "D", ativa: true, opcional: false, ordem: 10 },
     { id: "2F", nome: "Med. 2-F", area: "D", ativa: true, opcional: false, ordem: 11 }
   ];
+  var AREA_BASE_IDS = new Set(AREAS_BASE.map((a) => a.id));
   var ENF_BASE_IDS = new Set(ENFERMARIAS_BASE.map((e) => e.id));
-  var AREAS = AREAS_BASE.map((a) => ({ ...a, enf: [], todasEnf: [] }));
-  var AREA_POR_ID = Object.fromEntries(AREAS.map((a) => [a.id, a]));
+  var AREAS = [];
+  var AREA_POR_ID = {};
   var ENF = {};
   var ORDEM_ENF = [];
   var ENF_OPCIONAIS = /* @__PURE__ */ new Set();
   var ENF_LISTA = [];
   var TODOS_CAMPOS = [];
   var estadoEstrutura = { fechadosAte: null, personalizada: false };
-  var corTextoArea = (id) => `var(--cor-${id})`;
-  function sanearIdEnf(txt) {
+  var corEscuraArea = (cor) => {
+    const c = String(cor || "").toLowerCase();
+    return CORES_AREA.find((x) => x.cor.toLowerCase() === c)?.escuro || "#5cc4cf";
+  };
+  var estiloCorArea = (a) => `--cor:${a.cor};--cor-txt:${a.cor};--cor-txt-escuro:${a.corEscuro || corEscuraArea(a.cor)}`;
+  function sanearId(txt) {
     return String(txt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
   }
+  var sanearIdEnf = sanearId;
+  var sanearIdArea = sanearId;
   function pareceDadosDoente(txt) {
     return typeof txt === "string" && /\b\d{8,9}\b/.test(txt);
   }
-  function normalizarEnfermarias(lista) {
+  function normalizarAreas(lista) {
     const porId = /* @__PURE__ */ new Map();
     if (Array.isArray(lista)) {
       lista.forEach((raw, idx) => {
         if (!raw || typeof raw !== "object") return;
+        const id = sanearIdArea(raw.id);
+        const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
+        if (!id || !nome) return;
+        const cor = typeof raw.cor === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.cor) ? raw.cor.toLowerCase() : CORES_AREA[idx % CORES_AREA.length].cor;
+        porId.set(id, {
+          id,
+          nome,
+          cor,
+          ativa: raw.ativa !== false,
+          ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx
+        });
+      });
+    }
+    AREAS_BASE.forEach((base, idx) => {
+      if (!porId.has(base.id)) porId.set(base.id, { ...base, ordem: porId.size ? porId.size + idx : base.ordem });
+    });
+    const res = [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_AREAS_TOTAL).map((a, i) => ({ ...a, ordem: i }));
+    if (res.length && !res.some((a) => a.ativa)) res[0].ativa = true;
+    return res;
+  }
+  function normalizarEnfermarias(lista, areaPorId) {
+    const porId = /* @__PURE__ */ new Map();
+    const areaPadrao = Object.values(areaPorId).find((a) => a.ativa !== false)?.id || Object.keys(areaPorId)[0] || "A";
+    if (Array.isArray(lista)) {
+      lista.forEach((raw, idx) => {
+        if (!raw || typeof raw !== "object") return;
         const id = sanearIdEnf(raw.id);
-        const area = AREA_POR_ID[raw.area] ? raw.area : null;
+        const area = areaPorId[raw.area] ? raw.area : areaPadrao;
         const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
         if (!id || !area || !nome) return;
         porId.set(id, {
@@ -74,20 +118,32 @@
       });
     }
     ENFERMARIAS_BASE.forEach((base, idx) => {
-      if (!porId.has(base.id)) porId.set(base.id, { ...base, ordem: porId.size ? porId.size + idx : base.ordem });
+      if (!porId.has(base.id)) {
+        porId.set(base.id, {
+          ...base,
+          area: areaPorId[base.area] ? base.area : areaPadrao,
+          ordem: porId.size ? porId.size + idx : base.ordem
+        });
+      }
     });
     return [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_ENF_TOTAL).map((e, i) => ({ ...e, ordem: i }));
   }
   function aplicarEstrutura(cfg = null, persistir = false) {
     const temCfg = !!(cfg && typeof cfg === "object");
-    const lista = temCfg && Array.isArray(cfg.enfermarias) && cfg.enfermarias.length ? normalizarEnfermarias(cfg.enfermarias) : ENFERMARIAS_BASE.map((e) => ({ ...e }));
+    const listaAreas = temCfg && Array.isArray(cfg.areas) && cfg.areas.length ? normalizarAreas(cfg.areas) : AREAS_BASE.map((a) => ({ ...a }));
+    AREAS.length = 0;
+    Object.keys(AREA_POR_ID).forEach((k) => {
+      delete AREA_POR_ID[k];
+    });
+    for (const a of listaAreas) {
+      const obj = { ...a, corEscuro: corEscuraArea(a.cor), enf: [], todasEnf: [] };
+      AREAS.push(obj);
+      AREA_POR_ID[obj.id] = obj;
+    }
+    const listaEnf = temCfg && Array.isArray(cfg.enfermarias) && cfg.enfermarias.length ? normalizarEnfermarias(cfg.enfermarias, AREA_POR_ID) : ENFERMARIAS_BASE.map((e) => ({ ...e }));
     const fechadosAte = temCfg && typeof cfg.fechadosAte === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cfg.fechadosAte) ? cfg.fechadosAte : null;
     estadoEstrutura.fechadosAte = fechadosAte;
-    estadoEstrutura.personalizada = !!(temCfg && Array.isArray(cfg.enfermarias) && cfg.enfermarias.length);
-    AREAS.forEach((a) => {
-      a.enf.length = 0;
-      a.todasEnf.length = 0;
-    });
+    estadoEstrutura.personalizada = !!(temCfg && (Array.isArray(cfg.enfermarias) && cfg.enfermarias.length || Array.isArray(cfg.areas) && cfg.areas.length));
     Object.keys(ENF).forEach((k) => {
       delete ENF[k];
     });
@@ -95,7 +151,7 @@
     ENF_OPCIONAIS.clear();
     ENF_LISTA.length = 0;
     TODOS_CAMPOS.length = 0;
-    for (const e of lista) {
+    for (const e of listaEnf) {
       const areaObj = AREA_POR_ID[e.area];
       if (!areaObj) continue;
       ENF_LISTA.push(e);
@@ -113,6 +169,7 @@
     if (persistir) {
       try {
         localStorage.setItem("estruturaLocal", JSON.stringify({
+          areas: AREAS.map(({ id, nome, cor, ativa, ordem }) => ({ id, nome, cor, ativa, ordem })),
           enfermarias: ENF_LISTA,
           fechadosAte: estadoEstrutura.fechadosAte
         }));
@@ -131,14 +188,23 @@
     }
     aplicarEstrutura(null, false);
   }
-  function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte) {
-    const lista = normalizarEnfermarias(enfermarias);
-    const enfIds = lista.filter((e) => !ENF_BASE_IDS.has(e.id)).map((e) => e.id);
-    return { enfermarias: lista, enfIds, fechadosAte: fechadosAte || null };
+  function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
+    const listaAreas = normalizarAreas(areas);
+    const mapaAreas = Object.fromEntries(listaAreas.map((a) => [a.id, a]));
+    const areaIds = listaAreas.filter((a) => !AREA_BASE_IDS.has(a.id)).map((a) => a.id);
+    const listaEnf = normalizarEnfermarias(enfermarias, mapaAreas);
+    const enfIds = listaEnf.filter((e) => !ENF_BASE_IDS.has(e.id)).map((e) => e.id);
+    return { areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
   }
   function temValorEnf(rec, id) {
     return !!rec && PROPS_ENF.some((p) => Number.isInteger(rec[p]?.[id]) && rec[p][id] >= 0);
   }
+  function temValorArea(rec, area) {
+    return !!rec && !!area && (PROPS_AREA.some((p) => Number.isInteger(rec[p]?.[area.id]) && rec[p][area.id] >= 0) || typeof rec.obs?.[area.id] === "string" && !!rec.obs[area.id].trim() || (area.todasEnf || []).some((e) => temValorEnf(rec, e.id)));
+  }
+  var areasAtivas = () => AREAS.filter((a) => a.ativa !== false);
+  var areasDoDia = (rec) => AREAS.filter((a) => a.ativa !== false || temValorArea(rec, a));
+  var areasDoPeriodo = (datas, dadosMap) => AREAS.filter((a) => a.ativa !== false || datas.some((d) => temValorArea(dadosMap.get(d), a)));
   function enfermariasDoDia(area, rec) {
     return area.todasEnf.filter((e) => e.ativa || temValorEnf(rec, e.id)).map((e) => [e.id, e.nome, e]);
   }
@@ -385,15 +451,17 @@
     return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === area.enf.length;
   }
   function areaCompleta(rec, a) {
+    if (a.ativa === false) return true;
     if (manualArea(rec, a) !== null) return true;
     const obrigatorias = a.todasEnf.filter((e) => e.ativa !== false && !ENF_OPCIONAIS.has(e.id));
-    if (!obrigatorias.length) return enfComValor(rec, a) > 0;
+    if (!obrigatorias.length) return true;
     return obrigatorias.every((e) => valorEnf(rec, e.id) !== null);
   }
   function estadoRegisto(rec) {
     if (semContagens(rec)) return { cls: "vazio", completo: false, n: 0, txt: "Sem registo" };
-    const n = AREAS.filter((a) => areaCompleta(rec, a)).length;
-    return n === AREAS.length ? { cls: "completo", completo: true, n, txt: "Completo" } : { cls: "parcial", completo: false, n, txt: `Incompleto (${n}/${AREAS.length} \xE1reas)` };
+    const ativas = areasAtivas();
+    const n = ativas.filter((a) => areaCompleta(rec, a)).length;
+    return n === ativas.length ? { cls: "completo", completo: true, n, txt: "Completo" } : { cls: "parcial", completo: false, n, txt: `Incompleto (${n}/${ativas.length} \xE1reas)` };
   }
   function textoArFa(rec) {
     const ar = totalServico(rec, AREAS, "ret"), fa = totalServico(rec, AREAS, "fda");
@@ -674,7 +742,7 @@
       const fim = () => {
         d.removeEventListener("close", fim);
         confirmar.campos = {};
-        d.querySelectorAll("input[id]").forEach((i) => {
+        d.querySelectorAll("input[id], select[id]").forEach((i) => {
           confirmar.campos[i.id] = i.type === "checkbox" ? i.checked : i.value;
         });
         d.innerHTML = "";
@@ -985,8 +1053,12 @@
       this.cancelarEstrutura = this.fb.onSnapshot(this.refEstrutura(), { includeMetadataChanges: true }, (snap) => {
         if (snap.metadata.hasPendingWrites) return;
         if (snap.exists()) {
+          const antesAreas = new Set(AREAS.map((a) => a.id));
           const antes = new Set(ORDEM_ENF);
           aplicarEstrutura(snap.data(), true);
+          AREAS.forEach((a) => {
+            if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id);
+          });
           ORDEM_ENF.forEach((id) => {
             if (!antes.has(id)) estado.exp.enf.add(id);
           });
@@ -1008,16 +1080,20 @@
         this.cancelarEstrutura = null;
       }
     },
-    async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte) {
+    async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
       if (!this.admin) {
         toast("S\xF3 os administradores podem alterar a estrutura do Servi\xE7o");
         return false;
       }
-      const payload = payloadEstrutura(enfermarias, fechadosAte);
+      const payload = payloadEstrutura(enfermarias, fechadosAte, areas);
       try {
         await this.fb.setDoc(this.refEstrutura(), payload);
+        const antesAreas = new Set(AREAS.map((a) => a.id));
         const antes = new Set(ORDEM_ENF);
         aplicarEstrutura(payload, true);
+        AREAS.forEach((a) => {
+          if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id);
+        });
         ORDEM_ENF.forEach((id) => {
           if (!antes.has(id)) estado.exp.enf.add(id);
         });
@@ -1030,7 +1106,7 @@
       }
     },
     async definirFechoPeriodo(data) {
-      return this.guardarEstrutura(ENF_LISTA, data || null);
+      return this.guardarEstrutura(ENF_LISTA, data || null, AREAS);
     },
     async tornarAdmin() {
       try {
@@ -1598,16 +1674,17 @@
     }
   })();
   function construirTabela(f, ind = "alt") {
-    const areas = AREAS.filter((a) => f.areas.has(a.id));
     const datasValidas = [];
-    if (f.de <= f.ate && areas.length && periodoValido(f)) {
+    if (f.de <= f.ate && periodoValido(f)) {
       for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) datasValidas.push(d);
     }
+    const areasVis = areasDoPeriodo(datasValidas, dados);
+    const areas = areasVis.filter((a) => f.areas.has(a.id));
     const grupos = areas.map((a) => ({
       area: a,
       enf: enfermariasDoPeriodo(a, datasValidas, dados).filter(([id]) => f.enf.has(id))
     }));
-    const todas = areas.length === AREAS.length;
+    const todas = areas.length === areasVis.length;
     const rotTotal = todas ? "Total do Servi\xE7o" : "Total das \xE1reas selecionadas";
     const colunas = [];
     grupos.forEach((g) => {
@@ -1850,8 +1927,8 @@
       const h1 = [{ content: "Data", rowSpan: 2 }, { content: "Dia", rowSpan: 2 }];
       const h2 = [];
       t.grupos.forEach((g) => {
-        h1.push({ content: g.area.nome, colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: "center" } });
-        g.enf.forEach(([, nome]) => h2.push({ content: nome.replace("Med. ", ""), styles: { fillColor: clarear(hexRgb(g.area.cor), 0.25) } }));
+        h1.push({ content: textoPdf(g.area.nome), colSpan: g.enf.length + 1, styles: { fillColor: hexRgb(g.area.cor), halign: "center" } });
+        g.enf.forEach(([, nome]) => h2.push({ content: textoPdf(nome.replace("Med. ", "")), styles: { fillColor: clarear(hexRgb(g.area.cor), 0.25) } }));
         h2.push({ content: "Total", styles: { fillColor: clarear(hexRgb(g.area.cor), 0.1) } });
       });
       h1.push({ content: t.rotTotal === "Total do Servi\xE7o" ? "Total do Servi\xE7o" : "Total", rowSpan: 2, styles: { fillColor: PRIM } });
@@ -1923,7 +2000,7 @@
       autoTable(doc, {
         startY: y + 3,
         head: [["Data", "Dia", "\xC1rea", "Observa\xE7\xE3o"]],
-        body: base.linhas.flatMap((l) => base.areas.filter((a) => obsArea(dados.get(l.data), a)).map((a) => [fmtCurta(l.data), diaAbrev(l.data), a.nome, textoPdf(obsArea(dados.get(l.data), a))])),
+        body: base.linhas.flatMap((l) => base.areas.filter((a) => obsArea(dados.get(l.data), a)).map((a) => [fmtCurta(l.data), diaAbrev(l.data), textoPdf(a.nome), textoPdf(obsArea(dados.get(l.data), a))])),
         theme: "striped",
         margin: { left: 10, right: 10, bottom: 14 },
         styles: { fontSize: 8.5, cellPadding: 1.4 },
@@ -2228,44 +2305,46 @@
       ${campoSimples(`${pRet}:${id}`, rec?.[pRet]?.[id], `Altas retidas, ${rotAria}`, somenteLeitura)}
       ${campoSimples(`${pFda}:${id}`, rec?.[pFda]?.[id], `Fora de \xE1rea, ${rotAria}`, somenteLeitura)}
     </div>`;
-    return `<section class="cartao area ${desenrolada ? "aberta" : ""}" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
-    <header class="area-cab" data-desenrolar="${a.id}">
-      <h2 class="area-h"><button type="button" class="area-botao" aria-expanded="${desenrolada}" aria-controls="corpo-${a.id}"><span class="area-nome">${a.nome}</span><span class="area-sub">${listaEnf.map((e) => esc(e[1])).join(" \xB7 ")}</span></button></h2>
-      <div class="area-total"><span class="n" data-total-area="${a.id}">\u2014</span><span class="origem" data-origem-area="${a.id}"></span></div>
+    return `<section class="cartao area ${desenrolada ? "aberta" : ""}" style="${estiloCorArea(a)}">
+    <header class="area-cab" data-desenrolar="${esc(a.id)}">
+      <h2 class="area-h"><button type="button" class="area-botao" aria-expanded="${desenrolada}" aria-controls="corpo-${esc(a.id)}"><span class="area-nome">${esc(a.nome)}${a.ativa === false ? ' <small class="badge-arq">arquivada</small>' : ""}</span><span class="area-sub">${listaEnf.length ? listaEnf.map((e) => esc(e[1])).join(" \xB7 ") : "Sem enfermarias"}</span></button></h2>
+      <div class="area-total"><span class="n" data-total-area="${esc(a.id)}">\u2014</span><span class="origem" data-origem-area="${esc(a.id)}"></span></div>
       <span class="chev">${SVG_CHEV}</span>
     </header>
     <div class="area-mini">
-      <span>Retidas <b data-tot-ret="${a.id}">\u2014</b></span><span>Fora de \xE1rea <b data-tot-fda="${a.id}">\u2014</b></span>
-      <span class="aviso-mini" data-aviso-mini="${a.id}" hidden>\u26A0 diverg\xEAncia</span>
-      <span class="obs-mini" data-obs-mini="${a.id}" ${obsVal ? "" : "hidden"} title="Tem observa\xE7\xE3o">Obs.</span>
+      <span>Retidas <b data-tot-ret="${esc(a.id)}">\u2014</b></span><span>Fora de \xE1rea <b data-tot-fda="${esc(a.id)}">\u2014</b></span>
+      <span class="aviso-mini" data-aviso-mini="${esc(a.id)}" hidden>\u26A0 diverg\xEAncia</span>
+      <span class="obs-mini" data-obs-mini="${esc(a.id)}" ${obsVal ? "" : "hidden"} title="Tem observa\xE7\xE3o">Obs.</span>
     </div>
-    <div class="area-corpo" id="corpo-${a.id}" ${desenrolada ? "" : "hidden"}>
-      <div class="aviso" data-aviso-area="${a.id}" hidden></div>
-      <div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de \xE1rea</span></div>
-      ${listaEnf.map(([id, nome, meta2]) => linha(nome, "enf", "ret", "fda", id, nome, meta2 && meta2.ativa === false)).join("")}
+    <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? "" : "hidden"}>
+      <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
+      ${listaEnf.length ? `<div class="linha3 cab3"><span></span><span>Altas</span><span>Retidas</span><span>Fora de \xE1rea</span></div>
+      ${listaEnf.map(([id, nome, meta2]) => linha(nome, "enf", "ret", "fda", id, nome, meta2 && meta2.ativa === false)).join("")}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta \xE1rea. Pode adicionar enfermarias em Defini\xE7\xF5es ou usar o total manual.</p>'}
       <div class="manual">
-        <label class="interruptor"><input type="checkbox" data-manual-toggle="${a.id}" ${aberto ? "checked" : ""} ${dis}><span class="pista"></span><span>Introduzir os totais da \xE1rea manualmente</span></label>
-        <div data-manual-linha="${a.id}" ${aberto ? "" : "hidden"}>${linha(`Total ${a.id}`, "man", "mret", "mfda", a.id, `total manual da ${a.nome}`)}</div>
+        <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? "checked" : ""} ${dis}><span class="pista"></span><span>Introduzir os totais da \xE1rea manualmente</span></label>
+        <div data-manual-linha="${esc(a.id)}" ${aberto ? "" : "hidden"}>${linha(`Total ${a.id}`, "man", "mret", "mfda", a.id, `total manual da ${a.nome}`)}</div>
       </div>
-      <label class="obs-linha"><span>Obs.</span><input type="text" data-campo="obs:${a.id}" maxlength="${MAX_OBS}" value="${esc(obsVal)}" placeholder="Observa\xE7\xF5es da \xE1rea (opcional)" autocomplete="off" enterkeyhint="next" aria-label="Observa\xE7\xF5es, ${a.nome}" ${dis}></label>
-      <div class="obs-aviso" data-obs-aviso="${a.id}" ${pareceDadosDoente(obsVal) ? "" : "hidden"}>\u26A0 Este texto cont\xE9m uma sequ\xEAncia num\xE9rica longa (8\u20139 d\xEDgitos). Confirme que n\xE3o inclui dados identificativos de doentes.</div>
-      ${somenteLeitura ? "" : `<div class="area-rodape"><button type="button" class="link btn-area-zero" data-area-zero="${a.id}">\xC1rea sem altas (0)</button></div>`}
+      <label class="obs-linha"><span>Obs.</span><input type="text" data-campo="obs:${esc(a.id)}" maxlength="${MAX_OBS}" value="${esc(obsVal)}" placeholder="Observa\xE7\xF5es da \xE1rea (opcional)" autocomplete="off" enterkeyhint="next" aria-label="Observa\xE7\xF5es, ${esc(a.nome)}" ${dis}></label>
+      <div class="obs-aviso" data-obs-aviso="${esc(a.id)}" ${pareceDadosDoente(obsVal) ? "" : "hidden"}>\u26A0 Este texto cont\xE9m uma sequ\xEAncia num\xE9rica longa (8\u20139 d\xEDgitos). Confirme que n\xE3o inclui dados identificativos de doentes.</div>
+      ${somenteLeitura ? "" : `<div class="area-rodape"><button type="button" class="link btn-area-zero" data-area-zero="${esc(a.id)}">\xC1rea sem altas (0)</button></div>`}
     </div>
   </section>`;
   }
   function vistaRegisto() {
     const rec = dados.get(estado.data);
+    const areasVis = areasDoDia(rec);
     const fechado = diaFechado(estado.data);
     const bloqueado = fechado && Sync.ativo && !Sync.admin;
     const bannerFechado = fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
+    const todasAbertas = areasVis.length > 0 && areasVis.every((a) => estado.areasAbertas.has(a.id));
     return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Servi\xE7o neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">\u2014</div>
     </section>
-    ${AREAS.map((a) => cartaoArea(a, rec, bloqueado)).join("")}
+    ${areasVis.map((a) => cartaoArea(a, rec, bloqueado)).join("")}
     <div class="acoes-dia">
-      <button class="btn sec" data-acao="desenrolar-todas">${estado.areasAbertas.size === AREAS.length ? "Recolher todas as \xE1reas" : "Expandir todas as \xE1reas"}</button>
+      <button class="btn sec" data-acao="desenrolar-todas">${todasAbertas ? "Recolher todas as \xE1reas" : "Expandir todas as \xE1reas"}</button>
       ${bloqueado ? "" : '<button class="btn sec" data-acao="sem-altas">Dia sem altas (todos os indicadores a 0)</button>'}
       ${Sync.ativo ? '<button class="btn sec" data-acao="historico-dia">Hist\xF3rico de altera\xE7\xF5es do dia</button>' : ""}
       ${bloqueado ? "" : '<button class="btn perigo" data-acao="limpar-dia">Apagar registo do dia</button>'}
@@ -2301,7 +2380,7 @@
     q("#resumoInd").textContent = !semContagens(rec) ? `Retidas: ${fmtNum(totalServico(rec, AREAS, "ret"))} \xB7 Fora de \xE1rea: ${fmtNum(totalServico(rec, AREAS, "fda"))}` : "";
     const er = estadoRegisto(rec);
     const temObs = AREAS.some((a) => obsArea(rec, a));
-    q("#resumoSub").textContent = er.cls === "vazio" ? temObs ? "Ainda sem registo (apenas observa\xE7\xF5es)" : "Ainda sem registo" : `${er.completo ? "Registo completo" : `Registo incompleto: ${er.n} de ${AREAS.length} \xE1reas completas`} \xB7 ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
+    q("#resumoSub").textContent = er.cls === "vazio" ? temObs ? "Ainda sem registo (apenas observa\xE7\xF5es)" : "Ainda sem registo" : `${er.completo ? "Registo completo" : `Registo incompleto: ${er.n} de ${areasAtivas().length} \xE1reas completas`} \xB7 ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
     const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
     if (cel) {
       const arfa = textoArFa(rec);
@@ -2418,11 +2497,11 @@
         <input type="search" id="obsBusca" value="${esc(estado.obsBusca || "")}" placeholder="Procurar texto ou data (ex.: obras, UCIMI)\u2026" aria-label="Pesquisar observa\xE7\xF5es">
         <select id="obsAreaFiltro" aria-label="Filtrar por \xE1rea">
           <option value="">Todas as \xE1reas</option>
-          ${AREAS.map((a) => `<option value="${a.id}" ${areaF === a.id ? "selected" : ""}>${a.nome}</option>`).join("")}
+          ${AREAS.map((a) => `<option value="${esc(a.id)}" ${areaF === a.id ? "selected" : ""}>${esc(a.nome)}${a.ativa === false ? " (arq.)" : ""}</option>`).join("")}
         </select>
       </div>
       <div id="obsResultados" class="obs-resultados">
-        ${visiveis.length ? `<ul class="lista-obs">${visiveis.map((o) => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="--cor-txt:${corTextoArea(o.area.id)}">${o.area.nome}</b> \xB7 ${esc(o.txt)}</li>`).join("")}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ""}` : '<p class="info" style="margin:8px 0 0">Sem observa\xE7\xF5es correspondentes.</p>'}
+        ${visiveis.length ? `<ul class="lista-obs">${visiveis.map((o) => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="${estiloCorArea(o.area)}">${esc(o.area.nome)}</b> \xB7 ${esc(o.txt)}</li>`).join("")}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ""}` : '<p class="info" style="margin:8px 0 0">Sem observa\xE7\xF5es correspondentes.</p>'}
       </div>
     </section>`;
   }
@@ -2432,23 +2511,24 @@
       return `<section class="cartao vazio"><div class="grande">\u{1F4CB}</div><p>N\xE3o existe registo para ${fmtLonga(estado.data)}.</p>
       <button class="btn" data-tab="registo">Registar este dia</button></section>`;
     }
+    const areasVis = areasDoDia(rec);
     const ts = totalServico(rec);
     const heroi = `<section class="cartao heroi">
     <div class="rot">Total de altas do Servi\xE7o</div>
     <div class="n">${fmtNum(ts)}</div>
     <div class="ind-heroi"><span>Altas retidas <b>${fmtNum(totalServico(rec, AREAS, "ret"))}</b></span><span>Fora de \xE1rea <b>${fmtNum(totalServico(rec, AREAS, "fda"))}</b></span></div>
     <div class="sub">${estadoRegisto(rec).txt} \xB7 ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas</div>
-    <div class="chips-areas">${AREAS.map((a) => `<span>${a.nome}: ${fmtNum(totalArea(rec, a))}</span>`).join("")}</div>
+    <div class="chips-areas">${areasVis.map((a) => `<span>${esc(a.nome)}: ${fmtNum(totalArea(rec, a))}</span>`).join("")}</div>
   </section>`;
-    const idsDia = AREAS.flatMap((a) => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
+    const idsDia = areasVis.flatMap((a) => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
     const maxEnf = Math.max(1, ...idsDia.map((id) => valorEnf(rec, id) ?? 0));
-    const areas = AREAS.map((a) => {
+    const areas = areasVis.map((a) => {
       const div = INDICADORES.filter((i) => divergeArea(rec, a, i.k));
       const real = div.some((i) => divergeReal(rec, a, i.k));
       const nota = div.length ? `<p class="info">${div.map((i) => `${i.nome}: ${origemArea(rec, a, i.k)}; soma das enfermarias ${somaArea(rec, a, i.k)}, total manual ${manualArea(rec, a, i.k)}`).join(" \xB7 ")}</p>` : "";
       const enfs = enfermariasDoPeriodo(a, [estado.data], dados);
-      return `<section class="cartao area-tot" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
-      <div class="area-tot-cab"><h3>${a.nome}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
+      return `<section class="cartao area-tot" style="${estiloCorArea(a)}">
+      <div class="area-tot-cab"><h3>${esc(a.nome)}${a.ativa === false ? ' <small class="badge-arq">arq.</small>' : ""}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
       <span class="selo ${real ? "aviso-selo" : ""}">${origemArea(rec, a)}</span>
       <div class="area-mini" style="margin-bottom:4px"><span>Retidas <b>${fmtNum(totalArea(rec, a, "ret"))}</b></span><span>Fora de \xE1rea <b>${fmtNum(totalArea(rec, a, "fda"))}</b></span></div>
       ${grelhaInd(enfs.map(([id]) => itemEnf(rec, id)), maxEnf)}${nota}
@@ -2471,15 +2551,16 @@
         o.n++;
       }
     };
-    const enfsPeriodo = AREAS.flatMap((a) => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
-    const somaA = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(AREAS.map((a) => [a.id, acc()]))]));
+    const areasVis = areasDoPeriodo(dias, dados);
+    const enfsPeriodo = areasVis.flatMap((a) => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
+    const somaA = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(areasVis.map((a) => [a.id, acc()]))]));
     const somaE = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(enfsPeriodo.map((id) => [id, acc()]))]));
     const somaT = Object.fromEntries(INDICADORES.map((i) => [i.k, acc()]));
     const pontosGraf = [];
     let nDias = 0, nInc = 0, nObs = 0;
     for (const s of dias) {
       const rec = dados.get(s);
-      const obsDia = AREAS.filter((a) => obsArea(rec, a));
+      const obsDia = areasVis.filter((a) => obsArea(rec, a));
       nObs += obsDia.length;
       const er = estadoRegisto(rec);
       pontosGraf.push({
@@ -2495,13 +2576,13 @@
       INDICADORES.forEach((i) => {
         t[i.k] = totalServico(rec, AREAS, i.k);
         junta(somaT[i.k], t[i.k]);
-        AREAS.forEach((a) => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
+        areasVis.forEach((a) => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
         enfsPeriodo.forEach((id) => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
       });
-      linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observa\xE7\xF5es" aria-label="Com observa\xE7\xF5es">\u270E</span>` : ""}${er.completo ? "" : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">\u25D0</span>`}</td>${AREAS.map((a) => `<td class="${manualArea(rec, a) !== null ? "man" : ""}">${fmtNum(totalArea(rec, a))}</td>`).join("")}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+      linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observa\xE7\xF5es" aria-label="Com observa\xE7\xF5es">\u270E</span>` : ""}${er.completo ? "" : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">\u25D0</span>`}</td>${areasVis.map((a) => `<td class="${manualArea(rec, a) !== null ? "man" : ""}">${fmtNum(totalArea(rec, a))}</td>`).join("")}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
     }
     const cab = cabecalho(`${pl(nDias, "dia de registo", "dias de registo")}${nInc ? ` (${nInc} ${nInc === 1 ? "incompleto" : "incompletos"})` : ""}`);
-    const obs = dias.flatMap((s) => AREAS.filter((a) => obsArea(dados.get(s), a)).map((a) => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="--cor-txt:${corTextoArea(a.id)}">${a.nome}</b> \xB7 ${esc(obsArea(dados.get(s), a))}</li>`));
+    const obs = dias.flatMap((s) => areasVis.filter((a) => obsArea(dados.get(s), a)).map((a) => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="${estiloCorArea(a)}">${esc(a.nome)}</b> \xB7 ${esc(obsArea(dados.get(s), a))}</li>`));
     const blocoObs = obs.length ? `<h2 class="tit-seccao">Observa\xE7\xF5es ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join("")}</ul></section>` : "";
     if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">\u{1F5D3}\uFE0F</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
     const media = (o) => o.n ? fmtMedia(o.s / o.n) : "\u2014";
@@ -2513,19 +2594,19 @@
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de \xE1rea <b>${somaT.fda.s}</b></span></div>
       <div class="sub">m\xE9dia de ${media(somaT.alt)} altas por dia com registo</div>
       ${blocoComparacao(comp, txt.rotAnterior || "")}
-      <div class="chips-areas">${AREAS.map((a) => `<span>${a.nome}: ${somaA.alt[a.id].s}</span>`).join("")}</div></section>
+      <div class="chips-areas">${areasVis.map((a) => `<span>${esc(a.nome)}: ${somaA.alt[a.id].s}</span>`).join("")}</div></section>
     ${blocoUteisFds(dias)}
     <h2 class="tit-seccao">Evolu\xE7\xE3o di\xE1ria</h2>
     <section class="cartao">${graficoSvg(pontosGraf, `Altas ${txt.noPeriodo}`)}</section>
     <h2 class="tit-seccao">Totais di\xE1rios</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
-      <thead><tr><th scope="col">Dia</th>${AREAS.map((a) => `<th scope="col" title="${a.nome}">${a.id}</th>`).join("")}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de \xE1rea</th></tr></thead>
+      <thead><tr><th scope="col">Dia</th>${areasVis.map((a) => `<th scope="col" title="${esc(a.nome)}">${esc(a.id)}</th>`).join("")}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de \xE1rea</th></tr></thead>
       <tbody>${linhas.join("")}</tbody>
-      <tfoot><tr><td>Total</td>${AREAS.map((a) => `<td>${somaA.alt[a.id].s}</td>`).join("")}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
-      <tr><td>M\xE9dia/dia</td>${AREAS.map((a) => `<td>${media(somaA.alt[a.id])}</td>`).join("")}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
-    </table></div><p class="info">Colunas A a D: altas por \xE1rea; * total da \xE1rea introduzido manualmente; \u25D0 registo incompleto (nem todas as \xE1reas t\xEAm total completo). M\xE9dia/dia: soma da coluna \xF7 n\xFAmero de dias com valor nessa coluna. ${nObs ? " \u270E dia com observa\xE7\xF5es." : ""} Toque ou clique num dia para o abrir.</p></section>
+      <tfoot><tr><td>Total</td>${areasVis.map((a) => `<td>${somaA.alt[a.id].s}</td>`).join("")}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
+      <tr><td>M\xE9dia/dia</td>${areasVis.map((a) => `<td>${media(somaA.alt[a.id])}</td>`).join("")}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
+    </table></div><p class="info">Colunas das \xE1reas (${areasVis.map((a) => esc(a.id)).join(", ")}): altas por \xE1rea; * total da \xE1rea introduzido manualmente; \u25D0 registo incompleto (nem todas as \xE1reas t\xEAm total completo). M\xE9dia/dia: soma da coluna \xF7 n\xFAmero de dias com valor nessa coluna. ${nObs ? " \u270E dia com observa\xE7\xF5es." : ""} Toque ou clique num dia para o abrir.</p></section>
     <h2 class="tit-seccao">Por \xE1rea ${txt.noPeriodo}</h2>
-    <section class="cartao">${grelhaInd(AREAS.map((a) => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
+    <section class="cartao">${grelhaInd(areasVis.map((a) => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
       <p class="info">Soma dos totais di\xE1rios de cada \xE1rea (incluindo totais introduzidos manualmente).</p></section>
     <h2 class="tit-seccao">Por enfermaria ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(enfsPeriodo.map((id) => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || "#0b4f5c", ponto: true, alt: somaE.alt[id].s, ret: somaE.ret[id].s, fda: somaE.fda[id].s })), maxE)}
@@ -2563,14 +2644,18 @@
   function vistaTotaisAno() {
     const ano = estado.mesCal.ano;
     const diasAno = [];
+    for (let m = 0; m < 12; m++) {
+      const n = ultimoDiaMes(ano, m);
+      for (let d = 1; d <= n; d++) diasAno.push(`${ano}-${pad(m + 1)}-${pad(d)}`);
+    }
+    const areasVis = areasDoPeriodo(diasAno, dados);
     const linhasMes = [];
     const pontosMes = [];
     let totAlt = 0, totRet = 0, totFda = 0, nDias = 0;
-    const somaA = Object.fromEntries(AREAS.map((a) => [a.id, 0]));
+    const somaA = Object.fromEntries(areasVis.map((a) => [a.id, 0]));
     for (let m = 0; m < 12; m++) {
       const n = ultimoDiaMes(ano, m);
       const diasMes = Array.from({ length: n }, (_, i) => `${ano}-${pad(m + 1)}-${pad(i + 1)}`);
-      diasAno.push(...diasMes);
       const st = estatisticasPeriodo(diasMes, dados);
       pontosMes.push({ rotulo: MESES[m].slice(0, 3), tip: `${MESES[m]} de ${ano}`, v: st.nAlt ? st.totalAlt : null });
       if (!st.nAlt && !st.nRet && !st.nFda) continue;
@@ -2578,11 +2663,11 @@
       totAlt += st.totalAlt;
       totRet += st.totalRet;
       totFda += st.totalFda;
-      const porA = Object.fromEntries(AREAS.map((a) => [a.id, 0]));
+      const porA = Object.fromEntries(areasVis.map((a) => [a.id, 0]));
       for (const s of diasMes) {
         const r = dados.get(s);
         if (semContagens(r)) continue;
-        AREAS.forEach((a) => {
+        areasVis.forEach((a) => {
           const t = totalArea(r, a);
           if (t !== null) {
             porA[a.id] += t;
@@ -2590,14 +2675,14 @@
           }
         });
       }
-      linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${AREAS.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
+      linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${areasVis.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
     }
     const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
     <h2>Ano de ${ano}<small>${pl(nDias, "dia de registo", "dias de registo")}</small></h2>
     <button class="icone" data-acao="ano-seg" aria-label="Ano seguinte">${SVG.dir}</button></div>`;
     if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">\u{1F4C6}</div><p>Sem registos em ${ano}.</p></section>`;
-    const enfsPeriodo = AREAS.flatMap((a) => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
+    const enfsPeriodo = areasVis.flatMap((a) => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
     const somaE = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(enfsPeriodo.map((id) => [id, 0]))]));
     for (const s of diasAno) {
       const rec = dados.get(s);
@@ -2612,15 +2697,15 @@
     <section class="cartao heroi"><div class="rot">Total de altas do Servi\xE7o em ${ano}</div><div class="n">${totAlt}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${totRet}</b></span><span>Fora de \xE1rea <b>${totFda}</b></span></div>
       <div class="sub">m\xE9dia de ${fmtMedia(nDias ? totAlt / nDias : null)} altas por dia com registo</div>
-      <div class="chips-areas">${AREAS.map((a) => `<span>${a.nome}: ${somaA[a.id]}</span>`).join("")}</div></section>
+      <div class="chips-areas">${areasVis.map((a) => `<span>${esc(a.nome)}: ${somaA[a.id]}</span>`).join("")}</div></section>
     ${blocoUteisFds(diasAno)}
     <h2 class="tit-seccao">Evolu\xE7\xE3o mensal</h2>
     <section class="cartao">${graficoSvg(pontosMes, `Altas mensais em ${ano}`)}</section>
     <h2 class="tit-seccao">Totais mensais</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
-      <thead><tr><th scope="col">M\xEAs</th>${AREAS.map((a) => `<th scope="col" title="${a.nome}">${a.id}</th>`).join("")}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de \xE1rea</th></tr></thead>
+      <thead><tr><th scope="col">M\xEAs</th>${areasVis.map((a) => `<th scope="col" title="${esc(a.nome)}">${esc(a.id)}</th>`).join("")}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de \xE1rea</th></tr></thead>
       <tbody>${linhasMes.join("")}</tbody>
-      <tfoot><tr><td>Total</td>${AREAS.map((a) => `<td>${somaA[a.id]}</td>`).join("")}<td>${totAlt}</td><td class="sep">${totRet}</td><td>${totFda}</td></tr></tfoot>
+      <tfoot><tr><td>Total</td>${areasVis.map((a) => `<td>${somaA[a.id]}</td>`).join("")}<td>${totAlt}</td><td class="sep">${totRet}</td><td>${totFda}</td></tr></tfoot>
     </table></div><p class="info">Toque ou clique num m\xEAs para abrir o respetivo resumo mensal.</p></section>
     <h2 class="tit-seccao">Por enfermaria em ${ano}</h2>
     <section class="cartao">${grelhaInd(enfsPeriodo.map((id) => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || "#0b4f5c", ponto: true, alt: somaE.alt[id], ret: somaE.ret[id], fda: somaE.fda[id] })), maxE)}</section>`;
@@ -2662,15 +2747,16 @@
   function vistaExportar() {
     const f = estado.exp;
     const at = atalhosPeriodo();
-    const areasSel = AREAS.filter((a) => f.areas.has(a.id));
+    const datasValidas = [];
+    if (f.de <= f.ate && periodoValido(f)) {
+      for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) datasValidas.push(d);
+    }
+    const areasVis = areasDoPeriodo(datasValidas, dados);
+    const areasSel = areasVis.filter((a) => f.areas.has(a.id));
     if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
       Sync.garantirPeriodo(f.de, f.ate).then((mudou) => {
         if (mudou && estado.tab === "exportar") onRenderRemoto2();
       });
-    }
-    const datasValidas = [];
-    if (f.de <= f.ate && periodoValido(f)) {
-      for (let d = f.de; d <= f.ate; d = somaDias(d, 1)) datasValidas.push(d);
     }
     const tabs = construirTabelas(f);
     const tab = tabs[0] || { nComRegisto: 0, nExcluidos: 0, temIncompletos: false };
@@ -2690,14 +2776,14 @@
     </section>
     <section class="cartao">
       <h2 class="tit">\xC1reas <span><button class="link" data-acao="areas-todas">Todas</button></span></h2>
-      <div class="chips">${AREAS.map((a) => `<button class="chip ${f.areas.has(a.id) ? "ativo" : ""}" style="--cor:${a.cor}" data-toggle-area="${a.id}">${a.nome}</button>`).join("")}</div>
+      <div class="chips">${areasVis.map((a) => `<button class="chip ${f.areas.has(a.id) ? "ativo" : ""}" style="--cor:${a.cor}" data-toggle-area="${esc(a.id)}">${esc(a.nome)}${a.ativa === false ? " (arq.)" : ""}</button>`).join("")}</div>
     </section>
     <section class="cartao">
       <h2 class="tit">Enfermarias <span><button class="link" data-acao="enf-todas">Todas</button><button class="link" data-acao="enf-nenhuma">Nenhuma</button></span></h2>
       ${areasSel.length ? areasSel.map((a) => {
       const lista = enfermariasDoPeriodo(a, datasValidas, dados);
-      return `<div class="grupo-enf" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}"><h3>${a.nome}</h3>
-          <div class="chips">${lista.map(([id, nome, meta2]) => `<button class="chip ${f.enf.has(id) ? "ativo" : ""}" data-toggle-enf="${id}">${nome}${meta2 && meta2.ativa === false ? " (arq.)" : ""}</button>`).join("")}</div></div>`;
+      return `<div class="grupo-enf" style="${estiloCorArea(a)}"><h3>${esc(a.nome)}${a.ativa === false ? " (arq.)" : ""}</h3>
+          <div class="chips">${lista.map(([id, nome, meta2]) => `<button class="chip ${f.enf.has(id) ? "ativo" : ""}" data-toggle-enf="${esc(id)}">${esc(nome)}${meta2 && meta2.ativa === false ? " (arq.)" : ""}</button>`).join("")}</div></div>`;
     }).join("") : '<p class="info">Selecione pelo menos uma \xE1rea.</p>'}
       <p class="info">O ficheiro inclui as enfermarias selecionadas e o total de cada \xE1rea selecionada.</p>
     </section>
@@ -2821,28 +2907,55 @@
   }
   function blocoEstrutura() {
     if (!Sync.ativo || !Sync.admin) return "";
-    const porArea = AREAS.map((a) => {
+    const nAtivas = areasAtivas().length;
+    const listaAreas = AREAS.map((a) => {
+      const nEnf = ENF_LISTA.filter((e) => e.area === a.id && e.ativa).length;
+      const totalEnf = ENF_LISTA.filter((e) => e.area === a.id).length;
+      const podeRemover = !AREA_BASE_IDS.has(a.id) && totalEnf === 0 && ![...dados.values()].some((r) => temValorArea(r, a));
+      const podeArquivar = !(a.ativa && nAtivas <= 1);
+      return `<li class="enf-item${a.ativa ? "" : " enf-arq"}">
+      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} \xB7 ${pl(nEnf, "enf.", "enf.")})</small>${a.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</span>
+      <span class="ua-acoes">
+        <button type="button" class="link" data-area-editar="${esc(a.id)}">Editar</button>
+        ${podeArquivar ? `<button type="button" class="link${a.ativa ? " perigo-link" : ""}" data-area-toggle="${esc(a.id)}">${a.ativa ? "Arquivar" : "Reativar"}</button>` : ""}
+        ${podeRemover ? `<button type="button" class="link perigo-link" data-area-remover="${esc(a.id)}">Remover</button>` : ""}
+      </span>
+    </li>`;
+    }).join("");
+    const porArea = AREAS.filter((a) => a.ativa || ENF_LISTA.some((e) => e.area === a.id)).map((a) => {
       const itens = ENF_LISTA.filter((e) => e.area === a.id);
-      return `<div class="est-area" style="--cor-txt:${corTextoArea(a.id)}">
-      <h3>${a.nome}</h3>
-      <ul class="lista-enf">${itens.map((e) => `<li class="enf-item${e.ativa ? "" : " enf-arq"}">
+      return `<div class="est-area" style="${estiloCorArea(a)}">
+      <h3>${esc(a.nome)}${a.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</h3>
+      ${itens.length ? `<ul class="lista-enf">${itens.map((e) => `<li class="enf-item${e.ativa ? "" : " enf-arq"}">
         <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ""}${e.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</span>
         <span class="ua-acoes">
           <button type="button" class="link" data-enf-editar="${esc(e.id)}">Editar</button>
           <button type="button" class="link${e.ativa ? " perigo-link" : ""}" data-enf-toggle="${esc(e.id)}">${e.ativa ? "Arquivar" : "Reativar"}</button>
         </span>
-      </li>`).join("")}</ul>
+      </li>`).join("")}</ul>` : '<p class="info" style="margin:2px 0 6px">Sem enfermarias nesta \xE1rea.</p>'}
     </div>`;
     }).join("");
+    const optsAreas = areasAtivas().map((a) => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join("");
     return `<h2 class="tit-seccao">Estrutura do Servi\xE7o (administrador)</h2>
     <section class="cartao">
-      <p class="info" style="margin-top:0">Adicione enfermarias de conting\xEAncia ou arquive enfermarias temporariamente encerradas. As enfermarias arquivadas preservam sempre os dados hist\xF3ricos.</p>
+      <p class="info" style="margin-top:0">Crie, edite, arquive ou remova \xE1reas e enfermarias (por exemplo, conting\xEAncias). \xC1reas ou enfermarias com hist\xF3rico nunca perdem dados ao serem arquivadas.</p>
+      <h3 class="est-subtit">\xC1reas</h3>
+      <ul class="lista-enf lista-areas">${listaAreas}</ul>
+      <form class="form-enf form-area" data-form="add-area" autocomplete="off">
+        <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Conting\xEAncia)" required aria-label="Nome da nova \xE1rea">
+        <input type="text" name="id" maxlength="12" placeholder="C\xF3digo (opcional, ex.: E)" aria-label="C\xF3digo da nova \xE1rea">
+        <select name="cor" aria-label="Cor da nova \xE1rea">
+          ${CORES_AREA.map((c) => `<option value="${c.cor}">${c.nome}</option>`).join("")}
+        </select>
+        <button type="submit" class="btn sec pequeno">Adicionar \xE1rea</button>
+      </form>
+      <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
       ${porArea}
       <form class="form-enf" data-form="add-enf" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Conting\xEAncia 1)" required aria-label="Nome da nova enfermaria">
         <input type="text" name="id" maxlength="12" placeholder="C\xF3digo (opcional, ex.: CONT1)" aria-label="C\xF3digo da nova enfermaria">
         <select name="area" aria-label="\xC1rea">
-          ${AREAS.map((a) => `<option value="${a.id}">${a.nome}</option>`).join("")}
+          ${optsAreas}
         </select>
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (n\xE3o afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
@@ -3205,12 +3318,40 @@
     if ((novo || "") === atual) return;
     Sync.definirNome(email, novo);
   }
+  async function editarArea(id) {
+    const area = AREA_POR_ID[id];
+    if (!area) return;
+    const temCor = CORES_AREA.some((c) => c.cor.toLowerCase() === String(area.cor).toLowerCase());
+    const optsCor = [
+      ...temCor ? [] : [`<option value="${esc(area.cor)}" selected>Cor atual (${esc(area.cor)})</option>`],
+      ...CORES_AREA.map((c) => `<option value="${c.cor}" ${c.cor.toLowerCase() === String(area.cor).toLowerCase() ? "selected" : ""}>${c.nome}</option>`)
+    ].join("");
+    const ok = await confirmar({
+      titulo: `Editar \xE1rea (${area.id})`,
+      html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="areaNomeNovo" maxlength="32" value="${esc(area.nome)}"></label>
+      <label class="campo" style="margin:0 0 16px">Cor<select id="areaCorNova">${optsCor}</select></label>`,
+      ok: "Guardar"
+    });
+    if (!ok) return;
+    const nome = (confirmar.campos.areaNomeNovo || "").trim().slice(0, 32);
+    if (!nome) {
+      toast("O nome n\xE3o pode ficar vazio");
+      return;
+    }
+    const cor = confirmar.campos.areaCorNova || area.cor;
+    const novasAreas = AREAS.map((a) => a.id === id ? { ...a, nome, cor } : { ...a });
+    await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+  }
   async function editarEnfermaria(id) {
     const enf = ENF_LISTA.find((e) => e.id === id);
     if (!enf) return;
+    const areasOpcoes = areasAtivas();
+    if (!areasOpcoes.some((a) => a.id === enf.area) && AREA_POR_ID[enf.area]) areasOpcoes.push(AREA_POR_ID[enf.area]);
+    const optsArea = areasOpcoes.map((a) => `<option value="${esc(a.id)}" ${a.id === enf.area ? "selected" : ""}>${esc(a.nome)}${a.ativa === false ? " (arquivada)" : ""}</option>`).join("");
     const ok = await confirmar({
       titulo: `Editar enfermaria (${enf.id})`,
       html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="enfNomeNovo" maxlength="32" value="${esc(enf.nome)}"></label>
+      <label class="campo" style="margin:0 0 12px">\xC1rea<select id="enfAreaNovo">${optsArea}</select></label>
       <label class="interruptor" style="margin:0 0 16px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? "checked" : ""}><span class="pista"></span><span>Enfermaria facultativa (n\xE3o afeta a completude)</span></label>`,
       ok: "Guardar"
     });
@@ -3220,8 +3361,9 @@
       toast("O nome n\xE3o pode ficar vazio");
       return;
     }
-    const lista = ENF_LISTA.map((e) => e.id === id ? { ...e, nome, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
-    await Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+    const area = AREA_POR_ID[confirmar.campos.enfAreaNovo] ? confirmar.campos.enfAreaNovo : enf.area;
+    const lista = ENF_LISTA.map((e) => e.id === id ? { ...e, nome, area, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
+    await Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
   }
   var SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   var SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
@@ -3305,6 +3447,57 @@
       editarNome(nm.dataset.editarNome);
       return;
     }
+    const areaEd = e.target.closest("[data-area-editar]");
+    if (areaEd) {
+      editarArea(areaEd.dataset.areaEditar);
+      return;
+    }
+    const areaTog = e.target.closest("[data-area-toggle]");
+    if (areaTog) {
+      const id = areaTog.dataset.areaToggle;
+      const alvo = AREA_POR_ID[id];
+      if (!alvo) return;
+      if (alvo.ativa && areasAtivas().length <= 1) {
+        toast("Tem de existir pelo menos uma \xE1rea ativa");
+        return;
+      }
+      if (alvo.ativa) {
+        const nEnfAtivas = ENF_LISTA.filter((x) => x.area === id && x.ativa).length;
+        const notaEnf = nEnfAtivas ? ` As ${nEnfAtivas} enfermarias ativas associadas tamb\xE9m deixam de aparecer nos novos registos.` : "";
+        if (!await confirmar({ titulo: "Arquivar \xE1rea", texto: `A \xE1rea ${alvo.nome} deixa de aparecer em dias sem registos nessa \xE1rea.${notaEnf} Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
+      }
+      const novasAreas = AREAS.map((a) => a.id === id ? { ...a, ativa: !a.ativa } : { ...a });
+      await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      return;
+    }
+    const areaRem = e.target.closest("[data-area-remover]");
+    if (areaRem) {
+      const id = areaRem.dataset.areaRemover;
+      const alvo = AREA_POR_ID[id];
+      if (!alvo) return;
+      if (AREA_BASE_IDS.has(id)) {
+        toast("As \xE1reas base n\xE3o podem ser removidas (pode arquiv\xE1-las)");
+        return;
+      }
+      if (ENF_LISTA.some((x) => x.area === id)) {
+        toast("Remova ou mova as enfermarias associadas antes de remover a \xE1rea");
+        return;
+      }
+      if ([...dados.values()].some((r) => temValorArea(r, alvo))) {
+        toast("Esta \xE1rea tem dados hist\xF3ricos registados (pode arquiv\xE1-la)");
+        return;
+      }
+      if (alvo.ativa && areasAtivas().length <= 1) {
+        toast("Tem de existir pelo menos uma \xE1rea ativa");
+        return;
+      }
+      if (!await confirmar({ titulo: "Remover \xE1rea", texto: `A \xE1rea ${alvo.nome} (${alvo.id}) ser\xE1 removida definitivamente da estrutura.`, ok: "Remover", perigo: true })) return;
+      const novasAreas = AREAS.filter((a) => a.id !== id).map((a) => ({ ...a }));
+      estado.exp.areas.delete(id);
+      estado.areasAbertas.delete(id);
+      await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      return;
+    }
     const enfEd = e.target.closest("[data-enf-editar]");
     if (enfEd) {
       editarEnfermaria(enfEd.dataset.enfEditar);
@@ -3317,7 +3510,7 @@
       if (!alvo) return;
       if (alvo.ativa && !await confirmar({ titulo: "Arquivar enfermaria", texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
       const lista = ENF_LISTA.map((x) => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
-      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
       return;
     }
     const az = e.target.closest("[data-area-zero]");
@@ -3485,11 +3678,13 @@
         garantirMes(estado.mesCal);
         break;
       }
-      case "desenrolar-todas":
-        if (estado.areasAbertas.size === AREAS.length) estado.areasAbertas.clear();
-        else AREAS.forEach((a) => estado.areasAbertas.add(a.id));
+      case "desenrolar-todas": {
+        const areasVis = areasDoDia(dados.get(estado.data));
+        if (areasVis.every((a) => estado.areasAbertas.has(a.id))) areasVis.forEach((a) => estado.areasAbertas.delete(a.id));
+        else areasVis.forEach((a) => estado.areasAbertas.add(a.id));
         render();
         break;
+      }
       case "sem-altas": {
         if (!await podeEditar()) break;
         const rec = dados.get(estado.data);
@@ -3737,12 +3932,34 @@
       Sync.alterarLista(add[1], String(fd.get("email") || ""), true, String(fd.get("nome") || ""));
       return;
     }
+    if (form === "add-area") {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const nome = String(fd.get("nome") || "").trim().slice(0, 32);
+      const id = sanearIdArea(fd.get("id") || nome);
+      const cor = String(fd.get("cor") || CORES_AREA[0].cor);
+      if (!nome || !id) {
+        toast("Indique um nome v\xE1lido para a \xE1rea");
+        return;
+      }
+      if (AREA_POR_ID[id]) {
+        toast(`J\xE1 existe uma \xE1rea com o c\xF3digo ${id}`);
+        return;
+      }
+      if (AREAS.length >= MAX_AREAS_TOTAL) {
+        toast(`Limite m\xE1ximo de ${MAX_AREAS_TOTAL} \xE1reas atingido`);
+        return;
+      }
+      const novasAreas = [...AREAS.map((a) => ({ ...a })), { id, nome, cor, ativa: true, ordem: AREAS.length }];
+      Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      return;
+    }
     if (form === "add-enf") {
       e.preventDefault();
       const fd = new FormData(e.target);
       const nome = String(fd.get("nome") || "").trim().slice(0, 32);
       const id = sanearIdEnf(fd.get("id") || nome);
-      const area = String(fd.get("area") || "A");
+      const area = String(fd.get("area") || areasAtivas()[0]?.id || "A");
       const opcional = fd.get("opcional") === "on";
       if (!nome || !id) {
         toast("Indique um nome v\xE1lido");
@@ -3753,7 +3970,7 @@
         return;
       }
       const lista = [...ENF_LISTA.map((x) => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
-      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte);
+      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
       return;
     }
     if (form === "fecho-periodo") {
@@ -3868,6 +4085,8 @@
     COPYRIGHT,
     AREAS,
     AREA_POR_ID,
+    AREA_BASE_IDS,
+    CORES_AREA,
     ENF,
     ORDEM_ENF,
     ENF_OPCIONAIS,
@@ -3881,9 +4100,14 @@
     TODOS_CAMPOS,
     estadoEstrutura,
     aplicarEstrutura,
+    areasAtivas,
+    areasDoDia,
+    areasDoPeriodo,
     enfermariasDoDia,
     enfermariasDoPeriodo,
+    temValorArea,
     sanearIdEnf,
+    sanearIdArea,
     pareceDadosDoente,
     lerDataTexto,
     inicioSemana,
@@ -3940,6 +4164,9 @@
     set: setHoje
   });
   carregarEstruturaLocal();
+  AREAS.forEach((a) => {
+    if (a.ativa !== false) estado.exp.areas.add(a.id);
+  });
   ORDEM_ENF.forEach((id) => estado.exp.enf.add(id));
   aplicarTema();
   atualizarBotaoInstalar();

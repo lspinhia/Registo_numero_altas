@@ -1,5 +1,6 @@
 import {
-  AREAS, ENF, ORDEM_ENF, INDICADORES, corTextoArea, enfermariasDoPeriodo,
+  AREAS, ENF, ORDEM_ENF, INDICADORES, estiloCorArea,
+  areasDoDia, areasDoPeriodo, enfermariasDoPeriodo,
 } from '../estrutura.js';
 import {
   MESES, pad, fmtCurta, fmtLonga, diaAbrev, nomeMes, ultimoDiaMes,
@@ -108,12 +109,12 @@ export function blocoPesquisaObs() {
         <input type="search" id="obsBusca" value="${esc(estado.obsBusca || '')}" placeholder="Procurar texto ou data (ex.: obras, UCIMI)…" aria-label="Pesquisar observações">
         <select id="obsAreaFiltro" aria-label="Filtrar por área">
           <option value="">Todas as áreas</option>
-          ${AREAS.map(a => `<option value="${a.id}" ${areaF === a.id ? 'selected' : ''}>${a.nome}</option>`).join('')}
+          ${AREAS.map(a => `<option value="${esc(a.id)}" ${areaF === a.id ? 'selected' : ''}>${esc(a.nome)}${a.ativa === false ? ' (arq.)' : ''}</option>`).join('')}
         </select>
       </div>
       <div id="obsResultados" class="obs-resultados">
         ${visiveis.length
-          ? `<ul class="lista-obs">${visiveis.map(o => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="--cor-txt:${corTextoArea(o.area.id)}">${o.area.nome}</b> · ${esc(o.txt)}</li>`).join('')}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ''}`
+          ? `<ul class="lista-obs">${visiveis.map(o => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="${estiloCorArea(o.area)}">${esc(o.area.nome)}</b> · ${esc(o.txt)}</li>`).join('')}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ''}`
           : '<p class="info" style="margin:8px 0 0">Sem observações correspondentes.</p>'}
       </div>
     </section>`;
@@ -125,23 +126,24 @@ function vistaTotaisDia() {
     return `<section class="cartao vazio"><div class="grande">📋</div><p>Não existe registo para ${fmtLonga(estado.data)}.</p>
       <button class="btn" data-tab="registo">Registar este dia</button></section>`;
   }
+  const areasVis = areasDoDia(rec);
   const ts = totalServico(rec);
   const heroi = `<section class="cartao heroi">
     <div class="rot">Total de altas do Serviço</div>
     <div class="n">${fmtNum(ts)}</div>
     <div class="ind-heroi"><span>Altas retidas <b>${fmtNum(totalServico(rec, AREAS, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalServico(rec, AREAS, 'fda'))}</b></span></div>
     <div class="sub">${estadoRegisto(rec).txt} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas</div>
-    <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${fmtNum(totalArea(rec, a))}</span>`).join('')}</div>
+    <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${fmtNum(totalArea(rec, a))}</span>`).join('')}</div>
   </section>`;
-  const idsDia = AREAS.flatMap(a => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
+  const idsDia = areasVis.flatMap(a => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
   const maxEnf = Math.max(1, ...idsDia.map(id => valorEnf(rec, id) ?? 0));
-  const areas = AREAS.map(a => {
+  const areas = areasVis.map(a => {
     const div = INDICADORES.filter(i => divergeArea(rec, a, i.k));
     const real = div.some(i => divergeReal(rec, a, i.k));
     const nota = div.length ? `<p class="info">${div.map(i => `${i.nome}: ${origemArea(rec, a, i.k)}; soma das enfermarias ${somaArea(rec, a, i.k)}, total manual ${manualArea(rec, a, i.k)}`).join(' · ')}</p>` : '';
     const enfs = enfermariasDoPeriodo(a, [estado.data], dados);
-    return `<section class="cartao area-tot" style="--cor:${a.cor};--cor-txt:${corTextoArea(a.id)}">
-      <div class="area-tot-cab"><h3>${a.nome}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
+    return `<section class="cartao area-tot" style="${estiloCorArea(a)}">
+      <div class="area-tot-cab"><h3>${esc(a.nome)}${a.ativa === false ? ' <small class="badge-arq">arq.</small>' : ''}</h3><span class="n">${fmtNum(totalArea(rec, a))}</span></div>
       <span class="selo ${real ? 'aviso-selo' : ''}">${origemArea(rec, a)}</span>
       <div class="area-mini" style="margin-bottom:4px"><span>Retidas <b>${fmtNum(totalArea(rec, a, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalArea(rec, a, 'fda'))}</b></span></div>
       ${grelhaInd(enfs.map(([id]) => itemEnf(rec, id)), maxEnf)}${nota}
@@ -160,15 +162,16 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
   const linhas = [];
   const acc = () => ({ s: 0, n: 0 });
   const junta = (o, v) => { if (v !== null) { o.s += v; o.n++; } };
-  const enfsPeriodo = AREAS.flatMap(a => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
-  const somaA = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(AREAS.map(a => [a.id, acc()]))]));
+  const areasVis = areasDoPeriodo(dias, dados);
+  const enfsPeriodo = areasVis.flatMap(a => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
+  const somaA = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(areasVis.map(a => [a.id, acc()]))]));
   const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(enfsPeriodo.map(id => [id, acc()]))]));
   const somaT = Object.fromEntries(INDICADORES.map(i => [i.k, acc()]));
   const pontosGraf = [];
   let nDias = 0, nInc = 0, nObs = 0;
   for (const s of dias) {
     const rec = dados.get(s);
-    const obsDia = AREAS.filter(a => obsArea(rec, a));
+    const obsDia = areasVis.filter(a => obsArea(rec, a));
     nObs += obsDia.length;
     const er = estadoRegisto(rec);
     pontosGraf.push({
@@ -183,13 +186,13 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
     const t = {};
     INDICADORES.forEach(i => {
       t[i.k] = totalServico(rec, AREAS, i.k); junta(somaT[i.k], t[i.k]);
-      AREAS.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
+      areasVis.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
       enfsPeriodo.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
     });
-    linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${AREAS.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+    linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${areasVis.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
   const cab = cabecalho(`${pl(nDias, 'dia de registo', 'dias de registo')}${nInc ? ` (${nInc} ${nInc === 1 ? 'incompleto' : 'incompletos'})` : ''}`);
-  const obs = dias.flatMap(s => AREAS.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="--cor-txt:${corTextoArea(a.id)}">${a.nome}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
+  const obs = dias.flatMap(s => areasVis.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="${estiloCorArea(a)}">${esc(a.nome)}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
   const blocoObs = obs.length ? `<h2 class="tit-seccao">Observações ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join('')}</ul></section>` : '';
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
   const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
@@ -201,19 +204,19 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de área <b>${somaT.fda.s}</b></span></div>
       <div class="sub">média de ${media(somaT.alt)} altas por dia com registo</div>
       ${blocoComparacao(comp, txt.rotAnterior || '')}
-      <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${somaA.alt[a.id].s}</span>`).join('')}</div></section>
+      <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${somaA.alt[a.id].s}</span>`).join('')}</div></section>
     ${blocoUteisFds(dias)}
     <h2 class="tit-seccao">Evolução diária</h2>
     <section class="cartao">${graficoSvg(pontosGraf, `Altas ${txt.noPeriodo}`)}</section>
     <h2 class="tit-seccao">Totais diários</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
-      <thead><tr><th scope="col">Dia</th>${AREAS.map(a => `<th scope="col" title="${a.nome}">${a.id}</th>`).join('')}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de área</th></tr></thead>
+      <thead><tr><th scope="col">Dia</th>${areasVis.map(a => `<th scope="col" title="${esc(a.nome)}">${esc(a.id)}</th>`).join('')}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de área</th></tr></thead>
       <tbody>${linhas.join('')}</tbody>
-      <tfoot><tr><td>Total</td>${AREAS.map(a => `<td>${somaA.alt[a.id].s}</td>`).join('')}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
-      <tr><td>Média/dia</td>${AREAS.map(a => `<td>${media(somaA.alt[a.id])}</td>`).join('')}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
-    </table></div><p class="info">Colunas A a D: altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias com valor nessa coluna. ${nObs ? ' ✎ dia com observações.' : ''} Toque ou clique num dia para o abrir.</p></section>
+      <tfoot><tr><td>Total</td>${areasVis.map(a => `<td>${somaA.alt[a.id].s}</td>`).join('')}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
+      <tr><td>Média/dia</td>${areasVis.map(a => `<td>${media(somaA.alt[a.id])}</td>`).join('')}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
+    </table></div><p class="info">Colunas das áreas (${areasVis.map(a => esc(a.id)).join(', ')}): altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias com valor nessa coluna. ${nObs ? ' ✎ dia com observações.' : ''} Toque ou clique num dia para o abrir.</p></section>
     <h2 class="tit-seccao">Por área ${txt.noPeriodo}</h2>
-    <section class="cartao">${grelhaInd(AREAS.map(a => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
+    <section class="cartao">${grelhaInd(areasVis.map(a => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
       <p class="info">Soma dos totais diários de cada área (incluindo totais introduzidos manualmente).</p></section>
     <h2 class="tit-seccao">Por enfermaria ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(enfsPeriodo.map(id => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || '#0b4f5c', ponto: true, alt: somaE.alt[id].s, ret: somaE.ret[id].s, fda: somaE.fda[id].s })), maxE)}
@@ -246,32 +249,36 @@ function vistaTotaisSemana() {
 function vistaTotaisAno() {
   const ano = estado.mesCal.ano;
   const diasAno = [];
+  for (let m = 0; m < 12; m++) {
+    const n = ultimoDiaMes(ano, m);
+    for (let d = 1; d <= n; d++) diasAno.push(`${ano}-${pad(m + 1)}-${pad(d)}`);
+  }
+  const areasVis = areasDoPeriodo(diasAno, dados);
   const linhasMes = [];
   const pontosMes = [];
   let totAlt = 0, totRet = 0, totFda = 0, nDias = 0;
-  const somaA = Object.fromEntries(AREAS.map(a => [a.id, 0]));
+  const somaA = Object.fromEntries(areasVis.map(a => [a.id, 0]));
   for (let m = 0; m < 12; m++) {
     const n = ultimoDiaMes(ano, m);
     const diasMes = Array.from({ length: n }, (_, i) => `${ano}-${pad(m + 1)}-${pad(i + 1)}`);
-    diasAno.push(...diasMes);
     const st = estatisticasPeriodo(diasMes, dados);
     pontosMes.push({ rotulo: MESES[m].slice(0, 3), tip: `${MESES[m]} de ${ano}`, v: st.nAlt ? st.totalAlt : null });
     if (!st.nAlt && !st.nRet && !st.nFda) continue;
     nDias += st.nAlt; totAlt += st.totalAlt; totRet += st.totalRet; totFda += st.totalFda;
-    const porA = Object.fromEntries(AREAS.map(a => [a.id, 0]));
+    const porA = Object.fromEntries(areasVis.map(a => [a.id, 0]));
     for (const s of diasMes) {
       const r = dados.get(s);
       if (semContagens(r)) continue;
-      AREAS.forEach(a => { const t = totalArea(r, a); if (t !== null) { porA[a.id] += t; somaA[a.id] += t; } });
+      areasVis.forEach(a => { const t = totalArea(r, a); if (t !== null) { porA[a.id] += t; somaA[a.id] += t; } });
     }
-    linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${AREAS.map(a => `<td>${porA[a.id]}</td>`).join('')}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
+    linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${areasVis.map(a => `<td>${porA[a.id]}</td>`).join('')}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
   }
   const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
     <h2>Ano de ${ano}<small>${pl(nDias, 'dia de registo', 'dias de registo')}</small></h2>
     <button class="icone" data-acao="ano-seg" aria-label="Ano seguinte">${SVG.dir}</button></div>`;
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">📆</div><p>Sem registos em ${ano}.</p></section>`;
-  const enfsPeriodo = AREAS.flatMap(a => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
+  const enfsPeriodo = areasVis.flatMap(a => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
   const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(enfsPeriodo.map(id => [id, 0]))]));
   for (const s of diasAno) {
     const rec = dados.get(s);
@@ -283,15 +290,15 @@ function vistaTotaisAno() {
     <section class="cartao heroi"><div class="rot">Total de altas do Serviço em ${ano}</div><div class="n">${totAlt}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${totRet}</b></span><span>Fora de área <b>${totFda}</b></span></div>
       <div class="sub">média de ${fmtMedia(nDias ? totAlt / nDias : null)} altas por dia com registo</div>
-      <div class="chips-areas">${AREAS.map(a => `<span>${a.nome}: ${somaA[a.id]}</span>`).join('')}</div></section>
+      <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${somaA[a.id]}</span>`).join('')}</div></section>
     ${blocoUteisFds(diasAno)}
     <h2 class="tit-seccao">Evolução mensal</h2>
     <section class="cartao">${graficoSvg(pontosMes, `Altas mensais em ${ano}`)}</section>
     <h2 class="tit-seccao">Totais mensais</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
-      <thead><tr><th scope="col">Mês</th>${AREAS.map(a => `<th scope="col" title="${a.nome}">${a.id}</th>`).join('')}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de área</th></tr></thead>
+      <thead><tr><th scope="col">Mês</th>${areasVis.map(a => `<th scope="col" title="${esc(a.nome)}">${esc(a.id)}</th>`).join('')}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de área</th></tr></thead>
       <tbody>${linhasMes.join('')}</tbody>
-      <tfoot><tr><td>Total</td>${AREAS.map(a => `<td>${somaA[a.id]}</td>`).join('')}<td>${totAlt}</td><td class="sep">${totRet}</td><td>${totFda}</td></tr></tfoot>
+      <tfoot><tr><td>Total</td>${areasVis.map(a => `<td>${somaA[a.id]}</td>`).join('')}<td>${totAlt}</td><td class="sep">${totRet}</td><td>${totFda}</td></tr></tfoot>
     </table></div><p class="info">Toque ou clique num mês para abrir o respetivo resumo mensal.</p></section>
     <h2 class="tit-seccao">Por enfermaria em ${ano}</h2>
     <section class="cartao">${grelhaInd(enfsPeriodo.map(id => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || '#0b4f5c', ponto: true, alt: somaE.alt[id], ret: somaE.ret[id], fda: somaE.fda[id] })), maxE)}</section>`;

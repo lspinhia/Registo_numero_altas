@@ -469,7 +469,12 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .enf-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--linha); font-size: .9rem; }
 .enf-item.enf-arq { opacity: .7; }
 .form-enf { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--linha); }
-.form-enf input[type="text"], .form-enf select { height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); }
+.form-enf input[type="text"], .form-enf select, dialog.modal select { height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); width: 100%; }
+.est-subtit { font-size: .82rem; font-weight: 700; color: var(--suave); text-transform: uppercase; letter-spacing: .5px; margin: 4px 0 6px; }
+.lista-areas .area-item-rot { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ponto-area { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+.form-area { margin-bottom: 4px; }
+:root[data-tema="escuro"] .area-nome, :root[data-tema="escuro"] .area-tot-cab h3, :root[data-tema="escuro"] .est-area h3, :root[data-tema="escuro"] .grupo-enf h3, :root[data-tema="escuro"] .obs-area { color: var(--cor-txt-escuro, var(--cor-txt, var(--cor))); }
 .fecho-periodo { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--linha); }
 .fecho-periodo input[type="date"] { flex: 1; min-width: 0; height: 40px; border-radius: 12px; border: 1px solid var(--linha); background: var(--fundo); padding: 0 10px; color: var(--texto); }
 .stepper button:disabled, .stepper input:disabled, .num:disabled, .obs-linha input:disabled { opacity: .55; cursor: not-allowed; }

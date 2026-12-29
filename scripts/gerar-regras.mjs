@@ -15,9 +15,9 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // As regras não têm ciclos: a aplicação indica em «alt» a lista dos campos alterados em cada escrita
 // (no máximo MAX_CAMPOS), as regras confirmam que coincide com os campos de facto alterados e validam
 // cada posição da lista com uma chamada explícita.
-const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em, extras))`).join('\n        && ');
+const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em, enfExtras, areaExtras))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v2.0 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.1 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -40,9 +40,10 @@ service cloud.firestore {
     function campoBase(k) {
       return k.matches('^((enf|ret|fda)_(3[BC]|1[ABCD]|2[ABCDF]|UCIMI)|(man|mret|mfda|obs)_[A-D])$');
     }
-    function campoValido(k, extras) {
+    function campoValido(k, enfExtras, areaExtras) {
       return campoBase(k)
-        || (extras.size() > 0 && k.matches('^(enf|ret|fda)_[A-Z0-9]{1,12}$') && k.split('_')[1] in extras);
+        || (enfExtras.size() > 0 && k.matches('^(enf|ret|fda)_[A-Z0-9]{1,12}$') && k.split('_')[1] in enfExtras)
+        || (areaExtras.size() > 0 && k.matches('^(man|mret|mfda|obs)_[A-Z0-9]{1,12}$') && k.split('_')[1] in areaExtras);
     }
     function diaAberto(dia, est) {
       let fecho = est.get('fechadosAte', '');
@@ -55,7 +56,7 @@ service cloud.firestore {
     }
     function valorOk(k, v) {
       return v == null
-        || (k.matches('^obs_[A-D]$')
+        || (k.matches('^obs_[A-Z0-9]{1,12}$')
           ? (v is string && v.trim().size() > 0 && v.size() <= ${MAX_OBS})
           : (v is int && v >= 0 && v <= 999));
     }
@@ -63,17 +64,17 @@ service cloud.firestore {
     function nomesAntes() { return resource.data.get('nomes', {}); }
     function nomesDepois() { return request.resource.data.get('nomes', {}); }
 
-    function campoOk(n, o, k, lim, em, extras) {
+    function campoOk(n, o, k, lim, em, enfExtras, areaExtras) {
       let f = n[k];
       let p = o.get(k, null);
-      return campoValido(k, extras)
+      return campoValido(k, enfExtras, areaExtras)
         && f.size() == 3 && f.keys().hasAll(['v', 'ts', 'por'])
         && valorOk(k, f.v)
         && f.ts is int && f.ts > 0 && f.ts <= lim
         && (p == null || !(p.ts is int) || f.ts > p.ts)
         && f.por == em;
     }
-    function camposOk(n, o, l, lim, em, extras) {
+    function camposOk(n, o, l, lim, em, enfExtras, areaExtras) {
       return ${chamadas};
     }
     function diaOk(dia, novo, antigo) {
@@ -86,7 +87,7 @@ service cloud.firestore {
         && novo.campos.keys().hasAll(antigo.keys())
         && l is list && l.size() <= ${MAX_CAMPOS}
         && l.toSet() == novo.campos.diff(antigo).affectedKeys()
-        && camposOk(novo.campos, antigo, l, request.time.toMillis() + 300000, email(), est.get('enfIds', []));
+        && camposOk(novo.campos, antigo, l, request.time.toMillis() + 300000, email(), est.get('enfIds', []), est.get('areaIds', []));
     }
     function histOk(h) {
       let est = estruturaData();
@@ -99,7 +100,7 @@ service cloud.firestore {
         && h.ts <= request.time.toMillis() + 300000
         && h.por == email()
         && (diaAberto(h.data, est) || admin())
-        && campoValido(h.campo, est.get('enfIds', []));
+        && campoValido(h.campo, est.get('enfIds', []), est.get('areaIds', []));
     }
 
     match /servicos/mi/config/acesso {
@@ -127,7 +128,11 @@ service cloud.firestore {
     match /servicos/mi/config/estrutura {
       allow get: if autorizado();
       allow create, update: if admin()
-        && request.resource.data.keys().hasOnly(['enfermarias', 'enfIds', 'fechadosAte'])
+        && request.resource.data.keys().hasOnly(['areas', 'areaIds', 'enfermarias', 'enfIds', 'fechadosAte'])
+        && request.resource.data.get('areas', []) is list
+        && request.resource.data.get('areas', []).size() <= 16
+        && request.resource.data.get('areaIds', []) is list
+        && request.resource.data.get('areaIds', []).size() <= 16
         && request.resource.data.get('enfermarias', []) is list
         && request.resource.data.get('enfermarias', []).size() <= 40
         && request.resource.data.get('enfIds', []) is list

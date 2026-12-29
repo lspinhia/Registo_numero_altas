@@ -174,6 +174,40 @@ await caso('colega escreve enfermaria não configurada', false, () => escrever(d
 await caso('colega escreve em período fechado', false, () => escrever(dia(col.db, '2026-11-10'), { data: '2026-11-10', campos: { enf_3B: C(1, agora(), 'colega@exemplo.pt') } }, { merge: true }));
 await caso('administrador corrige dia em período fechado', true, () => escrever(dia(adm.db, '2026-11-10'), { data: '2026-11-10', campos: { enf_3B: C(1, agora(), 'admin@exemplo.pt') } }, { merge: true }));
 await caso('colega altera histórico em período fechado', false, () => addDoc(H(col.db), { data: '2026-11-10', campo: 'enf_3B', v: 1, ts: agora(), por: 'colega@exemplo.pt' }));
+// Áreas configuráveis (v2.1)
+await caso('administrador guarda estrutura com área personalizada E', true, () => setDoc(estruturaRef(adm.db), {
+  areas: [
+    { id: 'A', nome: 'Área A', cor: '#0e7490', ativa: true, ordem: 0 },
+    { id: 'E', nome: 'Contingência', cor: '#047857', ativa: true, ordem: 1 },
+  ],
+  areaIds: ['E'],
+  enfermarias: [{ id: 'CONT1', nome: 'Contingência 1', area: 'E', ativa: true, opcional: true, ordem: 12 }],
+  enfIds: ['CONT1'],
+  fechadosAte: '2026-11-15',
+}));
+await caso('colega escreve total manual e obs em área personalizada E', true, () => escrever(dia(col.db, '2026-12-11'), {
+  data: '2026-12-11',
+  campos: { man_E: C(4, agora(), 'colega@exemplo.pt'), obs_E: C('Nota contingência', agora(), 'colega@exemplo.pt') },
+}, { merge: true }));
+await caso('colega escreve em área não configurada Z', false, () => escrever(dia(col.db, '2026-12-11'), {
+  campos: { man_Z: C(2, agora() + 1000, 'colega@exemplo.pt') },
+}, { merge: true }));
+await caso('colega regista obs_E no histórico', true, () => addDoc(H(col.db), { data: '2026-12-11', campo: 'obs_E', v: 'Nota contingência', ts: agora(), por: 'colega@exemplo.pt' }));
+await caso('obs_E com mais de 200 caracteres recusada', false, () => addDoc(H(col.db), { data: '2026-12-11', campo: 'obs_E', v: 'x'.repeat(201), ts: agora(), por: 'colega@exemplo.pt' }));
+await caso('lote de 6 campos mistos (base + enf extra + área extra)', true, () => {
+  const ts = agora() + 5000;
+  return escrever(dia(col.db, '2026-12-12'), {
+    data: '2026-12-12',
+    campos: {
+      enf_3B: C(1, ts, 'colega@exemplo.pt'),
+      ret_3B: C(0, ts, 'colega@exemplo.pt'),
+      fda_3B: C(0, ts, 'colega@exemplo.pt'),
+      enf_CONT1: C(2, ts, 'colega@exemplo.pt'),
+      man_E: C(2, ts, 'colega@exemplo.pt'),
+      obs_E: C('Lote misto ok', ts, 'colega@exemplo.pt'),
+    },
+  }, { merge: true });
+});
 await caso('administrador retira colega', true, () => updateDoc(acesso(adm.db), { emails: [] }));
 await caso('colega revogado lê dia', false, () => getDoc(dia(col.db, D)));
 
