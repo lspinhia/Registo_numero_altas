@@ -479,3 +479,102 @@ describe('áreas configuráveis (v2.1)', () => {
     app.eval('aplicarEstrutura(null, false)');
   });
 });
+
+describe('estrutura com datas de vigência (v2.2)', () => {
+  const plano = x => JSON.parse(JSON.stringify(x));
+  const TODAS = ['3B', '3C', '1A', '1B', '1C', '1D', '2A', '2C', '2B', '2D', '2F'];
+  const rec = (data, enf) => ({ data, enf, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+  const cheio = data => rec(data, Object.fromEntries(TODAS.map(id => [id, 1])));
+  const com = (S, id, fn) => S.aplicarEstrutura({ areas: S.AREAS.map(a => ({ ...a })), enfermarias: S.ENF_LISTA.map(e => (e.id === id ? fn({ ...e }) : { ...e })) });
+
+  it('mover uma enfermaria não altera os totais das datas anteriores', () => {
+    const S = carregarApp().ctx;
+    com(S, '1D', e => S.aplicarVigencia(e, { area: 'A' }, '2026-12-01'));
+    const nov = cheio('2026-11-30'), dez = cheio('2026-12-01');
+    const tot = r => S.AREAS.map(a => S.totalArea(r, a)).join();
+    assert.equal(tot(nov), '2,3,3,3');
+    assert.equal(tot(dez), '3,3,2,3');
+    assert.equal(S.estadoRegisto(nov).cls, 'completo');
+    assert.equal(S.estadoRegisto(dez).cls, 'completo');
+  });
+
+  it('sem data, a mudança corrige todo o histórico', () => {
+    const S = carregarApp().ctx;
+    com(S, '1D', e => S.aplicarVigencia(S.aplicarVigencia(e, { area: 'A' }, '2026-12-01'), { area: 'B' }));
+    assert.equal(S.ENF_LISTA.find(e => e.id === '1D').hist, undefined);
+    assert.equal(S.totalArea(cheio('2026-01-01'), S.AREA_POR_ID.B), 4);
+  });
+
+  it('uma enfermaria criada ou arquivada numa data só conta para a completude enquanto está em vigor', () => {
+    const S = carregarApp().ctx;
+    const nova = S.definirInicio({ id: 'CONT1', nome: 'Cont. 1', area: 'A', ativa: true, opcional: false, ordem: 20 }, '2026-12-10');
+    S.aplicarEstrutura({ areas: S.AREAS.map(a => ({ ...a })), enfermarias: [...S.ENF_LISTA, S.aplicarVigencia(nova, { ativa: false }, '2026-12-20')] });
+    assert.deepEqual(['2026-12-09', '2026-12-10', '2026-12-19', '2026-12-20'].map(d => S.estadoRegisto(cheio(d)).cls), ['completo', 'parcial', 'parcial', 'completo']);
+    assert.equal(S.inicioDe(S.ENF_LISTA.find(e => e.id === 'CONT1')), '2026-12-10');
+  });
+
+  it('uma área arquivada numa data continua a ser exigida antes dela', () => {
+    const S = carregarApp().ctx;
+    S.aplicarEstrutura({ areas: S.AREAS.map(a => (a.id === 'D' ? S.aplicarVigencia({ ...a }, { ativa: false }, '2026-12-15') : { ...a })), enfermarias: S.ENF_LISTA.map(e => ({ ...e })) });
+    const semD = d => { const r = cheio(d); ['2B', '2D', '2F'].forEach(id => delete r.enf[id]); return r; };
+    assert.equal(S.estadoRegisto(semD('2026-12-14')).txt, 'Incompleto (3/4 áreas)');
+    assert.equal(S.estadoRegisto(semD('2026-12-15')).cls, 'completo');
+    assert.equal(S.areasDoDia(null, '2026-12-14').length, 4);
+    assert.equal(S.areasDoDia(null, '2026-12-15').length, 3);
+  });
+
+  it('exportação de um período com mudança de área: cada valor conta uma só vez, na área desse dia', () => {
+    const S = carregarApp().ctx;
+    com(S, '1D', e => S.aplicarVigencia(e, { area: 'A' }, '2026-12-02'));
+    ['2026-12-01', '2026-12-02'].forEach(d => S.dados.set(d, cheio(d)));
+    const f = { de: '2026-12-01', ate: '2026-12-02', areas: new Set(['A', 'B', 'C', 'D']), enf: new Set(S.ORDEM_ENF), ind: new Set(['alt']), vazios: false, excluirIncompletos: false };
+    const t = S.construirTabela(f, 'alt');
+    const col = rot => t.linhas.map(l => l.valores[t.colunas.findIndex(c => c.rot === rot)]);
+    assert.deepEqual(plano(col('Med. 1-D (Área A)')), [null, 1]);
+    assert.deepEqual(plano(col('Med. 1-D (Área C)')), [1, null]);
+    assert.deepEqual(plano(col('Total Área A')), [2, 3]);
+    assert.deepEqual(plano(col('Total do Serviço')), [11, 11]);
+  });
+
+  it('historial inválido é ignorado e situações iguais fundem-se', () => {
+    const S = carregarApp().ctx;
+    com(S, '3B', e => ({ ...e, hist: [{ ate: 'lixo' }, null, { ate: '2026-02-30', area: 'B' }, { ate: '2026-11-30', area: 'A', ativa: true, opcional: false }, { ate: '2026-05-31', area: 'ZZ', ativa: false }] }));
+    assert.deepEqual(plano(S.ENF_LISTA.find(e => e.id === '3B').hist), [{ ate: '2026-05-31', area: 'A', ativa: false, opcional: false }]);
+  });
+
+  it('a mudança a partir de uma data substitui as que lhe eram posteriores', () => {
+    const S = carregarApp().ctx;
+    let e = { id: '1D', nome: 'x', area: 'C', ativa: true, opcional: false, ordem: 0 };
+    e = S.aplicarVigencia(e, { area: 'A' }, '2026-12-10');
+    e = S.aplicarVigencia(e, { area: 'B' }, '2026-12-05');
+    assert.deepEqual(plano(e.hist), [{ ate: '2026-12-04', area: 'C', ativa: true, opcional: false }]);
+    assert.equal(S.situacaoEm(e, '2026-12-05').area, 'B');
+  });
+
+  it('descrição das alterações para o histórico da administração', () => {
+    const S = carregarApp().ctx;
+    const antes = plano(S.payloadEstrutura());
+    const depois = plano(antes);
+    depois.enfermarias = depois.enfermarias.map(e => (e.id === '1D' ? S.aplicarVigencia(e, { area: 'A' }, '2026-12-01') : e));
+    depois.fechadosAte = '2026-11-30';
+    const txt = S.descreverAlteracoes(antes, depois).join('|');
+    assert.match(txt, /Med\. 1-D \(1D\): Área C → Área A; vigência: até 30\/11\/2026: Área C, ativa/);
+    assert.match(txt, /Período fechado até 30\/11\/2026/);
+    assert.equal(S.descreverAlteracoes(antes, antes).length, 0);
+    [depois.enfermarias[0].ordem, depois.enfermarias[1].ordem] = [1, 0];
+    assert.match(S.descreverAlteracoes(antes, depois).join('|'), /Ordem das enfermarias alterada/);
+  });
+
+  it('fusão da estrutura de uma cópia acrescenta o que falta sem alterar o que existe', () => {
+    const S = carregarApp().ctx;
+    const copia = plano(S.payloadEstrutura());
+    copia.enfermarias[0].nome = 'Outro nome';
+    copia.areas.push({ id: 'E', nome: 'Contingência', cor: '#047857', ativa: false, ordem: 4 });
+    copia.enfermarias.push({ id: 'CONT1', nome: 'Cont. 1', area: 'E', ativa: true, opcional: true, ordem: 12 });
+    const f = S.fundirEstrutura(copia);
+    assert.deepEqual(plano(f.novas), ['Contingência', 'Cont. 1']);
+    assert.equal(f.enfermarias[0].nome, 'Med. 3-B');
+    S.aplicarEstrutura(f);
+    assert.equal(S.ENF.CONT1.area.id, 'E');
+  });
+});

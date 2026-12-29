@@ -1,224 +1,8 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.1.1";
+  var VERSAO = "2.2.0";
   var DATA_VERSAO = "2026-12-29";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
-
-  // src/estrutura.js
-  var INDICADORES = [
-    { k: "alt", nome: "Altas", curto: "Altas", enf: "enf", man: "man" },
-    { k: "ret", nome: "Altas retidas", curto: "Retidas", enf: "ret", man: "mret" },
-    { k: "fda", nome: "Fora de \xE1rea", curto: "Fora de \xE1rea", enf: "fda", man: "mfda" }
-  ];
-  var IND = Object.fromEntries(INDICADORES.map((i) => [i.k, i]));
-  var PROPS_ENF = INDICADORES.map((i) => i.enf);
-  var PROPS_AREA = INDICADORES.map((i) => i.man);
-  var PROPS = [...PROPS_ENF, ...PROPS_AREA];
-  var PROPS_REC = [...PROPS, "obs"];
-  var MAX_OBS = 200;
-  var MAX_NOME = 60;
-  var MAX_ENF_TOTAL = 40;
-  var MAX_AREAS_TOTAL = 16;
-  var CORES_AREA = [
-    { cor: "#0e7490", escuro: "#38bdf8", nome: "Azul petr\xF3leo" },
-    { cor: "#4f46e5", escuro: "#a5b4fc", nome: "\xCDndigo" },
-    { cor: "#c2410c", escuro: "#fb923c", nome: "Laranja" },
-    { cor: "#be185d", escuro: "#f472b6", nome: "Rosa" },
-    { cor: "#047857", escuro: "#34d399", nome: "Verde esmeralda" },
-    { cor: "#7c3aed", escuro: "#c4b5fd", nome: "Violeta" },
-    { cor: "#b45309", escuro: "#fbbf24", nome: "\xC2mbar" },
-    { cor: "#0369a1", escuro: "#60a5fa", nome: "Azul" }
-  ];
-  var AREAS_BASE = [
-    { id: "A", nome: "\xC1rea A", cor: "#0e7490", ativa: true, ordem: 0 },
-    { id: "B", nome: "\xC1rea B", cor: "#4f46e5", ativa: true, ordem: 1 },
-    { id: "C", nome: "\xC1rea C", cor: "#c2410c", ativa: true, ordem: 2 },
-    { id: "D", nome: "\xC1rea D", cor: "#be185d", ativa: true, ordem: 3 }
-  ];
-  var ENFERMARIAS_BASE = [
-    { id: "3B", nome: "Med. 3-B", area: "A", ativa: true, opcional: false, ordem: 0 },
-    { id: "3C", nome: "Med. 3-C", area: "A", ativa: true, opcional: false, ordem: 1 },
-    { id: "1A", nome: "Med. 1-A", area: "B", ativa: true, opcional: false, ordem: 2 },
-    { id: "1B", nome: "Med. 1-B", area: "B", ativa: true, opcional: false, ordem: 3 },
-    { id: "1C", nome: "Med. 1-C", area: "B", ativa: true, opcional: false, ordem: 4 },
-    { id: "1D", nome: "Med. 1-D", area: "C", ativa: true, opcional: false, ordem: 5 },
-    { id: "2A", nome: "Med. 2-A", area: "C", ativa: true, opcional: false, ordem: 6 },
-    { id: "2C", nome: "Med. 2-C", area: "C", ativa: true, opcional: false, ordem: 7 },
-    { id: "UCIMI", nome: "UCIMI", area: "C", ativa: true, opcional: true, ordem: 8 },
-    { id: "2B", nome: "Med. 2-B", area: "D", ativa: true, opcional: false, ordem: 9 },
-    { id: "2D", nome: "Med. 2-D", area: "D", ativa: true, opcional: false, ordem: 10 },
-    { id: "2F", nome: "Med. 2-F", area: "D", ativa: true, opcional: false, ordem: 11 }
-  ];
-  var AREA_BASE_IDS = new Set(AREAS_BASE.map((a) => a.id));
-  var ENF_BASE_IDS = new Set(ENFERMARIAS_BASE.map((e) => e.id));
-  var AREAS = [];
-  var AREA_POR_ID = {};
-  var ENF = {};
-  var ORDEM_ENF = [];
-  var ENF_OPCIONAIS = /* @__PURE__ */ new Set();
-  var ENF_LISTA = [];
-  var TODOS_CAMPOS = [];
-  var estadoEstrutura = { fechadosAte: null, personalizada: false };
-  var corEscuraArea = (cor) => {
-    const c = String(cor || "").toLowerCase();
-    return CORES_AREA.find((x) => x.cor.toLowerCase() === c)?.escuro || "#5cc4cf";
-  };
-  var estiloCorArea = (a) => `--cor:${a.cor};--cor-txt:${a.cor};--cor-txt-escuro:${a.corEscuro || corEscuraArea(a.cor)}`;
-  function sanearId(txt) {
-    return String(txt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
-  }
-  var sanearIdEnf = sanearId;
-  var sanearIdArea = sanearId;
-  function pareceDadosDoente(txt) {
-    return typeof txt === "string" && /\b\d{8,9}\b/.test(txt);
-  }
-  function normalizarAreas(lista) {
-    const porId = /* @__PURE__ */ new Map();
-    if (Array.isArray(lista)) {
-      lista.forEach((raw, idx) => {
-        if (!raw || typeof raw !== "object") return;
-        const id = sanearIdArea(raw.id);
-        const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
-        if (!id || !nome) return;
-        const cor = typeof raw.cor === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.cor) ? raw.cor.toLowerCase() : CORES_AREA[idx % CORES_AREA.length].cor;
-        porId.set(id, {
-          id,
-          nome,
-          cor,
-          ativa: raw.ativa !== false,
-          ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx
-        });
-      });
-    }
-    AREAS_BASE.forEach((base, idx) => {
-      if (!porId.has(base.id)) porId.set(base.id, { ...base, ordem: porId.size ? porId.size + idx : base.ordem });
-    });
-    const res = [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_AREAS_TOTAL).map((a, i) => ({ ...a, ordem: i }));
-    if (res.length && !res.some((a) => a.ativa)) res[0].ativa = true;
-    return res;
-  }
-  function normalizarEnfermarias(lista, areaPorId) {
-    const porId = /* @__PURE__ */ new Map();
-    const areaPadrao = Object.values(areaPorId).find((a) => a.ativa !== false)?.id || Object.keys(areaPorId)[0] || "A";
-    if (Array.isArray(lista)) {
-      lista.forEach((raw, idx) => {
-        if (!raw || typeof raw !== "object") return;
-        const id = sanearIdEnf(raw.id);
-        const area = areaPorId[raw.area] ? raw.area : areaPadrao;
-        const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
-        if (!id || !area || !nome) return;
-        porId.set(id, {
-          id,
-          nome,
-          area,
-          ativa: raw.ativa !== false,
-          opcional: raw.opcional === true,
-          ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx
-        });
-      });
-    }
-    ENFERMARIAS_BASE.forEach((base, idx) => {
-      if (!porId.has(base.id)) {
-        porId.set(base.id, {
-          ...base,
-          area: areaPorId[base.area] ? base.area : areaPadrao,
-          ordem: porId.size ? porId.size + idx : base.ordem
-        });
-      }
-    });
-    return [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_ENF_TOTAL).map((e, i) => ({ ...e, ordem: i }));
-  }
-  function aplicarEstrutura(cfg = null, persistir = false) {
-    const temCfg = !!(cfg && typeof cfg === "object");
-    const listaAreas = temCfg && Array.isArray(cfg.areas) && cfg.areas.length ? normalizarAreas(cfg.areas) : AREAS_BASE.map((a) => ({ ...a }));
-    AREAS.length = 0;
-    Object.keys(AREA_POR_ID).forEach((k) => {
-      delete AREA_POR_ID[k];
-    });
-    for (const a of listaAreas) {
-      const obj = { ...a, corEscuro: corEscuraArea(a.cor), enf: [], todasEnf: [] };
-      AREAS.push(obj);
-      AREA_POR_ID[obj.id] = obj;
-    }
-    const listaEnf = temCfg && Array.isArray(cfg.enfermarias) && cfg.enfermarias.length ? normalizarEnfermarias(cfg.enfermarias, AREA_POR_ID) : ENFERMARIAS_BASE.map((e) => ({ ...e }));
-    const fechadosAte = temCfg && typeof cfg.fechadosAte === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cfg.fechadosAte) ? cfg.fechadosAte : null;
-    estadoEstrutura.fechadosAte = fechadosAte;
-    estadoEstrutura.personalizada = !!(temCfg && (Array.isArray(cfg.enfermarias) && cfg.enfermarias.length || Array.isArray(cfg.areas) && cfg.areas.length));
-    Object.keys(ENF).forEach((k) => {
-      delete ENF[k];
-    });
-    ORDEM_ENF.length = 0;
-    ENF_OPCIONAIS.clear();
-    ENF_LISTA.length = 0;
-    TODOS_CAMPOS.length = 0;
-    for (const e of listaEnf) {
-      const areaObj = AREA_POR_ID[e.area];
-      if (!areaObj) continue;
-      ENF_LISTA.push(e);
-      ENF[e.id] = { id: e.id, nome: e.nome, area: areaObj, ativa: e.ativa, opcional: e.opcional, ordem: e.ordem };
-      areaObj.todasEnf.push(e);
-      if (e.ativa) areaObj.enf.push([e.id, e.nome]);
-      if (e.opcional) ENF_OPCIONAIS.add(e.id);
-      ORDEM_ENF.push(e.id);
-    }
-    TODOS_CAMPOS.push(
-      ...PROPS_ENF.flatMap((p) => ORDEM_ENF.map((id) => `${p}_${id}`)),
-      ...PROPS_AREA.flatMap((p) => AREAS.map((a) => `${p}_${a.id}`)),
-      ...AREAS.map((a) => `obs_${a.id}`)
-    );
-    if (persistir) {
-      try {
-        localStorage.setItem("estruturaLocal", JSON.stringify({
-          areas: AREAS.map(({ id, nome, cor, ativa, ordem }) => ({ id, nome, cor, ativa, ordem })),
-          enfermarias: ENF_LISTA,
-          fechadosAte: estadoEstrutura.fechadosAte
-        }));
-      } catch {
-      }
-    }
-  }
-  function carregarEstruturaLocal() {
-    try {
-      const raw = localStorage.getItem("estruturaLocal");
-      if (raw) {
-        aplicarEstrutura(JSON.parse(raw), false);
-        return;
-      }
-    } catch {
-    }
-    aplicarEstrutura(null, false);
-  }
-  function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
-    const listaAreas = normalizarAreas(areas);
-    const mapaAreas = Object.fromEntries(listaAreas.map((a) => [a.id, a]));
-    const areaIds = listaAreas.filter((a) => !AREA_BASE_IDS.has(a.id)).map((a) => a.id);
-    const listaEnf = normalizarEnfermarias(enfermarias, mapaAreas);
-    const enfIds = listaEnf.filter((e) => !ENF_BASE_IDS.has(e.id)).map((e) => e.id);
-    return { areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
-  }
-  function assinaturaEstrutura(enfermarias, areas) {
-    const p = payloadEstrutura(enfermarias || [], null, areas || []);
-    return JSON.stringify([
-      p.areas.map((a) => [a.id, a.nome, a.cor, a.ativa, a.ordem]),
-      p.enfermarias.map((e) => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem])
-    ]);
-  }
-  function temValorEnf(rec, id) {
-    return !!rec && PROPS_ENF.some((p) => Number.isInteger(rec[p]?.[id]) && rec[p][id] >= 0);
-  }
-  function temValorArea(rec, area) {
-    return !!rec && !!area && (PROPS_AREA.some((p) => Number.isInteger(rec[p]?.[area.id]) && rec[p][area.id] >= 0) || typeof rec.obs?.[area.id] === "string" && !!rec.obs[area.id].trim() || (area.todasEnf || []).some((e) => temValorEnf(rec, e.id)));
-  }
-  var areasAtivas = () => AREAS.filter((a) => a.ativa !== false);
-  var areasDoDia = (rec) => AREAS.filter((a) => a.ativa !== false || temValorArea(rec, a));
-  var areasDoPeriodo = (datas, dadosMap) => AREAS.filter((a) => a.ativa !== false || datas.some((d) => temValorArea(dadosMap.get(d), a)));
-  function enfermariasDoDia(area, rec) {
-    return area.todasEnf.filter((e) => e.ativa || temValorEnf(rec, e.id)).map((e) => [e.id, e.nome, e]);
-  }
-  function enfermariasDoPeriodo(area, datas, dadosMap) {
-    return area.todasEnf.filter((e) => e.ativa || datas.some((d) => temValorEnf(dadosMap.get(d), e.id))).map((e) => [e.id, e.nome, e]);
-  }
-  aplicarEstrutura(null, false);
 
   // src/datas.js
   var MESES = ["janeiro", "fevereiro", "mar\xE7o", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
@@ -304,6 +88,337 @@
     if (s > h) return "Data futura";
     return "";
   }
+
+  // src/estrutura.js
+  var INDICADORES = [
+    { k: "alt", nome: "Altas", curto: "Altas", enf: "enf", man: "man" },
+    { k: "ret", nome: "Altas retidas", curto: "Retidas", enf: "ret", man: "mret" },
+    { k: "fda", nome: "Fora de \xE1rea", curto: "Fora de \xE1rea", enf: "fda", man: "mfda" }
+  ];
+  var IND = Object.fromEntries(INDICADORES.map((i) => [i.k, i]));
+  var PROPS_ENF = INDICADORES.map((i) => i.enf);
+  var PROPS_AREA = INDICADORES.map((i) => i.man);
+  var PROPS = [...PROPS_ENF, ...PROPS_AREA];
+  var PROPS_REC = [...PROPS, "obs"];
+  var MAX_OBS = 200;
+  var MAX_NOME = 60;
+  var MAX_ENF_TOTAL = 40;
+  var MAX_AREAS_TOTAL = 16;
+  var MAX_VIGENCIAS = 20;
+  var CORES_AREA = [
+    { cor: "#0e7490", escuro: "#38bdf8", nome: "Azul petr\xF3leo" },
+    { cor: "#4f46e5", escuro: "#a5b4fc", nome: "\xCDndigo" },
+    { cor: "#c2410c", escuro: "#fb923c", nome: "Laranja" },
+    { cor: "#be185d", escuro: "#f472b6", nome: "Rosa" },
+    { cor: "#047857", escuro: "#34d399", nome: "Verde esmeralda" },
+    { cor: "#7c3aed", escuro: "#c4b5fd", nome: "Violeta" },
+    { cor: "#b45309", escuro: "#fbbf24", nome: "\xC2mbar" },
+    { cor: "#0369a1", escuro: "#60a5fa", nome: "Azul" }
+  ];
+  var AREAS_BASE = [
+    { id: "A", nome: "\xC1rea A", cor: "#0e7490", ativa: true, ordem: 0 },
+    { id: "B", nome: "\xC1rea B", cor: "#4f46e5", ativa: true, ordem: 1 },
+    { id: "C", nome: "\xC1rea C", cor: "#c2410c", ativa: true, ordem: 2 },
+    { id: "D", nome: "\xC1rea D", cor: "#be185d", ativa: true, ordem: 3 }
+  ];
+  var ENFERMARIAS_BASE = [
+    { id: "3B", nome: "Med. 3-B", area: "A", ativa: true, opcional: false, ordem: 0 },
+    { id: "3C", nome: "Med. 3-C", area: "A", ativa: true, opcional: false, ordem: 1 },
+    { id: "1A", nome: "Med. 1-A", area: "B", ativa: true, opcional: false, ordem: 2 },
+    { id: "1B", nome: "Med. 1-B", area: "B", ativa: true, opcional: false, ordem: 3 },
+    { id: "1C", nome: "Med. 1-C", area: "B", ativa: true, opcional: false, ordem: 4 },
+    { id: "1D", nome: "Med. 1-D", area: "C", ativa: true, opcional: false, ordem: 5 },
+    { id: "2A", nome: "Med. 2-A", area: "C", ativa: true, opcional: false, ordem: 6 },
+    { id: "2C", nome: "Med. 2-C", area: "C", ativa: true, opcional: false, ordem: 7 },
+    { id: "UCIMI", nome: "UCIMI", area: "C", ativa: true, opcional: true, ordem: 8 },
+    { id: "2B", nome: "Med. 2-B", area: "D", ativa: true, opcional: false, ordem: 9 },
+    { id: "2D", nome: "Med. 2-D", area: "D", ativa: true, opcional: false, ordem: 10 },
+    { id: "2F", nome: "Med. 2-F", area: "D", ativa: true, opcional: false, ordem: 11 }
+  ];
+  var AREA_BASE_IDS = new Set(AREAS_BASE.map((a) => a.id));
+  var ENF_BASE_IDS = new Set(ENFERMARIAS_BASE.map((e) => e.id));
+  var AREAS = [];
+  var AREA_POR_ID = {};
+  var ENF = {};
+  var ORDEM_ENF = [];
+  var ENF_OPCIONAIS = /* @__PURE__ */ new Set();
+  var ENF_LISTA = [];
+  var TODOS_CAMPOS = [];
+  var estadoEstrutura = { fechadosAte: null, personalizada: false };
+  var corEscuraArea = (cor) => {
+    const c = String(cor || "").toLowerCase();
+    return CORES_AREA.find((x) => x.cor.toLowerCase() === c)?.escuro || "#5cc4cf";
+  };
+  var estiloCorArea = (a) => `--cor:${a.cor};--cor-txt:${a.cor};--cor-txt-escuro:${a.corEscuro || corEscuraArea(a.cor)}`;
+  function sanearId(txt) {
+    return String(txt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+  }
+  var sanearIdEnf = sanearId;
+  var sanearIdArea = sanearId;
+  function pareceDadosDoente(txt) {
+    return typeof txt === "string" && /\b\d{8,9}\b/.test(txt);
+  }
+  var dataOk = (d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && lerDataTexto(d) === d;
+  var igual = (a, b) => (a.area ?? null) === (b.area ?? null) && a.ativa === b.ativa && !!a.opcional === !!b.opcional;
+  var situacao = (x) => "area" in x ? { area: x.area, ativa: x.ativa !== false, opcional: x.opcional === true } : { ativa: x.ativa !== false };
+  function normalizarHist(raw, atual, areaPorId = null) {
+    const porAte = /* @__PURE__ */ new Map();
+    (Array.isArray(raw) ? raw : []).forEach((h) => {
+      if (!h || !dataOk(h.ate)) return;
+      porAte.set(h.ate, "area" in atual ? { ate: h.ate, area: !h.area || areaPorId && !areaPorId[h.area] ? atual.area : h.area, ativa: h.ativa !== false, opcional: h.opcional === true } : { ate: h.ate, ativa: h.ativa !== false });
+    });
+    const lista = [...porAte.values()].sort((a, b) => a.ate.localeCompare(b.ate));
+    return lista.filter((h, i) => !igual(h, i + 1 < lista.length ? lista[i + 1] : atual)).slice(-MAX_VIGENCIAS);
+  }
+  function situacaoEm(item, data) {
+    const h = data ? (item.hist || []).find((x) => data <= x.ate) : null;
+    return situacao(h || item);
+  }
+  var comHist = (item, hist) => {
+    const { hist: _, ...resto } = item;
+    return hist.length ? { ...resto, hist } : resto;
+  };
+  function aplicarVigencia(item, novo, de = null) {
+    const res = { ...item, ...novo };
+    if (!de) return comHist(res, []);
+    const vespera = somaDias(de, -1);
+    const hist = (item.hist || []).filter((h) => h.ate < vespera);
+    hist.push({ ate: vespera, ...situacaoEm(item, vespera) });
+    return comHist(res, normalizarHist(hist, res));
+  }
+  var inicioDe = (item) => item.hist?.[0]?.ativa === false ? somaDias(item.hist[0].ate, 1) : null;
+  function definirInicio(item, data = null) {
+    let hist = (item.hist || []).slice();
+    if (inicioDe(item)) hist.shift();
+    if (data) {
+      const vespera = somaDias(data, -1);
+      const primeira = situacaoEm({ ...item, hist }, data);
+      hist = [{ ate: vespera, ...primeira, ativa: false }, ...hist.filter((h) => h.ate > vespera)];
+    }
+    return comHist(item, normalizarHist(hist, item));
+  }
+  var areasDaEnf = (e) => /* @__PURE__ */ new Set([e.area, ...(e.hist || []).map((h) => h.area)]);
+  function normalizarAreas(lista) {
+    const porId = /* @__PURE__ */ new Map();
+    if (Array.isArray(lista)) {
+      lista.forEach((raw, idx) => {
+        if (!raw || typeof raw !== "object") return;
+        const id = sanearIdArea(raw.id);
+        const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
+        if (!id || !nome) return;
+        const cor = typeof raw.cor === "string" && /^#[0-9a-fA-F]{6}$/.test(raw.cor) ? raw.cor.toLowerCase() : CORES_AREA[idx % CORES_AREA.length].cor;
+        const area = { id, nome, cor, ativa: raw.ativa !== false, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+        porId.set(id, comHist(area, normalizarHist(raw.hist, area)));
+      });
+    }
+    AREAS_BASE.forEach((base, idx) => {
+      if (!porId.has(base.id)) porId.set(base.id, { ...base, ordem: porId.size ? porId.size + idx : base.ordem });
+    });
+    const res = [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_AREAS_TOTAL).map((a, i) => ({ ...a, ordem: i }));
+    if (res.length && !res.some((a) => a.ativa)) res[0].ativa = true;
+    return res;
+  }
+  function normalizarEnfermarias(lista, areaPorId) {
+    const porId = /* @__PURE__ */ new Map();
+    const areaPadrao = Object.values(areaPorId).find((a) => a.ativa !== false)?.id || Object.keys(areaPorId)[0] || "A";
+    if (Array.isArray(lista)) {
+      lista.forEach((raw, idx) => {
+        if (!raw || typeof raw !== "object") return;
+        const id = sanearIdEnf(raw.id);
+        const area = areaPorId[raw.area] ? raw.area : areaPadrao;
+        const nome = typeof raw.nome === "string" ? raw.nome.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 32) : "";
+        if (!id || !area || !nome) return;
+        const enf = { id, nome, area, ativa: raw.ativa !== false, opcional: raw.opcional === true, ordem: Number.isFinite(raw.ordem) ? raw.ordem : idx };
+        porId.set(id, comHist(enf, normalizarHist(raw.hist, enf, areaPorId)));
+      });
+    }
+    ENFERMARIAS_BASE.forEach((base, idx) => {
+      if (!porId.has(base.id)) {
+        porId.set(base.id, {
+          ...base,
+          area: areaPorId[base.area] ? base.area : areaPadrao,
+          ordem: porId.size ? porId.size + idx : base.ordem
+        });
+      }
+    });
+    return [...porId.values()].sort((a, b) => a.ordem - b.ordem).slice(0, MAX_ENF_TOTAL).map((e, i) => ({ ...e, ordem: i }));
+  }
+  var limitesVigencia = null;
+  var cacheVigencia = /* @__PURE__ */ new Map();
+  function areasEm(data) {
+    limitesVigencia || (limitesVigencia = [...new Set([...AREAS, ...ENF_LISTA].flatMap((x) => (x.hist || []).map((h) => h.ate)))].sort());
+    if (!data || !limitesVigencia.length) return AREAS;
+    const n = limitesVigencia.filter((l) => l < data).length;
+    if (n === limitesVigencia.length) return AREAS;
+    if (!cacheVigencia.has(n)) {
+      const lista = AREAS.map((a) => ({ ...a, ...situacaoEm({ ativa: a.ativa, hist: a.hist }, data), enf: [], todasEnf: [] }));
+      const porId = Object.fromEntries(lista.map((a) => [a.id, a]));
+      ENF_LISTA.forEach((e) => {
+        const x = { ...e, ...situacaoEm(e, data) };
+        const a = porId[x.area];
+        if (!a) return;
+        a.todasEnf.push(x);
+        if (x.ativa) a.enf.push([x.id, x.nome]);
+      });
+      cacheVigencia.set(n, { lista, porId });
+    }
+    return cacheVigencia.get(n).lista;
+  }
+  var areaEm = (area, data) => {
+    const lista = areasEm(data);
+    return lista === AREAS ? area : lista.find((a) => a.id === area.id) || area;
+  };
+  function aplicarEstrutura(cfg = null, persistir = false) {
+    const temCfg = !!(cfg && typeof cfg === "object");
+    const listaAreas = temCfg && Array.isArray(cfg.areas) && cfg.areas.length ? normalizarAreas(cfg.areas) : AREAS_BASE.map((a) => ({ ...a }));
+    AREAS.length = 0;
+    Object.keys(AREA_POR_ID).forEach((k) => {
+      delete AREA_POR_ID[k];
+    });
+    for (const a of listaAreas) {
+      const obj = { ...a, corEscuro: corEscuraArea(a.cor), enf: [], todasEnf: [] };
+      AREAS.push(obj);
+      AREA_POR_ID[obj.id] = obj;
+    }
+    const listaEnf = temCfg && Array.isArray(cfg.enfermarias) && cfg.enfermarias.length ? normalizarEnfermarias(cfg.enfermarias, AREA_POR_ID) : ENFERMARIAS_BASE.map((e) => ({ ...e }));
+    const fechadosAte = temCfg && typeof cfg.fechadosAte === "string" && /^\d{4}-\d{2}-\d{2}$/.test(cfg.fechadosAte) ? cfg.fechadosAte : null;
+    estadoEstrutura.fechadosAte = fechadosAte;
+    estadoEstrutura.personalizada = !!(temCfg && (Array.isArray(cfg.enfermarias) && cfg.enfermarias.length || Array.isArray(cfg.areas) && cfg.areas.length));
+    Object.keys(ENF).forEach((k) => {
+      delete ENF[k];
+    });
+    ORDEM_ENF.length = 0;
+    limitesVigencia = null;
+    cacheVigencia.clear();
+    ENF_OPCIONAIS.clear();
+    ENF_LISTA.length = 0;
+    TODOS_CAMPOS.length = 0;
+    for (const e of listaEnf) {
+      const areaObj = AREA_POR_ID[e.area];
+      if (!areaObj) continue;
+      ENF_LISTA.push(e);
+      ENF[e.id] = { id: e.id, nome: e.nome, area: areaObj, ativa: e.ativa, opcional: e.opcional, ordem: e.ordem };
+      areaObj.todasEnf.push(e);
+      if (e.ativa) areaObj.enf.push([e.id, e.nome]);
+      if (e.opcional) ENF_OPCIONAIS.add(e.id);
+      ORDEM_ENF.push(e.id);
+    }
+    TODOS_CAMPOS.push(
+      ...PROPS_ENF.flatMap((p) => ORDEM_ENF.map((id) => `${p}_${id}`)),
+      ...PROPS_AREA.flatMap((p) => AREAS.map((a) => `${p}_${a.id}`)),
+      ...AREAS.map((a) => `obs_${a.id}`)
+    );
+    if (persistir) {
+      try {
+        localStorage.setItem("estruturaLocal", JSON.stringify({
+          areas: AREAS.map(({ id, nome, cor, ativa, ordem, hist }) => ({ id, nome, cor, ativa, ordem, ...hist ? { hist } : {} })),
+          enfermarias: ENF_LISTA,
+          fechadosAte: estadoEstrutura.fechadosAte
+        }));
+      } catch {
+      }
+    }
+  }
+  function carregarEstruturaLocal() {
+    try {
+      const raw = localStorage.getItem("estruturaLocal");
+      if (raw) {
+        aplicarEstrutura(JSON.parse(raw), false);
+        return;
+      }
+    } catch {
+    }
+    aplicarEstrutura(null, false);
+  }
+  function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
+    const listaAreas = normalizarAreas(areas);
+    const mapaAreas = Object.fromEntries(listaAreas.map((a) => [a.id, a]));
+    const areaIds = listaAreas.filter((a) => !AREA_BASE_IDS.has(a.id)).map((a) => a.id);
+    const listaEnf = normalizarEnfermarias(enfermarias, mapaAreas);
+    const enfIds = listaEnf.filter((e) => !ENF_BASE_IDS.has(e.id)).map((e) => e.id);
+    return { esquema: 2, areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
+  }
+  function assinaturaEstrutura(enfermarias, areas) {
+    const p = payloadEstrutura(enfermarias || [], null, areas || []);
+    return JSON.stringify([
+      p.areas.map((a) => [a.id, a.nome, a.cor, a.ativa, a.ordem, (a.hist || []).map((h) => [h.ate, h.ativa])]),
+      p.enfermarias.map((e) => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem, (e.hist || []).map((h) => [h.ate, h.area, h.ativa, h.opcional])])
+    ]);
+  }
+  function fundirEstrutura(copia, areas = AREAS, enfermarias = ENF_LISTA) {
+    const p = payloadEstrutura(copia?.enfermarias || [], null, copia?.areas || []);
+    const novasAreas = p.areas.filter((a) => !areas.some((x) => x.id === a.id));
+    const novasEnf = p.enfermarias.filter((e) => !enfermarias.some((x) => x.id === e.id));
+    return {
+      areas: [...areas.map((a) => ({ ...a })), ...novasAreas.map((a, i) => ({ ...a, ordem: areas.length + i }))],
+      enfermarias: [...enfermarias.map((e) => ({ ...e })), ...novasEnf.map((e, i) => ({ ...e, ordem: enfermarias.length + i }))],
+      novas: [...novasAreas, ...novasEnf].map((x) => x.nome),
+      cabe: areas.length + novasAreas.length <= MAX_AREAS_TOTAL && enfermarias.length + novasEnf.length <= MAX_ENF_TOTAL
+    };
+  }
+  var estadoTxt = (x) => x.ativa ? "ativa" : "arquivada";
+  function textoVigencia(item, nomeArea = (id) => id) {
+    const ini = inicioDe(item);
+    const hist = (item.hist || []).slice(ini ? 1 : 0);
+    return [
+      ...ini ? [`desde ${fmtCurta(ini)}`] : [],
+      ...hist.map((h) => `at\xE9 ${fmtCurta(h.ate)}: ${[..."area" in h ? [nomeArea(h.area)] : [], estadoTxt(h), ...h.opcional ? ["facultativa"] : []].join(", ")}`)
+    ].join(" \xB7 ");
+  }
+  function descreverAlteracoes(antes, depois) {
+    const p0 = payloadEstrutura(antes?.enfermarias || [], antes?.fechadosAte || null, antes?.areas || []);
+    const p1 = payloadEstrutura(depois.enfermarias || [], depois.fechadosAte || null, depois.areas || []);
+    const nomes = Object.fromEntries([...p0.areas, ...p1.areas].map((a) => [a.id, a.nome]));
+    const nomeArea = (id) => nomes[id] || id;
+    const res = [];
+    const comparar = (tipo, l0, l1) => {
+      const m0 = new Map(l0.map((x) => [x.id, x])), m1 = new Map(l1.map((x) => [x.id, x]));
+      l1.forEach((x) => {
+        const v = m0.get(x.id), rot = `${tipo} ${x.nome} (${x.id})`;
+        const vig = textoVigencia(x, nomeArea);
+        if (!v) {
+          res.push(`${rot}: criada${x.area ? ` na ${nomeArea(x.area)}` : ""}${vig ? `, ${vig}` : ""}`);
+          return;
+        }
+        const d = [];
+        if (v.nome !== x.nome) d.push(`nome \xAB${v.nome}\xBB \u2192 \xAB${x.nome}\xBB`);
+        if (v.cor !== x.cor) d.push("cor alterada");
+        if (v.area !== x.area) d.push(`${nomeArea(v.area)} \u2192 ${nomeArea(x.area)}`);
+        if (v.ativa !== x.ativa) d.push(x.ativa ? "reativada" : "arquivada");
+        if (v.opcional !== x.opcional) d.push(x.opcional ? "passa a facultativa" : "passa a obrigat\xF3ria");
+        if (JSON.stringify(v.hist || []) !== JSON.stringify(x.hist || [])) d.push(`vig\xEAncia: ${vig || "desde sempre"}`);
+        if (d.length) res.push(`${rot}: ${d.join("; ")}`);
+      });
+      l0.forEach((x) => {
+        if (!m1.has(x.id)) res.push(`${tipo} ${x.nome} (${x.id}): removida`);
+      });
+      const comuns = (l) => l.map((x) => x.id).filter((id) => m0.has(id) && m1.has(id)).join();
+      if (comuns(l0) !== comuns(l1)) res.push(`Ordem das ${tipo === "\xC1rea" ? "\xE1reas" : "enfermarias"} alterada`);
+    };
+    comparar("\xC1rea", p0.areas, p1.areas);
+    comparar("Enfermaria", p0.enfermarias, p1.enfermarias);
+    if (p0.fechadosAte !== p1.fechadosAte) res.push(p1.fechadosAte ? `Per\xEDodo fechado at\xE9 ${fmtCurta(p1.fechadosAte)}` : "Per\xEDodo reaberto");
+    return res;
+  }
+  function temValorEnf(rec, id) {
+    return !!rec && PROPS_ENF.some((p) => Number.isInteger(rec[p]?.[id]) && rec[p][id] >= 0);
+  }
+  function temValorArea(rec, area) {
+    return !!rec && !!area && (PROPS_AREA.some((p) => Number.isInteger(rec[p]?.[area.id]) && rec[p][area.id] >= 0) || typeof rec.obs?.[area.id] === "string" && !!rec.obs[area.id].trim() || (areaEm(area, rec.data).todasEnf || []).some((e) => temValorEnf(rec, e.id)));
+  }
+  var areasAtivas = () => AREAS.filter((a) => a.ativa !== false);
+  var areasDoDia = (rec, data = rec?.data) => areasEm(data).filter((a) => a.ativa !== false || temValorArea(rec, a));
+  var areasDoPeriodo = (datas, dadosMap) => AREAS.filter((a) => datas.length ? datas.some((d) => areaEm(a, d).ativa !== false || temValorArea(dadosMap.get(d), a)) : a.ativa !== false);
+  function enfermariasDoDia(area, rec, data = rec?.data) {
+    return areaEm(area, data).todasEnf.filter((e) => e.ativa || temValorEnf(rec, e.id)).map((e) => [e.id, e.nome, e]);
+  }
+  function enfermariasDoPeriodo(area, datas, dadosMap) {
+    if (!datas.length) return area.todasEnf.filter((e) => e.ativa).map((e) => [e.id, e.nome, e]);
+    const visiveis = new Set(datas.flatMap((d) => enfermariasDoDia(area, dadosMap.get(d), d).map(([id]) => id)));
+    return ENF_LISTA.filter((e) => visiveis.has(e.id)).map((e) => [e.id, e.nome, e]);
+  }
+  var enfermariasEmVigor = (rec, data = rec?.data) => areasDoDia(rec, data).flatMap((a) => enfermariasDoDia(a, rec, data).filter(([id]) => a.ativa !== false || temValorEnf(rec, id)));
+  aplicarEstrutura(null, false);
 
   // src/calculos.js
   var esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -396,7 +511,7 @@
     if (!rec) return null;
     const p = IND[ind].enf;
     let s = 0, n = 0;
-    for (const e of area.todasEnf) {
+    for (const e of areaEm(area, rec.data).todasEnf) {
       const v = rec[p]?.[e.id];
       if (ehInteiro(v)) {
         s += v;
@@ -438,14 +553,17 @@
   function enfRegistadas(rec) {
     return rec ? ORDEM_ENF.filter((id) => ehInteiro(rec.enf?.[id])).length : 0;
   }
+  function valorEnfNaArea(rec, id, area, ind = "alt") {
+    return rec && areaEm(area, rec.data).todasEnf.some((e) => e.id === id) ? valorEnf(rec, id, ind) : null;
+  }
   function enfComValor(rec, area, ind = "alt") {
-    return area.todasEnf.filter((e) => valorEnf(rec, e.id, ind) !== null).length;
+    return areaEm(area, rec?.data).todasEnf.filter((e) => valorEnf(rec, e.id, ind) !== null).length;
   }
   function enfAtivasComValor(rec, area, ind = "alt") {
-    return area.enf.filter(([id]) => valorEnf(rec, id, ind) !== null).length;
+    return areaEm(area, rec?.data).enf.filter(([id]) => valorEnf(rec, id, ind) !== null).length;
   }
   function origemArea(rec, area, ind = "alt") {
-    const n = enfAtivasComValor(rec, area, ind), N = area.enf.length;
+    const n = enfAtivasComValor(rec, area, ind), N = areaEm(area, rec?.data).enf.length;
     const nTotal = enfComValor(rec, area, ind);
     if (manualArea(rec, area, ind) !== null) {
       if (!divergeArea(rec, area, ind)) return "total manual";
@@ -455,20 +573,21 @@
     return "sem registo";
   }
   function divergeReal(rec, area, ind = "alt") {
-    return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === area.enf.length;
+    return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === areaEm(area, rec?.data).enf.length;
   }
-  function areaCompleta(rec, a) {
+  function areaCompleta(rec, area) {
+    const a = areaEm(area, rec?.data);
     if (a.ativa === false) return true;
     if (manualArea(rec, a) !== null) return true;
-    const obrigatorias = a.todasEnf.filter((e) => e.ativa !== false && !ENF_OPCIONAIS.has(e.id));
+    const obrigatorias = a.todasEnf.filter((e) => e.ativa !== false && !e.opcional);
     if (!obrigatorias.length) return true;
     return obrigatorias.every((e) => valorEnf(rec, e.id) !== null);
   }
   function estadoRegisto(rec) {
-    if (semContagens(rec)) return { cls: "vazio", completo: false, n: 0, txt: "Sem registo" };
-    const ativas = areasAtivas();
+    if (semContagens(rec)) return { cls: "vazio", completo: false, n: 0, N: 0, txt: "Sem registo" };
+    const ativas = areasEm(rec.data).filter((a) => a.ativa !== false);
     const n = ativas.filter((a) => areaCompleta(rec, a)).length;
-    return n === ativas.length ? { cls: "completo", completo: true, n, txt: "Completo" } : { cls: "parcial", completo: false, n, txt: `Incompleto (${n}/${ativas.length} \xE1reas)` };
+    return n === ativas.length ? { cls: "completo", completo: true, n, N: ativas.length, txt: "Completo" } : { cls: "parcial", completo: false, n, N: ativas.length, txt: `Incompleto (${n}/${ativas.length} \xE1reas)` };
   }
   function textoArFa(rec) {
     const ar = totalServico(rec, AREAS, "ret"), fa = totalServico(rec, AREAS, "fda");
@@ -1026,6 +1145,9 @@
     refDia(data) {
       return this.fb.doc(this.db, "servicos", SERVICO, "dias", data);
     },
+    colAuditoria() {
+      return this.fb.collection(this.db, "servicos", SERVICO, "auditoria");
+    },
     colDias() {
       return this.fb.collection(this.db, "servicos", SERVICO, "dias");
     },
@@ -1071,6 +1193,10 @@
     },
     ligarEstrutura() {
       this.desligarEstrutura();
+      let pronta;
+      this._estruturaPronta = Promise.race([new Promise((r) => {
+        pronta = r;
+      }), new Promise((r) => setTimeout(r, 5e3))]);
       this.cancelarEstrutura = this.fb.onSnapshot(this.refEstrutura(), { includeMetadataChanges: true }, (snap) => {
         if (snap.metadata.hasPendingWrites) return;
         if (snap.exists()) {
@@ -1090,8 +1216,10 @@
           } catch {
           }
         }
+        if (!snap.metadata.fromCache || !navigator.onLine) pronta();
         hooks2.renderRemoto();
       }, (e) => {
+        pronta();
         if (e.code !== "permission-denied") console.warn("Estrutura n\xE3o obtida", e);
       });
     },
@@ -1114,6 +1242,7 @@
       const antesAreas = new Set(AREAS.map((a) => a.id));
       const antes = new Set(ORDEM_ENF);
       let conflito = false, payload;
+      const F = this.fb;
       try {
         await this.fb.runTransaction(this.db, async (tx) => {
           const snap = await tx.get(this.refEstrutura());
@@ -1124,7 +1253,12 @@
             payload = servidor;
             return;
           }
+          const txt = descreverAlteracoes(servidor, payload);
+          if (!txt.length) return;
+          const ref = F.doc(this.colAuditoria());
+          payload.aud = ref.id;
           tx.set(this.refEstrutura(), payload);
+          tx.set(ref, this.entradaAuditoria("estrutura", txt.join("\n")));
         });
       } catch (e) {
         this.falha(e);
@@ -1153,10 +1287,45 @@
         data ? `Per\xEDodo fechado at\xE9 ${fmtCurta(data)}` : "Per\xEDodo reaberto"
       );
     },
+    /* ---------- Histórico da administração ---------- */
+    entradaAuditoria(tipo, txt) {
+      return { quando: this.fb.serverTimestamp(), por: this.email, tipo, txt: txt.length > 1500 ? `${txt.slice(0, 1499)}\u2026` : txt };
+    },
+    async gravarAcesso(corpo, tipo, txt) {
+      const lote = this.fb.writeBatch(this.db);
+      lote.set(this.refConfig(), corpo, { merge: true });
+      lote.set(this.fb.doc(this.colAuditoria()), this.entradaAuditoria(tipo, txt));
+      await lote.commit();
+    },
+    async auditoria(max = 200) {
+      const F = this.fb;
+      const snap = await F.getDocs(F.query(this.colAuditoria(), F.orderBy("quando", "desc"), F.limit(max)));
+      if (snap.metadata.fromCache && !navigator.onLine) throw new Error("sem rede");
+      return snap.docs.map((d) => {
+        const x = d.data();
+        return { ts: x.quando?.toMillis?.() || 0, por: x.por, tipo: x.tipo, txt: x.txt };
+      });
+    },
+    // Há algum valor nestes campos, em qualquer data do registo partilhado? (null = não foi possível saber)
+    async temValoresRemotos(campos) {
+      if (!navigator.onLine) return null;
+      try {
+        const snap = await this.fb.getDocs(this.colDias());
+        if (snap.metadata.fromCache) return null;
+        return snap.docs.some((d) => campos.some((c) => {
+          const v = d.data().campos?.[c]?.v;
+          return v !== null && v !== void 0;
+        }));
+      } catch (e) {
+        console.warn(e);
+        return null;
+      }
+    },
     async tornarAdmin() {
       try {
         await this.fb.setDoc(this.refConfig(), { admins: [this.email], emails: [] });
         toast("Ficou como administrador do acesso");
+        this.fb.setDoc(this.fb.doc(this.colAuditoria()), this.entradaAuditoria("acesso", `Acesso configurado; administrador: ${this.email}`)).catch((e) => console.warn(e));
       } catch (e) {
         this.falha(e);
       }
@@ -1183,7 +1352,8 @@
       const outra = lista === "admins" ? "emails" : "admins";
       if (!adicionar && !(this.config?.[outra] || []).map((x) => String(x).toLowerCase()).includes(email) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
       try {
-        await F.setDoc(this.refConfig(), corpo, { merge: true });
+        const papel = lista === "admins" ? "administrador" : "utilizador";
+        await this.gravarAcesso(corpo, "acesso", adicionar ? `Acesso de ${papel} concedido a ${email}${nome ? ` (${nome})` : ""}` : `Acesso de ${papel} retirado a ${email}`);
         toast(adicionar ? "Acesso concedido" : "Acesso retirado");
       } catch (e) {
         this.falha(e);
@@ -1193,7 +1363,8 @@
       const F = this.fb;
       nome = limparNome(nome);
       try {
-        await F.setDoc(this.refConfig(), { nomes: { [email]: nome ?? F.deleteField() } }, { merge: true });
+        const antes = limparNome(this.nomes[email]);
+        await this.gravarAcesso({ nomes: { [email]: nome ?? F.deleteField() } }, "nome", `Nome de ${email}: ${antes ? `\xAB${antes}\xBB` : "sem nome"} \u2192 ${nome ? `\xAB${nome}\xBB` : "sem nome"}`);
         toast(nome ? "Nome guardado" : "Nome removido");
       } catch (e) {
         this.falha(e);
@@ -1204,6 +1375,9 @@
       this.pararDias();
       this.estado = "a-ligar";
       this.primeiraSincronizacao = true;
+      const geracao = this._geracao;
+      await this._estruturaPronta;
+      if (this._geracao !== geracao || !this.ativo) return;
       const chaveTotal = this.chaveSincTotal();
       if (localStorage.getItem("sincTotal") === "1" && !localStorage.getItem(chaveTotal)) {
         localStorage.setItem(chaveTotal, "1");
@@ -1702,7 +1876,7 @@
         "auth/operation-not-allowed": "O in\xEDcio de sess\xE3o com Google n\xE3o est\xE1 ativado no projeto Firebase.",
         "auth/too-many-requests": "Demasiadas tentativas. Tente mais tarde.",
         "unavailable": "Sem liga\xE7\xE3o ao servidor. Tente de novo quando houver rede.",
-        "permission-denied": "Acesso recusado pelas regras de seguran\xE7a do Firestore."
+        "permission-denied": `Acesso recusado pelas regras de seguran\xE7a do Firestore.${this.admin ? " Confirme na consola do Firebase que est\xE3o publicadas as regras da vers\xE3o 2.2." : ""}`
       };
       this.erro = msgs[e && e.code] || `Erro de sincroniza\xE7\xE3o${e && e.code ? ` (${e.code})` : ""}.`;
       if (e && e.code === "permission-denied") this.estado = "erro";
@@ -1744,9 +1918,11 @@
     }));
     const todas = areas.length === areasVis.length;
     const rotTotal = todas ? "Total do Servi\xE7o" : "Total das \xE1reas selecionadas";
+    const vezes = /* @__PURE__ */ new Map();
+    grupos.forEach((g) => g.enf.forEach(([id]) => vezes.set(id, (vezes.get(id) || 0) + 1)));
     const colunas = [];
     grupos.forEach((g) => {
-      g.enf.forEach(([id, nome]) => colunas.push({ rot: nome, tipo: "enf", id, area: g.area }));
+      g.enf.forEach(([id, nome]) => colunas.push({ rot: vezes.get(id) > 1 ? `${nome} (${g.area.nome})` : nome, tipo: "enf", id, area: g.area }));
       colunas.push({ rot: `Total ${g.area.nome}`, tipo: "area", id: g.area.id, area: g.area });
     });
     colunas.push({ rot: rotTotal, tipo: "total" });
@@ -1766,7 +1942,7 @@
       }
       const valores = colunas.map((c) => {
         if (!rec || er.cls === "vazio") return null;
-        if (c.tipo === "enf") return valorEnf(rec, c.id, ind);
+        if (c.tipo === "enf") return valorEnfNaArea(rec, c.id, c.area, ind);
         if (c.tipo === "area") return totalArea(rec, c.area, ind);
         return totalServico(rec, areas, ind);
       });
@@ -1800,7 +1976,7 @@
   }
   function descricaoFiltros(f, t) {
     const areas = t.areas.map((a) => a.nome).join(", ") || "\u2014";
-    const enf = t.grupos.flatMap((g) => g.enf.map((e) => e[1]));
+    const enf = [...new Map(t.grupos.flatMap((g) => g.enf.map((e) => [e[0], e[1]]))).values()];
     const enfTxt = enf.length === ORDEM_ENF.length ? "todas" : enf.join(", ") || "nenhuma (apenas totais de \xE1rea)";
     const ind = INDICADORES.filter((i) => f.ind.has(i.k)).map((i) => i.nome).join(", ");
     return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt, ind };
@@ -2178,9 +2354,45 @@
       await Sync.garantirPeriodo("2000-01-01", somaDias(hojeIso(), 365));
     }
     const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data)).map((r) => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
-    const obj = { app: "registo-altas-mi", formato: 2, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), dias };
+    const { areas, enfermarias, fechadosAte } = payloadEstrutura();
+    const obj = { app: "registo-altas-mi", formato: 3, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), estrutura: { areas, enfermarias, fechadosAte }, dias };
     const blob = new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" });
     await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
+  }
+  async function importarEstrutura(copia) {
+    if (!copia || !Array.isArray(copia.areas) || !Array.isArray(copia.enfermarias)) return true;
+    const inteira = !estadoEstrutura.personalizada;
+    const f = fundirEstrutura(copia);
+    const p = inteira ? payloadEstrutura(copia.enfermarias, lerDataTexto(copia.fechadosAte) || null, copia.areas) : { ...f, fechadosAte: estadoEstrutura.fechadosAte };
+    const igualAtual = assinaturaEstrutura(p.enfermarias, p.areas) === assinaturaEstrutura(ENF_LISTA, AREAS);
+    if (inteira ? igualAtual && !p.fechadosAte : !f.novas.length) return true;
+    if (!f.cabe) {
+      toast("A estrutura da c\xF3pia excede o n\xFAmero m\xE1ximo de \xE1reas ou enfermarias");
+      return false;
+    }
+    const ok = await confirmar({
+      titulo: "Estrutura da c\xF3pia de seguran\xE7a",
+      texto: `${inteira ? "A c\xF3pia inclui a organiza\xE7\xE3o do Servi\xE7o (\xE1reas, enfermarias, datas de vig\xEAncia e fecho de per\xEDodo), que ser\xE1 reposta tal como estava." : "As \xE1reas e enfermarias que j\xE1 existem n\xE3o s\xE3o alteradas."}${f.novas.length ? ` Ser\xE3o acrescentadas: ${f.novas.join(", ")}.` : ""}${Sync.ativo ? " A altera\xE7\xE3o aplica-se ao registo partilhado, para todos os utilizadores." : ""} Se cancelar, nada \xE9 importado.`,
+      ok: "Continuar"
+    });
+    if (!ok) return false;
+    if (!Sync.ativo) {
+      aplicarEstrutura(p, true);
+      return true;
+    }
+    if (!await Sync.guardarEstrutura(p.enfermarias, p.areas)) return false;
+    return !inteira || !p.fechadosAte || p.fechadosAte === estadoEstrutura.fechadosAte || Sync.definirFechoPeriodo(p.fechadosAte);
+  }
+  function camposDesconhecidos(dias) {
+    const ids = /* @__PURE__ */ new Set();
+    let n = 0;
+    dias.forEach((r) => PROPS_REC.forEach((p) => Object.entries(r?.[p] || {}).forEach(([id, v]) => {
+      if (v !== null && v !== void 0 && !campoValido(`${p}_${id}`)) {
+        n++;
+        ids.add(id);
+      }
+    })));
+    return { n, ids: [...ids] };
   }
   async function importarCopia(file) {
     let obj;
@@ -2207,6 +2419,12 @@
       Sync.buscados.clear();
       await Sync.garantirPeriodo("2000-01-01", somaDias(hojeIso(), 365));
     }
+    if (!await importarEstrutura(obj.estrutura)) {
+      onRender();
+      return;
+    }
+    const desc = camposDesconhecidos(obj.dias);
+    const avisoDesc = desc.n ? ` \u26A0 ${pl(desc.n, "valor n\xE3o ser\xE1 importado", "valores n\xE3o ser\xE3o importados")}, por pertencer${desc.n === 1 ? "" : "em"} a \xE1reas ou enfermarias que n\xE3o existem aqui: ${desc.ids.join(", ")}.` : "";
     const alteracoes = [];
     let ignorados = 0;
     for (const bruto of obj.dias) {
@@ -2225,13 +2443,14 @@
       }
     }
     if (!alteracoes.length) {
-      toast("A c\xF3pia n\xE3o cont\xE9m valores mais recentes do que os atuais");
+      toast(`A c\xF3pia n\xE3o cont\xE9m valores mais recentes do que os atuais.${avisoDesc}`, avisoDesc ? 9e3 : void 0);
+      onRender();
       return;
     }
     const dias = new Set(alteracoes.map((a) => a.data)).size;
     const ok = await confirmar({
       titulo: "Importar c\xF3pia de seguran\xE7a",
-      texto: `A c\xF3pia tem ${pl(alteracoes.length, "valor mais recente", "valores mais recentes")} do que os atuais, em ${pl(dias, "dia", "dias")}; ${pl(ignorados, "valor mais antigo ou igual ser\xE1 ignorado", "valores mais antigos ou iguais ser\xE3o ignorados")}. Nenhum valor atual \xE9 apagado por n\xE3o constar da c\xF3pia.${Sync.ativo ? " Aten\xE7\xE3o: as altera\xE7\xF5es aplicam-se ao registo partilhado, para todos os utilizadores." : ""}`,
+      texto: `A c\xF3pia tem ${pl(alteracoes.length, "valor mais recente", "valores mais recentes")} do que os atuais, em ${pl(dias, "dia", "dias")}; ${pl(ignorados, "valor mais antigo ou igual ser\xE1 ignorado", "valores mais antigos ou iguais ser\xE3o ignorados")}. Nenhum valor atual \xE9 apagado por n\xE3o constar da c\xF3pia.${avisoDesc}${Sync.ativo ? " Aten\xE7\xE3o: as altera\xE7\xF5es aplicam-se ao registo partilhado, para todos os utilizadores." : ""}`,
       ok: "Importar"
     });
     if (!ok) return;
@@ -2354,7 +2573,7 @@
   function cartaoArea(a, rec, somenteLeitura = false) {
     const aberto = temManual(rec, a) || estado.manualAberto.has(a.id);
     const desenrolada = estado.areasAbertas.has(a.id);
-    const listaEnf = enfermariasDoDia(a, rec);
+    const listaEnf = enfermariasDoDia(a, rec, estado.data);
     const dis = somenteLeitura ? "disabled" : "";
     const obsVal = obsArea(rec, a) ?? "";
     const linha = (rot, pEnf, pRet, pFda, id, rotAria, arq = false) => `<div class="linha3${arq ? " linha-arq" : ""}">
@@ -2390,7 +2609,7 @@
   }
   function vistaRegisto() {
     const rec = dados.get(estado.data);
-    const areasVis = areasDoDia(rec);
+    const areasVis = areasDoDia(rec, estado.data);
     const fechado = diaFechado(estado.data);
     const bloqueado = fechado && Sync.ativo && !Sync.admin;
     const bannerFechado = fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
@@ -2423,7 +2642,7 @@
       const div = INDICADORES.filter((i) => divergeArea(rec, a, i.k));
       const elA = q(`[data-aviso-area="${a.id}"]`);
       elA.hidden = !div.length;
-      elA.textContent = div.map((i) => divergeReal(rec, a, i.k) ? `\u26A0 ${i.nome}: o total manual (${manualArea(rec, a, i.k)}) difere da soma das enfermarias (${somaArea(rec, a, i.k)}).` : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias est\xE1 incompleta (${enfComValor(rec, a, i.k)}/${a.enf.length}).`).join(" ") + (div.length ? " Prevalece o total manual." : "");
+      elA.textContent = div.map((i) => divergeReal(rec, a, i.k) ? `\u26A0 ${i.nome}: o total manual (${manualArea(rec, a, i.k)}) difere da soma das enfermarias (${somaArea(rec, a, i.k)}).` : `${i.nome}: total manual ${manualArea(rec, a, i.k)}; a soma das enfermarias est\xE1 incompleta (${enfComValor(rec, a, i.k)}/${areaEm(a, estado.data).enf.length}).`).join(" ") + (div.length ? " Prevalece o total manual." : "");
       elA.classList.toggle("suave", !div.some((i) => divergeReal(rec, a, i.k)));
       q(`[data-aviso-mini="${a.id}"]`).hidden = !INDICADORES.some((i) => divergeReal(rec, a, i.k));
       const obsTxt = obsArea(rec, a);
@@ -2438,7 +2657,7 @@
     q("#resumoInd").textContent = !semContagens(rec) ? `Retidas: ${fmtNum(totalServico(rec, AREAS, "ret"))} \xB7 Fora de \xE1rea: ${fmtNum(totalServico(rec, AREAS, "fda"))}` : "";
     const er = estadoRegisto(rec);
     const temObs = AREAS.some((a) => obsArea(rec, a));
-    q("#resumoSub").textContent = er.cls === "vazio" ? temObs ? "Ainda sem registo (apenas observa\xE7\xF5es)" : "Ainda sem registo" : `${er.completo ? "Registo completo" : `Registo incompleto: ${er.n} de ${areasAtivas().length} \xE1reas completas`} \xB7 ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias`;
+    q("#resumoSub").textContent = er.cls === "vazio" ? temObs ? "Ainda sem registo (apenas observa\xE7\xF5es)" : "Ainda sem registo" : `${er.completo ? "Registo completo" : `Registo incompleto: ${er.n} de ${er.N} \xE1reas completas`} \xB7 ${enfRegistadas(rec)} de ${enfermariasEmVigor(rec, estado.data).length} enfermarias`;
     const cel = q(`.cal-dia[data-dia="${estado.data}"]`);
     if (cel) {
       const arfa = textoArFa(rec);
@@ -2479,9 +2698,9 @@
       <b>${fmtNum(it.alt)}</b><span>${fmtNum(it.ret)}</span><span>${fmtNum(it.fda)}</span></div>`).join("")}
   </div>`;
   }
-  var itemEnf = (rec, id, ponto = false) => ({
+  var itemEnf = (rec, id, ponto = false, cor = null) => ({
     nome: ENF[id]?.nome || id,
-    cor: ENF[id]?.area?.cor || "#0b4f5c",
+    cor: cor || ENF[id]?.area?.cor || "#0b4f5c",
     ponto,
     alt: valorEnf(rec, id),
     ret: valorEnf(rec, id, "ret"),
@@ -2570,13 +2789,13 @@
       return `<section class="cartao vazio"><div class="grande">\u{1F4CB}</div><p>N\xE3o existe registo para ${fmtLonga(estado.data)}.</p>
       <button class="btn" data-tab="registo">Registar este dia</button></section>`;
     }
-    const areasVis = areasDoDia(rec);
+    const areasVis = areasDoDia(rec, estado.data);
     const ts = totalServico(rec);
     const heroi = `<section class="cartao heroi">
     <div class="rot">Total de altas do Servi\xE7o</div>
     <div class="n">${fmtNum(ts)}</div>
     <div class="ind-heroi"><span>Altas retidas <b>${fmtNum(totalServico(rec, AREAS, "ret"))}</b></span><span>Fora de \xE1rea <b>${fmtNum(totalServico(rec, AREAS, "fda"))}</b></span></div>
-    <div class="sub">${estadoRegisto(rec).txt} \xB7 ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas</div>
+    <div class="sub">${estadoRegisto(rec).txt} \xB7 ${enfRegistadas(rec)} de ${enfermariasEmVigor(rec, estado.data).length} enfermarias registadas</div>
     <div class="chips-areas">${areasVis.map((a) => `<span>${esc(a.nome)}: ${fmtNum(totalArea(rec, a))}</span>`).join("")}</div>
   </section>`;
     const idsDia = areasVis.flatMap((a) => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
@@ -2594,7 +2813,7 @@
       ${obsArea(rec, a) ? `<p class="obs-tot"><b>Obs.:</b> ${esc(obsArea(rec, a))}</p>` : ""}
     </section>`;
     }).join("");
-    const porEnf = idsDia.map((id) => itemEnf(rec, id, true)).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
+    const porEnf = areasVis.flatMap((a) => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => itemEnf(rec, id, true, a.cor))).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
     return `${heroi}
     <h2 class="tit-seccao">Por \xE1rea, com discrimina\xE7\xE3o por enfermaria</h2>
     <div class="grelha-areas">${areas}</div>
@@ -2611,7 +2830,7 @@
       }
     };
     const areasVis = areasDoPeriodo(dias, dados);
-    const enfsPeriodo = areasVis.flatMap((a) => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
+    const enfsPeriodo = [...new Set(areasVis.flatMap((a) => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id)))];
     const somaA = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(areasVis.map((a) => [a.id, acc()]))]));
     const somaE = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(enfsPeriodo.map((id) => [id, acc()]))]));
     const somaT = Object.fromEntries(INDICADORES.map((i) => [i.k, acc()]));
@@ -2742,7 +2961,7 @@
     <h2>Ano de ${ano}<small>${pl(nDias, "dia de registo", "dias de registo")}</small></h2>
     <button class="icone" data-acao="ano-seg" aria-label="Ano seguinte">${SVG.dir}</button></div>`;
     if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">\u{1F4C6}</div><p>Sem registos em ${ano}.</p></section>`;
-    const enfsPeriodo = areasVis.flatMap((a) => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
+    const enfsPeriodo = [...new Set(areasVis.flatMap((a) => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id)))];
     const somaE = Object.fromEntries(INDICADORES.map((i) => [i.k, Object.fromEntries(enfsPeriodo.map((id) => [id, 0]))]));
     for (const s of diasAno) {
       const rec = dados.get(s);
@@ -2968,17 +3187,27 @@
     }
     return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincroniza\xE7\xE3o</h2><section class="cartao">${corpo}</section>`;
   }
+  var botoesMover = (tipo, x, i, n) => ["cima", "baixo"].map((dir, k) => {
+    const limite = k ? i === n - 1 : i === 0;
+    return `<button type="button" class="link btn-mover" data-mover="${tipo}" data-id="${esc(x.id)}" data-dir="${k ? 1 : -1}" aria-label="Mover ${esc(x.nome)} para ${dir}" title="Mover para ${dir}" ${limite ? "disabled" : ""}>${k ? "\u2193" : "\u2191"}</button>`;
+  }).join("");
+  var notaVigencia = (x) => {
+    const t = textoVigencia(x, (id) => AREA_POR_ID[id]?.nome || id);
+    return t ? `<small class="vigencia">${esc(t)}</small>` : "";
+  };
+  var campoDesde = (rot) => `<label class="campo campo-desde">Em funcionamento desde<input type="date" name="desde" value="${getHoje()}" max="${getHoje()}" aria-label="${rot} em funcionamento desde"></label>`;
   function blocoEstrutura() {
     if (!Sync.ativo || !Sync.admin) return "";
     const nAtivas = areasAtivas().length;
-    const listaAreas = AREAS.map((a) => {
+    const listaAreas = AREAS.map((a, i) => {
       const nEnf = ENF_LISTA.filter((e) => e.area === a.id && e.ativa).length;
-      const totalEnf = ENF_LISTA.filter((e) => e.area === a.id).length;
+      const totalEnf = ENF_LISTA.filter((e) => areasDaEnf(e).has(a.id)).length;
       const podeRemover = !AREA_BASE_IDS.has(a.id) && totalEnf === 0 && ![...dados.values()].some((r) => temValorArea(r, a));
       const podeArquivar = !(a.ativa && nAtivas <= 1);
       return `<li class="enf-item${a.ativa ? "" : " enf-arq"}">
-      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} \xB7 ${pl(nEnf, "enf.", "enf.")})</small>${a.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</span>
+      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} \xB7 ${pl(nEnf, "enf.", "enf.")})</small>${a.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}${notaVigencia(a)}</span>
       <span class="ua-acoes">
+        ${botoesMover("area", a, i, AREAS.length)}
         <button type="button" class="link" data-area-editar="${esc(a.id)}">Editar</button>
         ${podeArquivar ? `<button type="button" class="link${a.ativa ? " perigo-link" : ""}" data-area-toggle="${esc(a.id)}">${a.ativa ? "Arquivar" : "Reativar"}</button>` : ""}
         ${podeRemover ? `<button type="button" class="link perigo-link" data-area-remover="${esc(a.id)}">Remover</button>` : ""}
@@ -2989,11 +3218,13 @@
       const itens = ENF_LISTA.filter((e) => e.area === a.id);
       return `<div class="est-area" style="${estiloCorArea(a)}">
       <h3>${esc(a.nome)}${a.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</h3>
-      ${itens.length ? `<ul class="lista-enf">${itens.map((e) => `<li class="enf-item${e.ativa ? "" : " enf-arq"}">
-        <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ""}${e.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}</span>
+      ${itens.length ? `<ul class="lista-enf">${itens.map((e, i) => `<li class="enf-item${e.ativa ? "" : " enf-arq"}">
+        <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ""}${e.ativa ? "" : ' <span class="badge-arq">arquivada</span>'}${notaVigencia(e)}</span>
         <span class="ua-acoes">
+          ${botoesMover("enf", e, i, itens.length)}
           <button type="button" class="link" data-enf-editar="${esc(e.id)}">Editar</button>
           <button type="button" class="link${e.ativa ? " perigo-link" : ""}" data-enf-toggle="${esc(e.id)}">${e.ativa ? "Arquivar" : "Reativar"}</button>
+          ${!ENF_BASE_IDS.has(e.id) && ![...dados.values()].some((r) => temValorEnf(r, e.id)) ? `<button type="button" class="link perigo-link" data-enf-remover="${esc(e.id)}">Remover</button>` : ""}
         </span>
       </li>`).join("")}</ul>` : '<p class="info" style="margin:2px 0 6px">Sem enfermarias nesta \xE1rea.</p>'}
     </div>`;
@@ -3001,7 +3232,7 @@
     const optsAreas = areasAtivas().map((a) => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join("");
     return `<h2 class="tit-seccao">Estrutura do Servi\xE7o (administrador)</h2>
     <section class="cartao">
-      <p class="info" style="margin-top:0">Crie, edite, arquive ou remova \xE1reas e enfermarias (por exemplo, conting\xEAncias). \xC1reas ou enfermarias com hist\xF3rico nunca perdem dados ao serem arquivadas.</p>
+      <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova \xE1reas e enfermarias (por exemplo, conting\xEAncias). Mudar uma enfermaria de \xE1rea, arquiv\xE1-la ou torn\xE1-la facultativa vale a partir da data que indicar: os dias anteriores mant\xEAm os totais e a completude que tinham. S\xF3 pode remover o que foi criado por si e n\xE3o tem valores registados.</p>
       <h3 class="est-subtit">\xC1reas</h3>
       <ul class="lista-enf lista-areas">${listaAreas}</ul>
       <form class="form-enf form-area" data-form="add-area" autocomplete="off">
@@ -3010,6 +3241,7 @@
         <select name="cor" aria-label="Cor da nova \xE1rea">
           ${CORES_AREA.map((c) => `<option value="${c.cor}">${c.nome}</option>`).join("")}
         </select>
+        ${campoDesde("Nova \xE1rea")}
         <button type="submit" class="btn sec pequeno">Adicionar \xE1rea</button>
       </form>
       <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
@@ -3020,6 +3252,7 @@
         <select name="area" aria-label="\xC1rea">
           ${optsAreas}
         </select>
+        ${campoDesde("Nova enfermaria")}
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (n\xE3o afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
       </form>
@@ -3032,6 +3265,9 @@
           ${estadoEstrutura.fechadosAte ? '<button type="button" class="link perigo-link" data-acao="limpar-fecho">Reabrir</button>' : ""}
         </form>
       </div>
+      <h3 class="tit" style="margin:14px 0 6px">Hist\xF3rico da administra\xE7\xE3o</h3>
+      <p class="info" style="margin-top:0">Quem alterou a estrutura, o fecho de per\xEDodo, os acessos e os nomes, e quando (desde a vers\xE3o 2.2).</p>
+      <button type="button" class="btn sec pequeno" data-acao="auditoria">Ver hist\xF3rico</button>
     </section>`;
   }
   function blocoInstalar() {
@@ -3064,7 +3300,7 @@
     <h2 class="tit-seccao">Dados</h2>
     <section class="cartao">
       <h2 class="tit">C\xF3pia de seguran\xE7a</h2>
-      <p class="info" style="margin-top:0">${Sync.user ? "Os dados est\xE3o sincronizados na nuvem. Pode, ainda assim, exportar uma c\xF3pia (ficheiro .json) para arquivo pr\xF3prio." : "Sem sess\xE3o iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma c\xF3pia (ficheiro .json) para a poder restaurar noutro dispositivo ou ap\xF3s reinstalar a app."}</p>
+      <p class="info" style="margin-top:0">${Sync.user ? "Os dados est\xE3o sincronizados na nuvem. Pode, ainda assim, exportar uma c\xF3pia (ficheiro .json) para arquivo pr\xF3prio." : "Sem sess\xE3o iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma c\xF3pia (ficheiro .json) para a poder restaurar noutro dispositivo ou ap\xF3s reinstalar a app."} A c\xF3pia inclui os registos, as \xE1reas e enfermarias, as respetivas datas de vig\xEAncia e o fecho de per\xEDodo; n\xE3o inclui a lista de contas autorizadas.</p>
       <div class="botoes-linha">
         <button class="btn sec" data-acao="backup-exp">Exportar c\xF3pia</button>
         <label class="btn sec">Importar c\xF3pia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>
@@ -3149,7 +3385,8 @@
       toast(`${data === estado.data ? "Altera\xE7\xE3o desfeita" : `Altera\xE7\xE3o de ${fmtCurta(data)} desfeita`}${mantidos ? ` (${pl(mantidos, "valor editado entretanto mant\xE9m-se", "valores editados entretanto mant\xEAm-se")})` : ""}`, mantidos ? 5e3 : void 0);
     });
   }
-  function zerarArea(r, area) {
+  function zerarArea(r, areaAtual) {
+    const area = areaEm(areaAtual, r.data);
     const ids = area.ativa === false ? area.todasEnf.filter((e) => temValorEnf(r, e.id)).map((e) => e.id) : enfermariasDoDia(area, r).map(([id]) => id);
     ids.forEach((id) => PROPS_ENF.forEach((p) => {
       r[p][id] = 0;
@@ -3423,6 +3660,27 @@
     if ((novo || "") === atual) return;
     Sync.definirNome(email, novo);
   }
+  var campoData = (id, rotulo, valor, nota = "") => `<label class="campo" style="margin:0 0 6px">${rotulo}<input type="date" id="${id}" value="${valor || ""}" max="${getHoje()}"></label>${nota ? `<p class="info" style="margin:0 0 14px">${nota}</p>` : ""}`;
+  var NOTA_VIGENCIA = "Os dias anteriores mant\xEAm a situa\xE7\xE3o que tinham. Deixe vazio para corrigir todo o hist\xF3rico.";
+  function lerVigencia(txt) {
+    const t = String(txt || "").trim();
+    if (!t) return null;
+    if (lerDataTexto(t) !== t || t > getHoje()) {
+      toast("A data n\xE3o pode ser inv\xE1lida nem futura");
+      return void 0;
+    }
+    return t;
+  }
+  async function confirmarRecuo(de) {
+    const f = estadoEstrutura.fechadosAte;
+    if (!f || de && de > f) return true;
+    return confirmar({
+      titulo: "Per\xEDodo fechado",
+      texto: `Esta altera\xE7\xE3o aplica-se ${de ? `desde ${fmtCurta(de)}` : "a todo o hist\xF3rico"} e abrange dias do per\xEDodo fechado (at\xE9 ${fmtCurta(f)}). Os totais por \xE1rea e a completude desses dias podem mudar. Pretende continuar?`,
+      ok: "Continuar",
+      perigo: true
+    });
+  }
   async function editarArea(id) {
     const area = AREA_POR_ID[id];
     if (!area) return;
@@ -3431,10 +3689,12 @@
       ...temCor ? [] : [`<option value="${esc(area.cor)}" selected>Cor atual (${esc(area.cor)})</option>`],
       ...CORES_AREA.map((c) => `<option value="${c.cor}" ${c.cor.toLowerCase() === String(area.cor).toLowerCase() ? "selected" : ""}>${c.nome}</option>`)
     ].join("");
+    const inicio = inicioDe(area) || "";
     const ok = await confirmar({
       titulo: `Editar \xE1rea (${area.id})`,
       html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="areaNomeNovo" maxlength="32" value="${esc(area.nome)}"></label>
-      <label class="campo" style="margin:0 0 16px">Cor<select id="areaCorNova">${optsCor}</select></label>`,
+      <label class="campo" style="margin:0 0 12px">Cor<select id="areaCorNova">${optsCor}</select></label>
+      ${campoData("areaInicio", "Em funcionamento desde", inicio, "Vazio: desde sempre. Antes desta data, a \xE1rea n\xE3o conta para a completude.")}`,
       ok: "Guardar"
     });
     if (!ok) return;
@@ -3444,8 +3704,14 @@
       return;
     }
     const cor = confirmar.campos.areaCorNova || area.cor;
-    const novasAreas = AREAS.map((a) => a.id === id ? { ...a, nome, cor } : { ...a });
-    await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+    const novoInicio = lerVigencia(confirmar.campos.areaInicio);
+    if (novoInicio === void 0) return;
+    let nova = { ...area, nome, cor };
+    if ((novoInicio || "") !== inicio) {
+      if (!await confirmarRecuo([novoInicio, inicio].filter(Boolean).length === 2 ? [novoInicio, inicio].sort()[0] : null)) return;
+      nova = definirInicio(nova, novoInicio);
+    }
+    await Sync.guardarEstrutura(ENF_LISTA, AREAS.map((a) => a.id === id ? nova : { ...a }));
   }
   async function editarEnfermaria(id) {
     const enf = ENF_LISTA.find((e) => e.id === id);
@@ -3453,22 +3719,88 @@
     const areasOpcoes = areasAtivas();
     if (!areasOpcoes.some((a) => a.id === enf.area) && AREA_POR_ID[enf.area]) areasOpcoes.push(AREA_POR_ID[enf.area]);
     const optsArea = areasOpcoes.map((a) => `<option value="${esc(a.id)}" ${a.id === enf.area ? "selected" : ""}>${esc(a.nome)}${a.ativa === false ? " (arquivada)" : ""}</option>`).join("");
+    const inicio = inicioDe(enf) || "";
     const ok = await confirmar({
       titulo: `Editar enfermaria (${enf.id})`,
       html: `<label class="campo" style="margin:4px 0 12px">Nome<input type="text" id="enfNomeNovo" maxlength="32" value="${esc(enf.nome)}"></label>
+      ${campoData("enfInicio", "Em funcionamento desde", inicio, "Vazio: desde sempre. Antes desta data, a enfermaria n\xE3o conta para a completude.")}
       <label class="campo" style="margin:0 0 12px">\xC1rea<select id="enfAreaNovo">${optsArea}</select></label>
-      <label class="interruptor" style="margin:0 0 16px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? "checked" : ""}><span class="pista"></span><span>Enfermaria facultativa (n\xE3o afeta a completude)</span></label>`,
+      <label class="interruptor" style="margin:0 0 12px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? "checked" : ""}><span class="pista"></span><span>Enfermaria facultativa (n\xE3o afeta a completude)</span></label>
+      ${campoData("enfDesde", "Mudan\xE7a de \xE1rea ou de car\xE1ter facultativo a partir de", getHoje(), NOTA_VIGENCIA)}`,
       ok: "Guardar"
     });
     if (!ok) return;
-    const nome = (confirmar.campos.enfNomeNovo || "").trim().slice(0, 32);
+    const c = confirmar.campos;
+    const nome = (c.enfNomeNovo || "").trim().slice(0, 32);
     if (!nome) {
       toast("O nome n\xE3o pode ficar vazio");
       return;
     }
-    const area = AREA_POR_ID[confirmar.campos.enfAreaNovo] ? confirmar.campos.enfAreaNovo : enf.area;
-    const lista = ENF_LISTA.map((e) => e.id === id ? { ...e, nome, area, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
-    await Sync.guardarEstrutura(lista);
+    const area = AREA_POR_ID[c.enfAreaNovo] ? c.enfAreaNovo : enf.area;
+    const opcional = c.enfOpcionalNovo === true;
+    const novoInicio = lerVigencia(c.enfInicio);
+    const de = lerVigencia(c.enfDesde);
+    if (novoInicio === void 0 || de === void 0) return;
+    let nova = { ...enf, nome };
+    if ((novoInicio || "") !== inicio) {
+      if (!await confirmarRecuo(novoInicio && inicio ? [novoInicio, inicio].sort()[0] : null)) return;
+      nova = definirInicio(nova, novoInicio);
+    }
+    if (area !== enf.area || opcional !== enf.opcional) {
+      if (!await confirmarRecuo(de)) return;
+      nova = de ? aplicarVigencia(nova, { area, opcional }, de) : definirInicio(aplicarVigencia(nova, { area, opcional }), novoInicio);
+    }
+    await Sync.guardarEstrutura(ENF_LISTA.map((e) => e.id === id ? nova : { ...e }));
+  }
+  async function alternarAtiva(item, tipo, nota = "") {
+    const arquivar = item.ativa !== false;
+    const ok = await confirmar({
+      titulo: `${arquivar ? "Arquivar" : "Reativar"} ${tipo}`,
+      texto: arquivar ? `A ${tipo} ${item.nome} deixa de aparecer, a partir da data indicada, nos dias em que n\xE3o tenha valores.${nota} Todos os valores s\xE3o preservados e pode reativ\xE1-la quando quiser.` : `A ${tipo} ${item.nome} volta a aparecer e a contar para a completude a partir da data indicada.`,
+      html: campoData("vigDesde", "A partir de", getHoje(), NOTA_VIGENCIA),
+      ok: arquivar ? "Arquivar" : "Reativar"
+    });
+    if (!ok) return null;
+    const de = lerVigencia(confirmar.campos.vigDesde);
+    if (de === void 0 || !await confirmarRecuo(de)) return null;
+    return aplicarVigencia(item, { ativa: !arquivar }, de);
+  }
+  function moverNaEstrutura(tipo, id, dir) {
+    const lista = (tipo === "area" ? AREAS : ENF_LISTA).map((x) => ({ ...x }));
+    const alvo = lista.find((x) => x.id === id);
+    const grupo = lista.filter((x) => tipo === "area" || x.area === alvo?.area);
+    const outro = grupo[grupo.indexOf(alvo) + dir];
+    if (!alvo || !outro) return null;
+    [alvo.ordem, outro.ordem] = [outro.ordem, alvo.ordem];
+    return tipo === "area" ? Sync.guardarEstrutura(ENF_LISTA, lista) : Sync.guardarEstrutura(lista);
+  }
+  async function semValoresEmLadoNenhum(campos, tipo) {
+    const tem = [...dados.values()].some((r) => campos.some((c) => valorCampo(r, c) !== null)) || await Sync.temValoresRemotos(campos);
+    if (tem === null) {
+      toast("N\xE3o foi poss\xEDvel confirmar no registo partilhado se h\xE1 valores. Tente de novo com liga\xE7\xE3o \xE0 rede.", 6e3);
+      return false;
+    }
+    if (tem) {
+      toast(`Esta ${tipo} tem dados hist\xF3ricos registados (pode arquiv\xE1-la)`);
+      return false;
+    }
+    return true;
+  }
+  async function verAuditoria() {
+    let itens;
+    try {
+      itens = await Sync.auditoria();
+    } catch (e) {
+      console.warn(e);
+      toast("N\xE3o foi poss\xEDvel obter o hist\xF3rico da administra\xE7\xE3o (sem rede?)", 5e3);
+      return;
+    }
+    const quando = (ts) => new Date(ts).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    await confirmar({
+      titulo: "Hist\xF3rico da administra\xE7\xE3o",
+      html: itens.length ? `<table class="hist hist-adm"><thead><tr><th>Quando</th><th>Altera\xE7\xE3o</th><th>Por</th></tr></thead><tbody>${itens.map((h) => `<tr><td>${esc(quando(h.ts))}</td><td>${esc(h.txt).replace(/\n/g, "<br>")}</td><td>${esc(nomeDe(h.por))}</td></tr>`).join("")}</tbody></table>${itens.length >= 200 ? "<p>Mostram-se as 200 altera\xE7\xF5es mais recentes.</p>" : ""}` : "<p>Ainda n\xE3o h\xE1 altera\xE7\xF5es registadas (o hist\xF3rico da administra\xE7\xE3o existe desde a vers\xE3o 2.2).</p>",
+      soFechar: true
+    });
   }
   var SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   var SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
@@ -3566,13 +3898,14 @@
         toast("Tem de existir pelo menos uma \xE1rea ativa");
         return;
       }
-      if (alvo.ativa) {
-        const nEnfAtivas = ENF_LISTA.filter((x) => x.area === id && x.ativa).length;
-        const notaEnf = nEnfAtivas ? ` As ${nEnfAtivas} enfermarias ativas associadas tamb\xE9m deixam de aparecer nos novos registos.` : "";
-        if (!await confirmar({ titulo: "Arquivar \xE1rea", texto: `A \xE1rea ${alvo.nome} deixa de aparecer em dias sem registos nessa \xE1rea.${notaEnf} Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
-      }
-      const novasAreas = AREAS.map((a) => a.id === id ? { ...a, ativa: !a.ativa } : { ...a });
-      await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+      const nEnfAtivas = ENF_LISTA.filter((x) => x.area === id && x.ativa).length;
+      const nova = await alternarAtiva(alvo, "\xE1rea", nEnfAtivas ? ` ${nEnfAtivas === 1 ? "A enfermaria ativa associada tamb\xE9m deixa" : `As ${nEnfAtivas} enfermarias ativas associadas tamb\xE9m deixam`} de aparecer nos novos registos.` : "");
+      if (nova) await Sync.guardarEstrutura(ENF_LISTA, AREAS.map((a) => a.id === id ? nova : { ...a }));
+      return;
+    }
+    const mov = e.target.closest("[data-mover]");
+    if (mov) {
+      await moverNaEstrutura(mov.dataset.mover, mov.dataset.id, +mov.dataset.dir);
       return;
     }
     const areaRem = e.target.closest("[data-area-remover]");
@@ -3584,18 +3917,15 @@
         toast("As \xE1reas base n\xE3o podem ser removidas (pode arquiv\xE1-las)");
         return;
       }
-      if (ENF_LISTA.some((x) => x.area === id)) {
-        toast("Remova ou mova as enfermarias associadas antes de remover a \xE1rea");
-        return;
-      }
-      if ([...dados.values()].some((r) => temValorArea(r, alvo))) {
-        toast("Esta \xE1rea tem dados hist\xF3ricos registados (pode arquiv\xE1-la)");
+      if (ENF_LISTA.some((x) => areasDaEnf(x).has(id))) {
+        toast("Remova ou mova (em todo o hist\xF3rico) as enfermarias associadas antes de remover a \xE1rea");
         return;
       }
       if (alvo.ativa && areasAtivas().length <= 1) {
         toast("Tem de existir pelo menos uma \xE1rea ativa");
         return;
       }
+      if (!await semValoresEmLadoNenhum([...PROPS_AREA, "obs"].map((p) => `${p}_${id}`), "\xE1rea")) return;
       if (!await confirmar({ titulo: "Remover \xE1rea", texto: `A \xE1rea ${alvo.nome} (${alvo.id}) ser\xE1 removida definitivamente da estrutura.`, ok: "Remover", perigo: true })) return;
       const novasAreas = AREAS.filter((a) => a.id !== id).map((a) => ({ ...a }));
       if (await Sync.guardarEstrutura(ENF_LISTA, novasAreas)) {
@@ -3614,9 +3944,18 @@
       const id = enfTog.dataset.enfToggle;
       const alvo = ENF_LISTA.find((x) => x.id === id);
       if (!alvo) return;
-      if (alvo.ativa && !await confirmar({ titulo: "Arquivar enfermaria", texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
-      const lista = ENF_LISTA.map((x) => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
-      Sync.guardarEstrutura(lista);
+      const nova = await alternarAtiva(alvo, "enfermaria");
+      if (nova) await Sync.guardarEstrutura(ENF_LISTA.map((x) => x.id === id ? nova : { ...x }));
+      return;
+    }
+    const enfRem = e.target.closest("[data-enf-remover]");
+    if (enfRem) {
+      const id = enfRem.dataset.enfRemover;
+      const alvo = ENF_LISTA.find((x) => x.id === id);
+      if (!alvo || ENF_BASE_IDS.has(id)) return;
+      if (!await semValoresEmLadoNenhum(PROPS_ENF.map((p) => `${p}_${id}`), "enfermaria")) return;
+      if (!await confirmar({ titulo: "Remover enfermaria", texto: `A enfermaria ${alvo.nome} (${alvo.id}) n\xE3o tem valores registados e ser\xE1 removida definitivamente da estrutura.`, ok: "Remover", perigo: true })) return;
+      if (await Sync.guardarEstrutura(ENF_LISTA.filter((x) => x.id !== id).map((x) => ({ ...x })))) estado.exp.enf.delete(id);
       return;
     }
     const az = e.target.closest("[data-area-zero]");
@@ -3700,12 +4039,13 @@
     if (el.dataset.toggleArea) {
       const a = AREA_POR_ID[el.dataset.toggleArea];
       const f = estado.exp;
+      const daArea = ENF_LISTA.filter((en) => areasDaEnf(en).has(a.id));
       if (f.areas.has(a.id)) {
         f.areas.delete(a.id);
-        a.todasEnf.forEach((en) => f.enf.delete(en.id));
+        daArea.filter((en) => ![...areasDaEnf(en)].some((x) => f.areas.has(x))).forEach((en) => f.enf.delete(en.id));
       } else {
         f.areas.add(a.id);
-        a.todasEnf.forEach((en) => f.enf.add(en.id));
+        daArea.forEach((en) => f.enf.add(en.id));
       }
       render();
       return;
@@ -3774,7 +4114,7 @@
         break;
       }
       case "desenrolar-todas": {
-        const areasVis = areasDoDia(dados.get(estado.data));
+        const areasVis = areasDoDia(dados.get(estado.data), estado.data);
         if (areasVis.every((a) => estado.areasAbertas.has(a.id))) areasVis.forEach((a) => estado.areasAbertas.delete(a.id));
         else areasVis.forEach((a) => estado.areasAbertas.add(a.id));
         render();
@@ -3823,6 +4163,9 @@
         await confirmar({ titulo: `Hist\xF3rico de ${fmtLonga(estado.data)}`, html: corpo, soFechar: true });
         break;
       }
+      case "auditoria":
+        await verAuditoria();
+        break;
       case "limpar-fecho":
         await Sync.definirFechoPeriodo(null);
         break;
@@ -3832,7 +4175,7 @@
         render();
         break;
       case "enf-todas":
-        AREAS.filter((a) => estado.exp.areas.has(a.id)).forEach((a) => a.todasEnf.forEach((en) => estado.exp.enf.add(en.id)));
+        ENF_LISTA.filter((en) => [...areasDaEnf(en)].some((x) => estado.exp.areas.has(x))).forEach((en) => estado.exp.enf.add(en.id));
         render();
         break;
       case "enf-nenhuma":
@@ -4020,8 +4363,10 @@
         toast(`Limite m\xE1ximo de ${MAX_AREAS_TOTAL} \xE1reas atingido`);
         return;
       }
-      const novasAreas = [...AREAS.map((a) => ({ ...a })), { id, nome, cor, ativa: true, ordem: AREAS.length }];
-      Sync.guardarEstrutura(ENF_LISTA, novasAreas);
+      const desde = lerVigencia(fd.get("desde"));
+      if (desde === void 0) return;
+      const nova = definirInicio({ id, nome, cor, ativa: true, ordem: AREAS.length }, desde);
+      Sync.guardarEstrutura(ENF_LISTA, [...AREAS.map((a) => ({ ...a })), nova]);
       return;
     }
     if (form === "add-enf") {
@@ -4039,8 +4384,14 @@
         toast(`J\xE1 existe uma enfermaria com o c\xF3digo ${id}`);
         return;
       }
-      const lista = [...ENF_LISTA.map((x) => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
-      Sync.guardarEstrutura(lista);
+      if (ENF_LISTA.length >= MAX_ENF_TOTAL) {
+        toast(`Limite m\xE1ximo de ${MAX_ENF_TOTAL} enfermarias atingido`);
+        return;
+      }
+      const desde = lerVigencia(fd.get("desde"));
+      if (desde === void 0) return;
+      const nova = definirInicio({ id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }, desde);
+      Sync.guardarEstrutura([...ENF_LISTA.map((x) => ({ ...x })), nova]);
       return;
     }
     if (form === "fecho-periodo") {
@@ -4176,6 +4527,17 @@
     enfermariasDoDia,
     enfermariasDoPeriodo,
     temValorArea,
+    areasEm,
+    areaEm,
+    situacaoEm,
+    aplicarVigencia,
+    inicioDe,
+    definirInicio,
+    descreverAlteracoes,
+    payloadEstrutura,
+    fundirEstrutura,
+    importarCopia,
+    exportarCopia,
     sanearIdEnf,
     sanearIdArea,
     pareceDadosDoente,

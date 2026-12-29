@@ -1,5 +1,5 @@
 import {
-  AREAS, ENF, ORDEM_ENF, INDICADORES, estiloCorArea,
+  AREAS, ENF, INDICADORES, enfermariasEmVigor, estiloCorArea,
   areasDoDia, areasDoPeriodo, enfermariasDoPeriodo,
 } from '../estrutura.js';
 import {
@@ -26,9 +26,9 @@ export function grelhaInd(itens, max) {
   </div>`;
 }
 
-const itemEnf = (rec, id, ponto = false) => ({
+const itemEnf = (rec, id, ponto = false, cor = null) => ({
   nome: ENF[id]?.nome || id,
-  cor: ENF[id]?.area?.cor || '#0b4f5c',
+  cor: cor || ENF[id]?.area?.cor || '#0b4f5c',
   ponto,
   alt: valorEnf(rec, id),
   ret: valorEnf(rec, id, 'ret'),
@@ -127,13 +127,13 @@ function vistaTotaisDia() {
     return `<section class="cartao vazio"><div class="grande">📋</div><p>Não existe registo para ${fmtLonga(estado.data)}.</p>
       <button class="btn" data-tab="registo">Registar este dia</button></section>`;
   }
-  const areasVis = areasDoDia(rec);
+  const areasVis = areasDoDia(rec, estado.data);
   const ts = totalServico(rec);
   const heroi = `<section class="cartao heroi">
     <div class="rot">Total de altas do Serviço</div>
     <div class="n">${fmtNum(ts)}</div>
     <div class="ind-heroi"><span>Altas retidas <b>${fmtNum(totalServico(rec, AREAS, 'ret'))}</b></span><span>Fora de área <b>${fmtNum(totalServico(rec, AREAS, 'fda'))}</b></span></div>
-    <div class="sub">${estadoRegisto(rec).txt} · ${enfRegistadas(rec)} de ${ORDEM_ENF.length} enfermarias registadas</div>
+    <div class="sub">${estadoRegisto(rec).txt} · ${enfRegistadas(rec)} de ${enfermariasEmVigor(rec, estado.data).length} enfermarias registadas</div>
     <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${fmtNum(totalArea(rec, a))}</span>`).join('')}</div>
   </section>`;
   const idsDia = areasVis.flatMap(a => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => id));
@@ -151,7 +151,7 @@ function vistaTotaisDia() {
       ${obsArea(rec, a) ? `<p class="obs-tot"><b>Obs.:</b> ${esc(obsArea(rec, a))}</p>` : ''}
     </section>`;
   }).join('');
-  const porEnf = idsDia.map(id => itemEnf(rec, id, true)).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
+  const porEnf = areasVis.flatMap(a => enfermariasDoPeriodo(a, [estado.data], dados).map(([id]) => itemEnf(rec, id, true, a.cor))).sort((x, y) => (y.alt ?? -1) - (x.alt ?? -1));
   return `${heroi}
     <h2 class="tit-seccao">Por área, com discriminação por enfermaria</h2>
     <div class="grelha-areas">${areas}</div>
@@ -164,7 +164,7 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
   const acc = () => ({ s: 0, n: 0 });
   const junta = (o, v) => { if (v !== null) { o.s += v; o.n++; } };
   const areasVis = areasDoPeriodo(dias, dados);
-  const enfsPeriodo = areasVis.flatMap(a => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id));
+  const enfsPeriodo = [...new Set(areasVis.flatMap(a => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id)))];
   const somaA = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(areasVis.map(a => [a.id, acc()]))]));
   const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(enfsPeriodo.map(id => [id, acc()]))]));
   const somaT = Object.fromEntries(INDICADORES.map(i => [i.k, acc()]));
@@ -280,7 +280,7 @@ function vistaTotaisAno() {
     <h2>Ano de ${ano}<small>${pl(nDias, 'dia de registo', 'dias de registo')}</small></h2>
     <button class="icone" data-acao="ano-seg" aria-label="Ano seguinte">${SVG.dir}</button></div>`;
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">📆</div><p>Sem registos em ${ano}.</p></section>`;
-  const enfsPeriodo = areasVis.flatMap(a => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id));
+  const enfsPeriodo = [...new Set(areasVis.flatMap(a => enfermariasDoPeriodo(a, diasAno, dados).map(([id]) => id)))];
   const somaE = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(enfsPeriodo.map(id => [id, 0]))]));
   for (const s of diasAno) {
     const rec = dados.get(s);

@@ -17,7 +17,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em, enfExtras, areaExtras))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v2.1 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.2 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -125,10 +125,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Depois da primeira gravacao pela v2.2 (esquema 2, com datas de vigencia), as versoes anteriores deixam de
+    // poder alterar a estrutura, e cada alteracao tem de ser acompanhada da sua entrada em 'auditoria'.
+    function esquemaOk(n) {
+      let ant = resource == null ? {} : resource.data;
+      return n.get('esquema', 1) == 2
+        ? n.aud is string && n.aud.matches('^[A-Za-z0-9]{20}$') && n.aud != ant.get('aud', '')
+          && !exists(/databases/$(database)/documents/servicos/mi/auditoria/$(n.aud))
+          && getAfter(/databases/$(database)/documents/servicos/mi/auditoria/$(n.aud)).data.tipo == 'estrutura'
+        : !('esquema' in ant) && !('esquema' in n) && !('aud' in n);
+    }
+
     match /servicos/mi/config/estrutura {
       allow get: if autorizado();
       allow create, update: if admin()
-        && request.resource.data.keys().hasOnly(['areas', 'areaIds', 'enfermarias', 'enfIds', 'fechadosAte'])
+        && esquemaOk(request.resource.data)
+        && request.resource.data.keys().hasOnly(['areas', 'areaIds', 'enfermarias', 'enfIds', 'fechadosAte', 'esquema', 'aud'])
         && request.resource.data.get('areas', []) is list
         && request.resource.data.get('areas', []).size() <= 16
         && request.resource.data.get('areaIds', []) is list
@@ -148,6 +160,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Historico da administracao: estrutura, fecho de periodo, acessos e nomes. So se acrescenta.
+    match /servicos/mi/auditoria/{id} {
+      allow read: if admin();
+      allow create: if autorizado()
+        && request.resource.data.keys().hasOnly(['quando', 'por', 'tipo', 'txt'])
+        && request.resource.data.quando == request.time
+        && request.resource.data.por == email()
+        && (request.resource.data.tipo == 'nome' || (request.resource.data.tipo in ['estrutura', 'acesso'] && admin()))
+        && request.resource.data.txt is string && request.resource.data.txt.size() > 0 && request.resource.data.txt.size() <= 1500;
+      allow update, delete: if false;
+    }
+
     match /servicos/mi/historico/{id} {
       allow read: if autorizado();
       allow create: if autorizado() && histOk(request.resource.data);
@@ -156,5 +180,7 @@ service cloud.firestore {
   }
 }
 `;
+// A consola do Firebase já recusou regras com caracteres acentuados («unknown error»).
+if (/[^\x00-\x7F]/.test(regras)) throw new Error('As regras só podem conter caracteres ASCII');
 writeFileSync(new URL('../firestore.rules', import.meta.url), regras);
 console.log(`firestore.rules gerado (${CAMPOS.length} campos).`);

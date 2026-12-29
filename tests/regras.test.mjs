@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithCredential, GoogleAuthProvider, signInAnonymously } from 'firebase/auth';
 import {
   getFirestore, connectFirestoreEmulator, doc, setDoc, getDoc, getDocs, deleteDoc, updateDoc,
-  collection, addDoc, writeBatch, query, where, deleteField, terminate,
+  collection, addDoc, writeBatch, query, where, deleteField, terminate, serverTimestamp,
 } from 'firebase/firestore';
 
 const PROJ = 'demo-altas';
@@ -208,6 +208,37 @@ await caso('lote de 6 campos mistos (base + enf extra + área extra)', true, () 
     },
   }, { merge: true });
 });
+// Histórico da administração e estrutura com vigência (v2.2)
+const audCol = db => collection(db, 'servicos', 'mi', 'auditoria');
+const audId = () => doc(audCol(adm.db)).id;
+const entrada = (por, tipo = 'estrutura', extra = {}) => ({ quando: serverTimestamp(), por, tipo, txt: 'Alteração de teste', ...extra });
+const estrutura2 = (aud, extra = {}) => ({ esquema: 2, aud, areas: [], areaIds: ['E'], enfermarias: [{ id: 'CONT1', nome: 'Contingência 1', area: 'E', ativa: true, opcional: true, ordem: 12, hist: [{ ate: '2026-11-30', area: 'A', ativa: true, opcional: true }] }], enfIds: ['CONT1'], fechadosAte: null, ...extra });
+const gravarE2 = (c, id, { comEntrada = true, tipo = 'estrutura', extra = {} } = {}) => {
+  const l = writeBatch(c.db);
+  l.set(estruturaRef(c.db), estrutura2(id, extra));
+  if (comEntrada) l.set(doc(audCol(c.db), id), entrada(c.email, tipo));
+  return l.commit();
+};
+const id1 = audId();
+await caso('estrutura v2.2 sem entrada no histórico da administração', false, () => gravarE2(adm, audId(), { comEntrada: false }));
+await caso('estrutura v2.2 com entrada de outro tipo', false, () => gravarE2(adm, audId(), { tipo: 'nome' }));
+await caso('colega grava estrutura v2.2', false, () => gravarE2(col, audId()));
+await caso('administrador grava estrutura v2.2 com a sua entrada', true, () => gravarE2(adm, id1));
+await caso('nova gravação que reutiliza a entrada anterior', false, () => setDoc(estruturaRef(adm.db), estrutura2(id1, { fechadosAte: '2026-11-30' })));
+await caso('versão antiga (sem esquema) altera a estrutura v2.2', false, () => setDoc(estruturaRef(adm.db), { enfermarias: [], enfIds: [], fechadosAte: null }));
+await caso('segunda gravação v2.2 com nova entrada', true, () => gravarE2(adm, audId()));
+await caso('colega escreve em enfermaria personalizada depois da v2.2', true, () => escrever(dia(col.db, '2026-12-13'), { data: '2026-12-13', campos: { enf_CONT1: C(2, agora(), 'colega@exemplo.pt') } }, { merge: true }));
+await caso('administrador lê o histórico da administração', true, () => getDocs(audCol(adm.db)));
+await caso('colega lê o histórico da administração', false, () => getDocs(audCol(col.db)));
+await caso('colega regista mudança do próprio nome', true, () => addDoc(audCol(col.db), entrada('colega@exemplo.pt', 'nome')));
+await caso('colega regista entrada de acesso', false, () => addDoc(audCol(col.db), entrada('colega@exemplo.pt', 'acesso')));
+await caso('intruso regista entrada', false, () => addDoc(audCol(intr.db), entrada('intruso@exemplo.pt', 'nome')));
+await caso('entrada em nome de outro', false, () => addDoc(audCol(adm.db), entrada('colega@exemplo.pt', 'acesso')));
+await caso('entrada com data forjada', false, () => addDoc(audCol(adm.db), entrada('admin@exemplo.pt', 'acesso', { quando: new Date('2026-01-01') })));
+await caso('entrada com tipo desconhecido', false, () => addDoc(audCol(adm.db), entrada('admin@exemplo.pt', 'outro')));
+await caso('entrada demasiado longa', false, () => addDoc(audCol(adm.db), entrada('admin@exemplo.pt', 'acesso', { txt: 'x'.repeat(1501) })));
+await caso('administrador altera entrada existente', false, () => updateDoc(doc(audCol(adm.db), id1), { txt: 'outra' }));
+await caso('administrador apaga entrada existente', false, () => deleteDoc(doc(audCol(adm.db), id1)));
 await caso('administrador retira colega', true, () => updateDoc(acesso(adm.db), { emails: [] }));
 await caso('colega revogado lê dia', false, () => getDoc(dia(col.db, D)));
 

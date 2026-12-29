@@ -1,6 +1,6 @@
 import { lerDataTexto, deIso } from './datas.js';
 import {
-  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, ENF_OPCIONAIS, areasAtivas,
+  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, areasEm, areaEm,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, MAX_OBS, MAX_NOME,
 } from './estrutura.js';
 
@@ -90,7 +90,7 @@ export function somaArea(rec, area, ind = 'alt') {
   if (!rec) return null;
   const p = IND[ind].enf;
   let s = 0, n = 0;
-  for (const e of area.todasEnf) { const v = rec[p]?.[e.id]; if (ehInteiro(v)) { s += v; n++; } }
+  for (const e of areaEm(area, rec.data).todasEnf) { const v = rec[p]?.[e.id]; if (ehInteiro(v)) { s += v; n++; } }
   return n ? s : null;
 }
 export function manualArea(rec, area, ind = 'alt') { const v = rec?.[IND[ind].man]?.[area.id]; return ehInteiro(v) ? v : null; }
@@ -107,13 +107,17 @@ export function totalServico(rec, areas = AREAS, ind = 'alt') {
 }
 export function valorEnf(rec, id, ind = 'alt') { const v = rec?.[IND[ind].enf]?.[id]; return ehInteiro(v) ? v : null; }
 export function enfRegistadas(rec) { return rec ? ORDEM_ENF.filter(id => ehInteiro(rec.enf?.[id])).length : 0; }
-export function enfComValor(rec, area, ind = 'alt') { return area.todasEnf.filter(e => valorEnf(rec, e.id, ind) !== null).length; }
-export function enfAtivasComValor(rec, area, ind = 'alt') { return area.enf.filter(([id]) => valorEnf(rec, id, ind) !== null).length; }
+// Valor da enfermaria nesta área: nulo nos dias em que pertencia a outra.
+export function valorEnfNaArea(rec, id, area, ind = 'alt') {
+  return rec && areaEm(area, rec.data).todasEnf.some(e => e.id === id) ? valorEnf(rec, id, ind) : null;
+}
+export function enfComValor(rec, area, ind = 'alt') { return areaEm(area, rec?.data).todasEnf.filter(e => valorEnf(rec, e.id, ind) !== null).length; }
+export function enfAtivasComValor(rec, area, ind = 'alt') { return areaEm(area, rec?.data).enf.filter(([id]) => valorEnf(rec, id, ind) !== null).length; }
 
 // Origem do total de uma área, por indicador. Distingue a divergência verdadeira (soma completa
 // diferente do total manual) da soma incompleta (faltam enfermarias ativas, pelo que a diferença é esperada).
 export function origemArea(rec, area, ind = 'alt') {
-  const n = enfAtivasComValor(rec, area, ind), N = area.enf.length;
+  const n = enfAtivasComValor(rec, area, ind), N = areaEm(area, rec?.data).enf.length;
   const nTotal = enfComValor(rec, area, ind);
   if (manualArea(rec, area, ind) !== null) {
     if (!divergeArea(rec, area, ind)) return 'total manual';
@@ -124,25 +128,26 @@ export function origemArea(rec, area, ind = 'alt') {
 }
 // Divergência verdadeira: total manual diferente da soma quando todas as enfermarias ativas da área têm valor.
 export function divergeReal(rec, area, ind = 'alt') {
-  return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === area.enf.length;
+  return divergeArea(rec, area, ind) && enfAtivasComValor(rec, area, ind) === areaEm(area, rec?.data).enf.length;
 }
 
-/* Completude do registo de um dia (indicador Altas): uma área está completa quando está arquivada,
+/* Completude do registo de um dia (indicador Altas), segundo a estrutura em vigor nessa data: uma área está completa quando está arquivada,
  * tem total manual de altas, não tem enfermarias obrigatórias ativas, ou tem todas preenchidas. */
-export function areaCompleta(rec, a) {
+export function areaCompleta(rec, area) {
+  const a = areaEm(area, rec?.data);
   if (a.ativa === false) return true;
   if (manualArea(rec, a) !== null) return true;
-  const obrigatorias = a.todasEnf.filter(e => e.ativa !== false && !ENF_OPCIONAIS.has(e.id));
+  const obrigatorias = a.todasEnf.filter(e => e.ativa !== false && !e.opcional);
   if (!obrigatorias.length) return true;
   return obrigatorias.every(e => valorEnf(rec, e.id) !== null);
 }
 export function estadoRegisto(rec) {
-  if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, txt: 'Sem registo' };
-  const ativas = areasAtivas();
+  if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, N: 0, txt: 'Sem registo' };
+  const ativas = areasEm(rec.data).filter(a => a.ativa !== false);
   const n = ativas.filter(a => areaCompleta(rec, a)).length;
   return n === ativas.length
-    ? { cls: 'completo', completo: true, n, txt: 'Completo' }
-    : { cls: 'parcial', completo: false, n, txt: `Incompleto (${n}/${ativas.length} áreas)` };
+    ? { cls: 'completo', completo: true, n, N: ativas.length, txt: 'Completo' }
+    : { cls: 'parcial', completo: false, n, N: ativas.length, txt: `Incompleto (${n}/${ativas.length} áreas)` };
 }
 
 // Linha «x/x» (altas retidas/fora de área) do quadrado do calendário; vazia quando nenhum está preenchido.

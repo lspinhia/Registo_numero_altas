@@ -1,10 +1,11 @@
 import { VERSAO, COPYRIGHT } from '../versao.js';
 import {
   AREAS, AREA_BASE_IDS, CORES_AREA, ENF_LISTA, MAX_NOME, estadoEstrutura,
-  estiloCorArea, areasAtivas, temValorArea,
+  AREA_POR_ID, ENF_BASE_IDS, estiloCorArea, areasAtivas, temValorArea, temValorEnf, textoVigencia, areasDaEnf,
 } from '../estrutura.js';
 import { esc, limparNome, pl } from '../calculos.js';
 import { dados, pendentesLocais } from '../bd.js';
+import { getHoje } from '../estado.js';
 import { Sync } from '../sync.js';
 import { blocoNotificacoes } from '../notificacoes.js';
 
@@ -127,17 +128,28 @@ function blocoSincronizacao() {
   return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincronização</h2><section class="cartao">${corpo}</section>`;
 }
 
+const botoesMover = (tipo, x, i, n) => ['cima', 'baixo'].map((dir, k) => {
+  const limite = k ? i === n - 1 : i === 0;
+  return `<button type="button" class="link btn-mover" data-mover="${tipo}" data-id="${esc(x.id)}" data-dir="${k ? 1 : -1}" aria-label="Mover ${esc(x.nome)} para ${dir}" title="Mover para ${dir}" ${limite ? 'disabled' : ''}>${k ? '↓' : '↑'}</button>`;
+}).join('');
+const notaVigencia = x => {
+  const t = textoVigencia(x, id => AREA_POR_ID[id]?.nome || id);
+  return t ? `<small class="vigencia">${esc(t)}</small>` : '';
+};
+const campoDesde = rot => `<label class="campo campo-desde">Em funcionamento desde<input type="date" name="desde" value="${getHoje()}" max="${getHoje()}" aria-label="${rot} em funcionamento desde"></label>`;
+
 function blocoEstrutura() {
   if (!Sync.ativo || !Sync.admin) return '';
   const nAtivas = areasAtivas().length;
-  const listaAreas = AREAS.map(a => {
+  const listaAreas = AREAS.map((a, i) => {
     const nEnf = ENF_LISTA.filter(e => e.area === a.id && e.ativa).length;
-    const totalEnf = ENF_LISTA.filter(e => e.area === a.id).length;
+    const totalEnf = ENF_LISTA.filter(e => areasDaEnf(e).has(a.id)).length;
     const podeRemover = !AREA_BASE_IDS.has(a.id) && totalEnf === 0 && ![...dados.values()].some(r => temValorArea(r, a));
     const podeArquivar = !(a.ativa && nAtivas <= 1);
     return `<li class="enf-item${a.ativa ? '' : ' enf-arq'}">
-      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} · ${pl(nEnf, 'enf.', 'enf.')})</small>${a.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</span>
+      <span class="area-item-rot"><i class="ponto-area" style="background:${a.cor}"></i><b>${esc(a.nome)}</b> <small class="ua-email">(${esc(a.id)} · ${pl(nEnf, 'enf.', 'enf.')})</small>${a.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}${notaVigencia(a)}</span>
       <span class="ua-acoes">
+        ${botoesMover('area', a, i, AREAS.length)}
         <button type="button" class="link" data-area-editar="${esc(a.id)}">Editar</button>
         ${podeArquivar ? `<button type="button" class="link${a.ativa ? ' perigo-link' : ''}" data-area-toggle="${esc(a.id)}">${a.ativa ? 'Arquivar' : 'Reativar'}</button>` : ''}
         ${podeRemover ? `<button type="button" class="link perigo-link" data-area-remover="${esc(a.id)}">Remover</button>` : ''}
@@ -148,11 +160,13 @@ function blocoEstrutura() {
     const itens = ENF_LISTA.filter(e => e.area === a.id);
     return `<div class="est-area" style="${estiloCorArea(a)}">
       <h3>${esc(a.nome)}${a.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</h3>
-      ${itens.length ? `<ul class="lista-enf">${itens.map(e => `<li class="enf-item${e.ativa ? '' : ' enf-arq'}">
-        <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ''}${e.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}</span>
+      ${itens.length ? `<ul class="lista-enf">${itens.map((e, i) => `<li class="enf-item${e.ativa ? '' : ' enf-arq'}">
+        <span><b>${esc(e.nome)}</b> <small class="ua-email">(${esc(e.id)})</small>${e.opcional ? ' <span class="badge-opt">opcional</span>' : ''}${e.ativa ? '' : ' <span class="badge-arq">arquivada</span>'}${notaVigencia(e)}</span>
         <span class="ua-acoes">
+          ${botoesMover('enf', e, i, itens.length)}
           <button type="button" class="link" data-enf-editar="${esc(e.id)}">Editar</button>
           <button type="button" class="link${e.ativa ? ' perigo-link' : ''}" data-enf-toggle="${esc(e.id)}">${e.ativa ? 'Arquivar' : 'Reativar'}</button>
+          ${!ENF_BASE_IDS.has(e.id) && ![...dados.values()].some(r => temValorEnf(r, e.id)) ? `<button type="button" class="link perigo-link" data-enf-remover="${esc(e.id)}">Remover</button>` : ''}
         </span>
       </li>`).join('')}</ul>` : '<p class="info" style="margin:2px 0 6px">Sem enfermarias nesta área.</p>'}
     </div>`;
@@ -160,7 +174,7 @@ function blocoEstrutura() {
   const optsAreas = areasAtivas().map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('');
   return `<h2 class="tit-seccao">Estrutura do Serviço (administrador)</h2>
     <section class="cartao">
-      <p class="info" style="margin-top:0">Crie, edite, arquive ou remova áreas e enfermarias (por exemplo, contingências). Áreas ou enfermarias com histórico nunca perdem dados ao serem arquivadas.</p>
+      <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova áreas e enfermarias (por exemplo, contingências). Mudar uma enfermaria de área, arquivá-la ou torná-la facultativa vale a partir da data que indicar: os dias anteriores mantêm os totais e a completude que tinham. Só pode remover o que foi criado por si e não tem valores registados.</p>
       <h3 class="est-subtit">Áreas</h3>
       <ul class="lista-enf lista-areas">${listaAreas}</ul>
       <form class="form-enf form-area" data-form="add-area" autocomplete="off">
@@ -169,6 +183,7 @@ function blocoEstrutura() {
         <select name="cor" aria-label="Cor da nova área">
           ${CORES_AREA.map(c => `<option value="${c.cor}">${c.nome}</option>`).join('')}
         </select>
+        ${campoDesde('Nova área')}
         <button type="submit" class="btn sec pequeno">Adicionar área</button>
       </form>
       <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
@@ -179,6 +194,7 @@ function blocoEstrutura() {
         <select name="area" aria-label="Área">
           ${optsAreas}
         </select>
+        ${campoDesde('Nova enfermaria')}
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (não afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
       </form>
@@ -191,6 +207,9 @@ function blocoEstrutura() {
           ${estadoEstrutura.fechadosAte ? '<button type="button" class="link perigo-link" data-acao="limpar-fecho">Reabrir</button>' : ''}
         </form>
       </div>
+      <h3 class="tit" style="margin:14px 0 6px">Histórico da administração</h3>
+      <p class="info" style="margin-top:0">Quem alterou a estrutura, o fecho de período, os acessos e os nomes, e quando (desde a versão 2.2).</p>
+      <button type="button" class="btn sec pequeno" data-acao="auditoria">Ver histórico</button>
     </section>`;
 }
 
@@ -225,7 +244,7 @@ export function vistaDefinicoes() {
     <h2 class="tit-seccao">Dados</h2>
     <section class="cartao">
       <h2 class="tit">Cópia de segurança</h2>
-      <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro dispositivo ou após reinstalar a app.'}</p>
+      <p class="info" style="margin-top:0">${Sync.user ? 'Os dados estão sincronizados na nuvem. Pode, ainda assim, exportar uma cópia (ficheiro .json) para arquivo próprio.' : 'Sem sessão iniciada, os dados ficam guardados apenas neste dispositivo. Exporte periodicamente uma cópia (ficheiro .json) para a poder restaurar noutro dispositivo ou após reinstalar a app.'} A cópia inclui os registos, as áreas e enfermarias, as respetivas datas de vigência e o fecho de período; não inclui a lista de contas autorizadas.</p>
       <div class="botoes-linha">
         <button class="btn sec" data-acao="backup-exp">Exportar cópia</button>
         <label class="btn sec">Importar cópia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>

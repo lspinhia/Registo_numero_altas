@@ -1,13 +1,14 @@
 import { VERSAO } from './versao.js';
 import {
-  AREAS, INDICADORES, IND, TODOS_CAMPOS, ORDEM_ENF, areasDoPeriodo, enfermariasDoPeriodo,
+  INDICADORES, IND, TODOS_CAMPOS, ORDEM_ENF, areasDoPeriodo, enfermariasDoPeriodo,
+  ENF_LISTA, AREAS, PROPS_REC, estadoEstrutura, assinaturaEstrutura, aplicarEstrutura, payloadEstrutura, fundirEstrutura,
 } from './estrutura.js';
 import {
-  fmtCurta, diaSemana, diaAbrev, somaDias, hojeIso, periodoValido,
+  lerDataTexto, fmtCurta, diaSemana, diaAbrev, somaDias, hojeIso, periodoValido,
 } from './datas.js';
 import {
-  fmtNum, obsArea, estadoRegisto, valorEnf, manualArea, somaArea, totalArea, totalServico,
-  sanear, valorCampo, definirValorCampo, novoRec, rotuloCampo, limparNome, pl,
+  fmtNum, obsArea, estadoRegisto, valorEnfNaArea, manualArea, somaArea, totalArea, totalServico,
+  sanear, valorCampo, definirValorCampo, novoRec, rotuloCampo, limparNome, campoValido, pl,
 } from './calculos.js';
 import {
   dados, meta, obterMeta, guardarMeta, gravarLocal, marcarPendente, verTs, tsNum,
@@ -40,9 +41,12 @@ export function construirTabela(f, ind = 'alt') {
   }));
   const todas = areas.length === areasVis.length;
   const rotTotal = todas ? 'Total do Serviço' : 'Total das áreas selecionadas';
+  // Uma enfermaria que mudou de área durante o período tem uma coluna em cada uma.
+  const vezes = new Map();
+  grupos.forEach(g => g.enf.forEach(([id]) => vezes.set(id, (vezes.get(id) || 0) + 1)));
   const colunas = [];
   grupos.forEach(g => {
-    g.enf.forEach(([id, nome]) => colunas.push({ rot: nome, tipo: 'enf', id, area: g.area }));
+    g.enf.forEach(([id, nome]) => colunas.push({ rot: vezes.get(id) > 1 ? `${nome} (${g.area.nome})` : nome, tipo: 'enf', id, area: g.area }));
     colunas.push({ rot: `Total ${g.area.nome}`, tipo: 'area', id: g.area.id, area: g.area });
   });
   colunas.push({ rot: rotTotal, tipo: 'total' });
@@ -60,7 +64,7 @@ export function construirTabela(f, ind = 'alt') {
     if (er.cls === 'parcial' && f.excluirIncompletos) { nExcluidos++; continue; }
     const valores = colunas.map(c => {
       if (!rec || er.cls === 'vazio') return null;
-      if (c.tipo === 'enf') return valorEnf(rec, c.id, ind);
+      if (c.tipo === 'enf') return valorEnfNaArea(rec, c.id, c.area, ind);
       if (c.tipo === 'area') return totalArea(rec, c.area, ind);
       return totalServico(rec, areas, ind);
     });
@@ -90,7 +94,7 @@ export function construirTabelas(f) {
 
 export function descricaoFiltros(f, t) {
   const areas = t.areas.map(a => a.nome).join(', ') || '—';
-  const enf = t.grupos.flatMap(g => g.enf.map(e => e[1]));
+  const enf = [...new Map(t.grupos.flatMap(g => g.enf.map(e => [e[0], e[1]]))).values()];
   const enfTxt = enf.length === ORDEM_ENF.length ? 'todas' : (enf.join(', ') || 'nenhuma (apenas totais de área)');
   const ind = INDICADORES.filter(i => f.ind.has(i.k)).map(i => i.nome).join(', ');
   return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt, ind };
@@ -439,9 +443,40 @@ export async function exportarCopia() {
   }
   const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data))
     .map(r => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
-  const obj = { app: 'registo-altas-mi', formato: 2, versao: VERSAO, exportadoEm: new Date().toISOString(), dias };
+  const { areas, enfermarias, fechadosAte } = payloadEstrutura();
+  const obj = { app: 'registo-altas-mi', formato: 3, versao: VERSAO, exportadoEm: new Date().toISOString(), estrutura: { areas, enfermarias, fechadosAte }, dias };
   const blob = new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' });
   await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
+}
+
+// Áreas e enfermarias da cópia que não existem aqui. Devolve false se o utilizador desistir da importação.
+async function importarEstrutura(copia) {
+  if (!copia || !Array.isArray(copia.areas) || !Array.isArray(copia.enfermarias)) return true;
+  const inteira = !estadoEstrutura.personalizada;
+  const f = fundirEstrutura(copia);
+  const p = inteira ? payloadEstrutura(copia.enfermarias, lerDataTexto(copia.fechadosAte) || null, copia.areas) : { ...f, fechadosAte: estadoEstrutura.fechadosAte };
+  const igualAtual = assinaturaEstrutura(p.enfermarias, p.areas) === assinaturaEstrutura(ENF_LISTA, AREAS);
+  if (inteira ? igualAtual && !p.fechadosAte : !f.novas.length) return true;
+  if (!f.cabe) { toast('A estrutura da cópia excede o número máximo de áreas ou enfermarias'); return false; }
+  const ok = await confirmar({
+    titulo: 'Estrutura da cópia de segurança',
+    texto: `${inteira ? 'A cópia inclui a organização do Serviço (áreas, enfermarias, datas de vigência e fecho de período), que será reposta tal como estava.' : 'As áreas e enfermarias que já existem não são alteradas.'}${f.novas.length ? ` Serão acrescentadas: ${f.novas.join(', ')}.` : ''}${Sync.ativo ? ' A alteração aplica-se ao registo partilhado, para todos os utilizadores.' : ''} Se cancelar, nada é importado.`,
+    ok: 'Continuar',
+  });
+  if (!ok) return false;
+  if (!Sync.ativo) { aplicarEstrutura(p, true); return true; }
+  if (!await Sync.guardarEstrutura(p.enfermarias, p.areas)) return false;
+  return !inteira || !p.fechadosAte || p.fechadosAte === estadoEstrutura.fechadosAte || Sync.definirFechoPeriodo(p.fechadosAte);
+}
+
+// Campos com valor que a estrutura atual não reconhece (cópias antigas, sem estrutura).
+function camposDesconhecidos(dias) {
+  const ids = new Set();
+  let n = 0;
+  dias.forEach(r => PROPS_REC.forEach(p => Object.entries(r?.[p] || {}).forEach(([id, v]) => {
+    if (v !== null && v !== undefined && !campoValido(`${p}_${id}`)) { n++; ids.add(id); }
+  })));
+  return { n, ids: [...ids] };
 }
 
 export async function importarCopia(file) {
@@ -452,6 +487,9 @@ export async function importarCopia(file) {
   if (Sync.user && !Sync.ativo) { toast('Sem acesso ao registo partilhado: termine a sessão para importar localmente'); return; }
   if (Sync.ativo && !Sync.admin) { toast('Com o registo partilhado, só os administradores podem importar cópias'); return; }
   if (Sync.ativo) { toast('A comparar com o registo partilhado…'); Sync.buscados.clear(); await Sync.garantirPeriodo('2000-01-01', somaDias(hojeIso(), 365)); }
+  if (!await importarEstrutura(obj.estrutura)) { onRender(); return; }
+  const desc = camposDesconhecidos(obj.dias);
+  const avisoDesc = desc.n ? ` ⚠ ${pl(desc.n, 'valor não será importado', 'valores não serão importados')}, por pertencer${desc.n === 1 ? '' : 'em'} a áreas ou enfermarias que não existem aqui: ${desc.ids.join(', ')}.` : '';
   const alteracoes = [];
   let ignorados = 0;
   for (const bruto of obj.dias) {
@@ -469,11 +507,11 @@ export async function importarCopia(file) {
       else ignorados++;
     }
   }
-  if (!alteracoes.length) { toast('A cópia não contém valores mais recentes do que os atuais'); return; }
+  if (!alteracoes.length) { toast(`A cópia não contém valores mais recentes do que os atuais.${avisoDesc}`, avisoDesc ? 9000 : undefined); onRender(); return; }
   const dias = new Set(alteracoes.map(a => a.data)).size;
   const ok = await confirmar({
     titulo: 'Importar cópia de segurança',
-    texto: `A cópia tem ${pl(alteracoes.length, 'valor mais recente', 'valores mais recentes')} do que os atuais, em ${pl(dias, 'dia', 'dias')}; ${pl(ignorados, 'valor mais antigo ou igual será ignorado', 'valores mais antigos ou iguais serão ignorados')}. Nenhum valor atual é apagado por não constar da cópia.${Sync.ativo ? ' Atenção: as alterações aplicam-se ao registo partilhado, para todos os utilizadores.' : ''}`,
+    texto: `A cópia tem ${pl(alteracoes.length, 'valor mais recente', 'valores mais recentes')} do que os atuais, em ${pl(dias, 'dia', 'dias')}; ${pl(ignorados, 'valor mais antigo ou igual será ignorado', 'valores mais antigos ou iguais serão ignorados')}. Nenhum valor atual é apagado por não constar da cópia.${avisoDesc}${Sync.ativo ? ' Atenção: as alterações aplicam-se ao registo partilhado, para todos os utilizadores.' : ''}`,
     ok: 'Importar',
   });
   if (!ok) return;
