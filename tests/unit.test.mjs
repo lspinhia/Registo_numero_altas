@@ -1,0 +1,323 @@
+// Testes unitários da lógica pura da aplicação (sem navegador nem Java).
+// Uso: npm run test:unit   (ou: node --test tests/unit.test.mjs)
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+function carregarApp() {
+  const codigo = readFileSync(new URL('../app.js', import.meta.url), 'utf8');
+  const noop = () => {};
+  const makeEl = () => ({
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    hidden: false,
+    title: '',
+    className: '',
+    dataset: {},
+    style: { setProperty: noop },
+    open: false,
+    classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+    setAttribute: noop,
+    removeAttribute: noop,
+    toggleAttribute: noop,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    addEventListener: noop,
+    removeEventListener: noop,
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    focus: noop,
+    blur: noop,
+    scrollIntoView: noop,
+    parentElement: { className: '', querySelector: () => makeEl() },
+  });
+  const storage = new Map();
+  const modalListeners = new Map();
+  const modalEl = {
+    innerHTML: '',
+    open: false,
+    addEventListener: (ev, fn) => {
+      if (!modalListeners.has(ev)) modalListeners.set(ev, []);
+      modalListeners.get(ev).push(fn);
+    },
+    removeEventListener: (ev, fn) => {
+      if (!modalListeners.has(ev)) return;
+      modalListeners.set(ev, modalListeners.get(ev).filter(x => x !== fn));
+    },
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    showModal() { this.open = true; },
+    close() {
+      this.open = false;
+      for (const fn of [...(modalListeners.get('close') || [])]) fn();
+    },
+  };
+  const sandbox = {
+    console,
+    Date,
+    Math,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    Promise,
+    Set,
+    Map,
+    Blob,
+    URL,
+    URLSearchParams,
+    Intl,
+    parseInt,
+    parseFloat,
+    isNaN,
+    setTimeout: () => 1,
+    clearTimeout: noop,
+    setInterval: () => 1,
+    clearInterval: noop,
+    requestAnimationFrame: fn => fn(),
+    navigator: { onLine: true, userAgent: 'node', storage: null },
+    location: { hostname: 'localhost', protocol: 'http:', pathname: '/', search: '' },
+    history: { replaceState: noop },
+    localStorage: {
+      getItem: k => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k),
+      clear: () => storage.clear(),
+    },
+    sessionStorage: {
+      getItem: () => null,
+      setItem: noop,
+      removeItem: noop,
+    },
+    matchMedia: () => ({ matches: false, addEventListener: noop }),
+    indexedDB: {
+      open: () => {
+        const req = { onupgradeneeded: null, onsuccess: null, onerror: null, result: null };
+        return req;
+      },
+    },
+    window: null,
+    document: {
+      body: makeEl(),
+      documentElement: makeEl(),
+      activeElement: null,
+      visibilityState: 'visible',
+      getElementById: id => (id === 'modal' ? modalEl : makeEl()),
+      querySelector: () => makeEl(),
+      querySelectorAll: () => [],
+      addEventListener: noop,
+      createElement: () => makeEl(),
+      head: { appendChild: noop },
+    },
+    CSS: { escape: s => s },
+  };
+  sandbox.window = sandbox;
+  sandbox.window.addEventListener = noop;
+  sandbox.window.scrollTo = noop;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(codigo, ctx, { filename: 'app.js' });
+  // Expõe constantes/funções `const`/`let` do topo através de funções auxiliares no próprio contexto.
+  return {
+    ctx,
+    eval: expr => vm.runInContext(expr, ctx),
+    call: (fn, ...args) => {
+      ctx.__args = args;
+      return vm.runInContext(`${fn}(...__args)`, ctx);
+    },
+  };
+}
+
+describe('datas e validação', () => {
+  const app = carregarApp();
+
+  it('valida formatos suportados em lerDataTexto', () => {
+    assert.equal(app.call('lerDataTexto', '2026-12-28'), '2026-12-28');
+    assert.equal(app.call('lerDataTexto', '28/12/2026'), '2026-12-28');
+    assert.equal(app.call('lerDataTexto', '28-12-26'), '2026-12-28');
+    assert.equal(app.call('lerDataTexto', '28122026'), '2026-12-28');
+  });
+
+  it('rejeita datas impossíveis e anos fora de 2000–2099', () => {
+    assert.equal(app.call('lerDataTexto', '2026-02-29'), null);
+    assert.equal(app.call('lerDataTexto', '2028-02-29'), '2028-02-29');
+    assert.equal(app.call('lerDataTexto', '2026-02-31'), null);
+    assert.equal(app.call('lerDataTexto', '2026-04-31'), null);
+    assert.equal(app.call('lerDataTexto', '1999-12-31'), null);
+    assert.equal(app.call('lerDataTexto', '2100-01-01'), null);
+  });
+
+  it('calcula semana ISO 8601 corretamente nas viragens de ano', () => {
+    assert.equal(app.call('inicioSemana', '2026-12-13'), '2026-12-07');
+    assert.equal(app.call('semanaIso', '2026-12-13').n, 50);
+    assert.equal(app.call('semanaIso', '2026-12-14').n, 51);
+    assert.equal(app.call('semanaIso', '2027-01-01').n, 53);
+    assert.equal(app.call('semanaIso', '2027-01-01').ano, 2026);
+    assert.equal(app.call('semanaIso', '2027-01-04').n, 1);
+    assert.equal(app.call('semanaIso', '2026-01-01').n, 1);
+  });
+
+  it('valida limite de 5 anos em periodoValido com UTC (seguro face a DST)', () => {
+    assert.equal(app.call('periodoValido', { de: '2020-01-01', ate: '2025-01-01' }), true);
+    assert.equal(app.call('periodoValido', { de: '2020-01-01', ate: '2025-01-10' }), false);
+    assert.equal(app.call('periodoValido', { de: '2021-03-28', ate: '2026-03-29' }), true);
+  });
+});
+
+describe('cálculos e completude', () => {
+  const app = carregarApp();
+
+  it('distingue vazio de 0 e total manual de soma parcial', () => {
+    const rec = {
+      data: '2026-12-01',
+      enf: { '3B': 2 },
+      ret: { '3B': 0 },
+      fda: {},
+      man: { A: 5 },
+      mret: {},
+      mfda: {},
+      obs: {},
+    };
+    const areaA = app.eval('AREA_POR_ID.A');
+    assert.equal(app.call('somaArea', rec, areaA), 2);
+    assert.equal(app.call('totalArea', rec, areaA), 5);
+    assert.equal(app.call('divergeArea', rec, areaA), true);
+    assert.equal(app.call('divergeReal', rec, areaA), false);
+    assert.equal(app.call('areaCompleta', rec, areaA), true);
+    assert.equal(app.call('estadoRegisto', rec).cls, 'parcial');
+    assert.equal(app.call('estadoRegisto', rec).n, 1);
+  });
+
+  it('trata dia só com observações como sem registo', () => {
+    const rec = { data: '2026-12-02', enf: {}, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: { C: 'Obras' } };
+    assert.equal(app.call('semContagens', rec), true);
+    assert.equal(app.call('registoVazio', rec), false);
+    assert.equal(app.call('estadoRegisto', rec).cls, 'vazio');
+    assert.equal(app.call('estadoRegisto', rec).txt, 'Sem registo');
+  });
+
+  it('considera UCIMI facultativa para a completude e formata AR/FA', () => {
+    const semUcimi = {
+      data: '2026-12-04',
+      enf: { '3B': 1, '3C': 2, '1A': 1, '1B': 1, '1C': 1, '1D': 1, '2A': 1, '2C': 1, '2B': 1, '2D': 1, '2F': 1 },
+      ret: { '3B': 1 },
+      fda: { '1A': 2 },
+      man: {}, mret: {}, mfda: {}, obs: {},
+    };
+    const areaC = app.eval('AREA_POR_ID.C');
+    assert.equal(app.call('areaCompleta', semUcimi, areaC), true);
+    assert.equal(app.call('estadoRegisto', semUcimi).completo, true);
+    assert.equal(app.call('textoArFa', semUcimi), '1/2');
+    assert.equal(app.call('textoArFa', { enf: {}, ret: {}, fda: { '1A': 2 }, man: {}, mret: {}, mfda: {}, obs: {} }), '—/2');
+    assert.equal(app.call('textoArFa', { enf: {}, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} }), '');
+  });
+
+  it('saneia observações, nomes e cópias de segurança', () => {
+    assert.equal(app.call('limparObs', '  Olá\n\tmundo  '), 'Olá mundo');
+    assert.equal(app.call('limparObs', '   '), null);
+    assert.equal(app.call('limparObs', 'x'.repeat(250)).length, 200);
+    assert.equal(app.call('limparNome', '  Dr.   Luís  '), 'Dr. Luís');
+    assert.equal(app.call('limparNome', '   '), null);
+    assert.equal(app.call('sanear', { data: '2026-02-31', enf: { '3B': 1 } }), null);
+    const s = app.call('sanear', { data: '2026-12-01', enf: { '3B': 3, '3C': -1, '1A': 1000 }, obs: { A: '   ', B: 'Nota' } });
+    assert.deepEqual({ ...s.enf }, { '3B': 3 });
+    assert.deepEqual({ ...s.obs }, { B: 'Nota' });
+  });
+
+  it('translitera caracteres fora de Windows-1252 para PDF', () => {
+    assert.equal(app.call('textoPdf', 'A → B ≥ 2 ≠ 1 ✓ ⚠ 🏥'), 'A -> B >= 2 != 1 OK (!) ');
+  });
+});
+
+describe('exportação CSV e regressão de sincronização 60 dias', () => {
+  const app = carregarApp();
+
+  it('gera CSV com BOM UTF-8, escape de ; e " e exclusão de incompletos', async () => {
+    app.eval(`
+      dados.clear();
+      dados.set('2026-12-01', {
+        data: '2026-12-01',
+        enf: { '3B': 1, '3C': 2, '1A': 1, '1B': 1, '1C': 1, '1D': 1, '2A': 1, '2C': 1, 'UCIMI': 1, '2B': 1, '2D': 1, '2F': 1 },
+        ret: {}, fda: {}, man: {}, mret: {}, mfda: {},
+        obs: { A: 'Nota "A"; com ponto e vírgula' },
+      });
+      dados.set('2026-12-02', {
+        data: '2026-12-02',
+        enf: { '3B': 4 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {},
+      });
+      dados.set('2026-12-03', {
+        data: '2026-12-03',
+        enf: {}, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: { C: 'Só obs' },
+      });
+    `);
+    const blob = app.eval(`
+      gerarCSV(
+        { de: '2026-12-01', ate: '2026-12-03', areas: new Set(['A','B','C','D']), enf: new Set(['3B']), vazios: false, ind: new Set(['alt']), excluirIncompletos: false },
+        construirTabelas({ de: '2026-12-01', ate: '2026-12-03', areas: new Set(['A','B','C','D']), enf: new Set(['3B']), vazios: false, ind: new Set(['alt']), excluirIncompletos: false })
+      )
+    `);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 3)], [0xEF, 0xBB, 0xBF]);
+    const texto = await blob.text();
+    assert.ok(texto.includes('"Área A: Nota ""A""; com ponto e vírgula"'));
+    assert.ok(texto.includes('Completo'));
+    assert.ok(texto.includes('Incompleto (0/4 áreas)'));
+    assert.ok(texto.includes('Sem registo'));
+    assert.ok(texto.includes('Área C: Só obs'));
+
+    const excl = app.eval(`construirTabela({ de: '2026-12-01', ate: '2026-12-03', areas: new Set(['A','B','C','D']), enf: new Set(['3B']), vazios: false, ind: new Set(['alt']), excluirIncompletos: true }, 'alt')`);
+    assert.equal(excl.nExcluidos, 1);
+  });
+
+  it('regressão 60 dias: reconciliarTudo não reenvia dias antigos fora de Sync.remoto', async () => {
+    const enviados = [];
+    app.ctx.__enviados = enviados;
+    app.eval(`
+      dados.clear(); meta.clear(); pendentesLocais.clear();
+      Sync.user = { email: 'admin@exemplo.pt' };
+      Sync.acesso = 'autorizado';
+      Sync.remoto.clear();
+      Sync.filaEnvio.clear();
+      Sync.enviarAgora = () => {
+        for (const [d, campos] of Sync.filaEnvio.entries()) __enviados.push([d, Object.keys(campos)]);
+        Sync.filaEnvio.clear();
+        return Promise.resolve();
+      };
+      // Dia com 120 dias de antiguidade, já sincronizado anteriormente (fora da janela de 60 dias).
+      const antigo = somaDias(hojeIso(), -120);
+      dados.set(antigo, { data: antigo, enf: { '3B': 3 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+      meta.set(antigo, { ts: { enf_3B: Date.now() - 120 * 86400000 }, por: { enf_3B: 'admin@exemplo.pt' } });
+      // Dia recente na janela (5 dias atrás), com alteração local não presente em Sync.remoto.
+      const recente = somaDias(hojeIso(), -5);
+      dados.set(recente, { data: recente, enf: { '3B': 7 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+      meta.set(recente, { ts: { enf_3B: Date.now() }, por: { enf_3B: 'admin@exemplo.pt' } });
+    `);
+    await app.eval('Sync.reconciliarTudo()');
+    const recente = app.eval('somaDias(hojeIso(), -5)');
+    assert.deepEqual(JSON.parse(JSON.stringify(enviados)), [[recente, ['enf_3B']]]);
+  });
+
+  it('confirmar abre o primeiro diálogo de forma síncrona e coloca os seguintes em fila', async () => {
+    const modal = app.eval("document.getElementById('modal')");
+    const p1 = app.call('confirmar', { titulo: 'Primeiro', texto: '1', soFechar: true });
+    assert.equal(modal.open, true);
+    assert.ok(modal.innerHTML.includes('Primeiro'));
+
+    const p2 = app.call('confirmar', { titulo: 'Segundo', texto: '2', soFechar: true });
+    assert.ok(modal.innerHTML.includes('Primeiro'));
+
+    modal.close();
+    await p1;
+    assert.equal(modal.open, true);
+    assert.ok(modal.innerHTML.includes('Segundo'));
+
+    modal.close();
+    await p2;
+    assert.equal(modal.open, false);
+  });
+});
