@@ -15,7 +15,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  testes:
+    uses: ./.github/workflows/testes.yml
+    permissions:
+      contents: read
   deploy:
+    needs: testes
     runs-on: ubuntu-latest
     environment:
       name: github-pages

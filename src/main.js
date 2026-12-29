@@ -4,7 +4,7 @@ import {
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
   MAX_NOME, MAX_AREAS_TOTAL, estadoEstrutura, aplicarEstrutura, carregarEstruturaLocal,
   areasAtivas, areasDoDia, areasDoPeriodo, enfermariasDoDia, enfermariasDoPeriodo,
-  sanearIdEnf, sanearIdArea, temValorArea, pareceDadosDoente,
+  sanearIdEnf, sanearIdArea, temValorArea, temValorEnf, pareceDadosDoente,
 } from './estrutura.js';
 import {
   pad, deIso, iso, hojeIso, somaDias, fmtCurta, fmtLonga, inicioSemana, semanaIso,
@@ -15,7 +15,7 @@ import {
   limparNome, valorCampo, definirValorCampo, sanear, somaArea, manualArea,
   totalArea, divergeArea, divergeReal, temManual, totalServico, areaCompleta,
   estadoRegisto, textoArFa, rotuloCampo, estatisticasPeriodo, comparacaoPeriodo,
-  mediasSemanaFds,
+  diasComparaveis, mediasSemanaFds,
 } from './calculos.js';
 import {
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
@@ -72,12 +72,44 @@ function editar(data, fn, silencioso = false) {
   return mudados;
 }
 
-function restaurarSnapshot(data, snapRec) {
-  editar(data, r => {
-    PROPS_REC.forEach(p => { r[p] = { ...(snapRec?.[p] || {}) }; });
-  }, true);
-  toast('Alteração desfeita');
+// «Desfazer» de uma ação sobre um dia: fica ligado a esse dia (e não ao que estiver a ser mostrado) e repõe
+// só os campos que a ação alterou, exceto os que tenham entretanto sido editados de novo por alguém.
+function editarComDesfazer(data, fn, aviso) {
+  const antes = novoRec(data, dados.get(data));
+  const mudados = editar(data, fn, true);
   render();
+  if (!mudados.length) { toast(aviso); return; }
+  const marcas = obterMeta(data).ts;
+  toastDesfazer(aviso, () => {
+    const atuais = obterMeta(data).ts;
+    const repor = mudados.filter(c => atuais[c] === marcas[c]);
+    editar(data, r => repor.forEach(c => definirValorCampo(r, c, valorCampo(antes, c))), true);
+    const mantidos = mudados.length - repor.length;
+    render();
+    toast(`${data === estado.data ? 'Alteração desfeita' : `Alteração de ${fmtCurta(data)} desfeita`}${mantidos ? ` (${pl(mantidos, 'valor editado entretanto mantém-se', 'valores editados entretanto mantêm-se')})` : ''}`, mantidos ? 5000 : undefined);
+  });
+}
+
+// Põe a 0 as enfermarias da área mostradas nesse dia; as arquivadas só contam se já tiverem valores.
+function zerarArea(r, area) {
+  const ids = area.ativa === false
+    ? area.todasEnf.filter(e => temValorEnf(r, e.id)).map(e => e.id)
+    : enfermariasDoDia(area, r).map(([id]) => id);
+  ids.forEach(id => PROPS_ENF.forEach(p => { r[p][id] = 0; }));
+  PROPS_AREA.forEach(p => { delete r[p][area.id]; });
+}
+
+async function desligarManual(id) {
+  const data = estado.data, area = AREA_POR_ID[id];
+  if (area && temManual(dados.get(data), area)) {
+    if (!(await podeEditar(data))) { render(); return; }
+    estado.manualAberto.delete(id);
+    editarComDesfazer(data, r => { PROPS_AREA.forEach(p => { delete r[p][id]; }); }, `Total manual da ${area.nome} removido`);
+    return;
+  }
+  estado.manualAberto.delete(id);
+  const linha = document.querySelector(`[data-manual-linha="${id}"]`);
+  if (linha) { linha.hidden = true; linha.querySelectorAll('input').forEach(i => { i.value = ''; }); }
 }
 
 /* ---------- Buffer local de observações ---------- */
@@ -343,7 +375,7 @@ async function editarArea(id) {
   if (!nome) { toast('O nome não pode ficar vazio'); return; }
   const cor = confirmar.campos.areaCorNova || area.cor;
   const novasAreas = AREAS.map(a => a.id === id ? { ...a, nome, cor } : { ...a });
-  await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+  await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
 }
 
 async function editarEnfermaria(id) {
@@ -364,7 +396,7 @@ async function editarEnfermaria(id) {
   if (!nome) { toast('O nome não pode ficar vazio'); return; }
   const area = AREA_POR_ID[confirmar.campos.enfAreaNovo] ? confirmar.campos.enfAreaNovo : enf.area;
   const lista = ENF_LISTA.map(e => e.id === id ? { ...e, nome, area, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
-  await Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+  await Sync.guardarEstrutura(lista);
 }
 
 /* ---------- Tema claro / escuro ---------- */
@@ -458,7 +490,7 @@ document.addEventListener('click', async e => {
       if (!await confirmar({ titulo: 'Arquivar área', texto: `A área ${alvo.nome} deixa de aparecer em dias sem registos nessa área.${notaEnf} Todos os valores históricos são preservados e pode reativá-la quando quiser.`, ok: 'Arquivar' })) return;
     }
     const novasAreas = AREAS.map(a => a.id === id ? { ...a, ativa: !a.ativa } : { ...a });
-    await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+    await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
     return;
   }
 
@@ -473,9 +505,7 @@ document.addEventListener('click', async e => {
     if (alvo.ativa && areasAtivas().length <= 1) { toast('Tem de existir pelo menos uma área ativa'); return; }
     if (!await confirmar({ titulo: 'Remover área', texto: `A área ${alvo.nome} (${alvo.id}) será removida definitivamente da estrutura.`, ok: 'Remover', perigo: true })) return;
     const novasAreas = AREAS.filter(a => a.id !== id).map(a => ({ ...a }));
-    estado.exp.areas.delete(id);
-    estado.areasAbertas.delete(id);
-    await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+    if (await Sync.guardarEstrutura(ENF_LISTA, novasAreas)) { estado.exp.areas.delete(id); estado.areasAbertas.delete(id); }
     return;
   }
 
@@ -489,25 +519,20 @@ document.addEventListener('click', async e => {
     if (!alvo) return;
     if (alvo.ativa && !await confirmar({ titulo: 'Arquivar enfermaria', texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores históricos são preservados e pode reativá-la quando quiser.`, ok: 'Arquivar' })) return;
     const lista = ENF_LISTA.map(x => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
-    Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+    Sync.guardarEstrutura(lista);
     return;
   }
 
   const az = e.target.closest('[data-area-zero]');
   if (az) {
     const a = AREA_POR_ID[az.dataset.areaZero];
-    if (!a || !(await podeEditar())) return;
-    const atual = dados.get(estado.data);
-    const snap = novoRec(estado.data, atual);
+    const data = estado.data;
+    if (!a || !(await podeEditar(data))) return;
+    const atual = dados.get(data);
     const tem = areaTemValores(atual, a);
-    if (tem && !(await confirmar({ titulo: `Área sem altas (${a.nome})`, texto: `Já existem valores na ${a.nome} em ${fmtLonga(estado.data)}. Pretende colocar a 0 todas as enfermarias ativas da ${a.nome} e remover os totais manuais? As observações mantêm-se.`, ok: 'Substituir' }))) return;
-    editar(estado.data, r => {
-      PROPS_ENF.forEach(p => { a.enf.forEach(([id]) => { r[p][id] = 0; }); });
-      PROPS_AREA.forEach(p => { delete r[p][a.id]; });
-    }, true);
+    if (tem && !(await confirmar({ titulo: `Área sem altas (${a.nome})`, texto: `Já existem valores na ${a.nome} em ${fmtLonga(data)}. Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais? As observações mantêm-se.`, ok: 'Substituir' }))) return;
     estado.manualAberto.delete(a.id);
-    render();
-    toastDesfazer(`${a.nome} colocada a 0`, () => restaurarSnapshot(estado.data, snap));
+    editarComDesfazer(data, r => zerarArea(r, a), `${a.nome} colocada a 0`);
     return;
   }
 
@@ -601,30 +626,23 @@ document.addEventListener('click', async e => {
       render(); break;
     }
     case 'sem-altas': {
-      if (!(await podeEditar())) break;
-      const rec = dados.get(estado.data);
-      const snap = novoRec(estado.data, rec);
+      const data = estado.data;
+      if (!(await podeEditar(data))) break;
+      const rec = dados.get(data);
       const temValores = rec && PROPS.some(p => Object.values(rec[p] || {}).some(v => v !== null && v !== undefined));
-      if (temValores && !(await confirmar({ titulo: 'Dia sem altas', texto: `Já existem valores ou totais manuais registados em ${fmtLonga(estado.data)}. Pretende substituí-los por 0 em todas as enfermarias ativas e nos três indicadores (Altas, Altas retidas, Fora de área)? Os totais manuais das áreas são removidos.${Sync.ativo ? ' A alteração aplica-se ao registo partilhado, para todos os utilizadores.' : ''}`, ok: 'Substituir' }))) break;
-      editar(estado.data, r => {
-        PROPS_ENF.forEach(p => { AREAS.forEach(a => a.enf.forEach(([id]) => { r[p][id] = 0; })); });
-        PROPS_AREA.forEach(p => { r[p] = {}; });
-      }, true);
+      if (temValores && !(await confirmar({ titulo: 'Dia sem altas', texto: `Já existem valores ou totais manuais registados em ${fmtLonga(data)}. Pretende substituí-los por 0 em todas as enfermarias e nos três indicadores (Altas, Altas retidas, Fora de área)? Os totais manuais das áreas são removidos.${Sync.ativo ? ' A alteração aplica-se ao registo partilhado, para todos os utilizadores.' : ''}`, ok: 'Substituir' }))) break;
       estado.manualAberto.clear();
-      render();
-      toastDesfazer('Dia colocado a 0', () => restaurarSnapshot(estado.data, snap));
+      editarComDesfazer(data, r => AREAS.forEach(a => zerarArea(r, a)), 'Dia colocado a 0');
       break;
     }
     case 'limpar-dia': {
       descarregarObsPendentes();
-      if (!dados.has(estado.data)) { toast('Este dia não tem registo'); break; }
-      if (!(await podeEditar())) break;
-      const snap = novoRec(estado.data, dados.get(estado.data));
-      if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(estado.data)}.${Sync.ativo ? ' O registo partilhado é alterado para todos os utilizadores; os valores anteriores ficam no histórico de alterações.' : ''}`, ok: 'Apagar', perigo: true })) {
-        editar(estado.data, r => { PROPS_REC.forEach(p => { r[p] = {}; }); }, true);
+      const data = estado.data;
+      if (!dados.has(data)) { toast('Este dia não tem registo'); break; }
+      if (!(await podeEditar(data))) break;
+      if (await confirmar({ titulo: 'Apagar registo do dia', texto: `Serão apagados todos os valores de ${fmtLonga(data)}.${Sync.ativo ? ' O registo partilhado é alterado para todos os utilizadores; os valores anteriores ficam no histórico de alterações.' : ''}`, ok: 'Apagar', perigo: true })) {
         estado.manualAberto.clear();
-        render();
-        toastDesfazer('Registo do dia apagado', () => restaurarSnapshot(estado.data, snap));
+        editarComDesfazer(data, r => { PROPS_REC.forEach(p => { r[p] = {}; }); }, 'Registo do dia apagado');
       }
       break;
     }
@@ -733,13 +751,7 @@ document.addEventListener('change', e => {
       linha.hidden = false;
       linha.querySelector('input').focus();
     } else {
-      estado.manualAberto.delete(id);
-      linha.hidden = true;
-      linha.querySelectorAll('input').forEach(i => { i.value = ''; });
-      if (temManual(dados.get(estado.data), AREA_POR_ID[id])) {
-        editar(estado.data, r => { PROPS_AREA.forEach(p => { delete r[p][id]; }); });
-        atualizarResumo();
-      }
+      desligarManual(id);
     }
   } else if (el.matches('[data-exp="de"],[data-exp="ate"]')) {
     if (el.value) { estado.exp[el.dataset.exp] = el.value; render(); }
@@ -797,7 +809,7 @@ document.addEventListener('submit', e => {
     if (AREA_POR_ID[id]) { toast(`Já existe uma área com o código ${id}`); return; }
     if (AREAS.length >= MAX_AREAS_TOTAL) { toast(`Limite máximo de ${MAX_AREAS_TOTAL} áreas atingido`); return; }
     const novasAreas = [...AREAS.map(a => ({ ...a })), { id, nome, cor, ativa: true, ordem: AREAS.length }];
-    Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+    Sync.guardarEstrutura(ENF_LISTA, novasAreas);
     return;
   }
   if (form === 'add-enf') {
@@ -810,7 +822,7 @@ document.addEventListener('submit', e => {
     if (!nome || !id) { toast('Indique um nome válido'); return; }
     if (ENF_LISTA.some(x => x.id === id)) { toast(`Já existe uma enfermaria com o código ${id}`); return; }
     const lista = [...ENF_LISTA.map(x => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
-    Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+    Sync.guardarEstrutura(lista);
     return;
   }
   if (form === 'fecho-periodo') {
@@ -893,7 +905,7 @@ Object.assign(globalThis, {
   lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
   somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,
   semContagens, registoVazio, textoArFa, limparObs, limparNome, sanear, textoPdf,
-  estatisticasPeriodo, comparacaoPeriodo, mediasSemanaFds,
+  estatisticasPeriodo, comparacaoPeriodo, diasComparaveis, mediasSemanaFds,
   construirTabela, construirTabelas, gerarCSV, gerarHistoricoCSV, gerarXLSX, gerarPDF,
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
   estado, diaFechado, confirmar, toast, toastDesfazer, obsPendentes,
@@ -908,7 +920,7 @@ Object.defineProperty(globalThis, 'hoje', {
 
 /* ---------- Arranque ---------- */
 carregarEstruturaLocal();
-AREAS.forEach(a => { if (a.ativa !== false) estado.exp.areas.add(a.id); });
+AREAS.forEach(a => estado.exp.areas.add(a.id));
 ORDEM_ENF.forEach(id => estado.exp.enf.add(id));
 aplicarTema();
 atualizarBotaoInstalar();
