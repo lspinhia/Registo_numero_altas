@@ -227,6 +227,15 @@ export function payloadEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEs
   return { areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
 }
 
+// Impressão canónica das áreas e enfermarias (sem a data de fecho), para detetar alterações concorrentes.
+export function assinaturaEstrutura(enfermarias, areas) {
+  const p = payloadEstrutura(enfermarias || [], null, areas || []);
+  return JSON.stringify([
+    p.areas.map(a => [a.id, a.nome, a.cor, a.ativa, a.ordem]),
+    p.enfermarias.map(e => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem]),
+  ]);
+}
+
 export function temValorEnf(rec, id) {
   return !!rec && PROPS_ENF.some(p => Number.isInteger(rec[p]?.[id]) && rec[p][id] >= 0);
 }

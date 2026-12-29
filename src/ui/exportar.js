@@ -1,4 +1,4 @@
-import { INDICADORES, estiloCorArea, areasDoPeriodo, enfermariasDoPeriodo } from '../estrutura.js';
+import { INDICADORES, estiloCorArea, temValorArea, areasDoPeriodo, enfermariasDoPeriodo } from '../estrutura.js';
 import { deIso, iso, pad, somaDias, inicioSemana, periodoValido } from '../datas.js';
 import { esc, pl } from '../calculos.js';
 import { dados } from '../bd.js';
@@ -37,6 +37,7 @@ export function vistaExportar() {
   }
   const areasVis = areasDoPeriodo(datasValidas, dados);
   const areasSel = areasVis.filter(a => f.areas.has(a.id));
+  const areasFora = areasVis.filter(a => !f.areas.has(a.id) && datasValidas.some(d => temValorArea(dados.get(d), a)));
   if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
     Sync.garantirPeriodo(f.de, f.ate).then(mudou => { if (mudou && estado.tab === 'exportar') onRenderRemoto(); });
   }
@@ -61,6 +62,7 @@ export function vistaExportar() {
     <section class="cartao">
       <h2 class="tit">Áreas <span><button class="link" data-acao="areas-todas">Todas</button></span></h2>
       <div class="chips">${areasVis.map(a => `<button class="chip ${f.areas.has(a.id) ? 'ativo' : ''}" style="--cor:${a.cor}" data-toggle-area="${esc(a.id)}">${esc(a.nome)}${a.ativa === false ? ' (arq.)' : ''}</button>`).join('')}</div>
+      ${areasFora.length ? `<p class="info" data-areas-fora>⚠ Com valores no período, mas fora da exportação e dos seus totais: ${areasFora.map(a => esc(a.nome)).join(', ')}.</p>` : ''}
     </section>
     <section class="cartao">
       <h2 class="tit">Enfermarias <span><button class="link" data-acao="enf-todas">Todas</button><button class="link" data-acao="enf-nenhuma">Nenhuma</button></span></h2>

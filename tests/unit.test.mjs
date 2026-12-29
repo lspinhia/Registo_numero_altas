@@ -386,8 +386,24 @@ describe('funcionalidades v2.0 (estrutura dinâmica, PII, analytics e histórico
     assert.equal(ms.uteis.media, 8);
     assert.equal(ms.fds.media, 2);
     const comp = app.call('comparacaoPeriodo', { totalAlt: 18, nAlt: 3 }, { totalAlt: 15, nAlt: 3 });
-    assert.equal(comp.delta, 3);
+    assert.equal(comp.delta, 1); // médias por dia: 6 contra 5
     assert.equal(comp.pct, 20);
+  });
+
+  it('compara um período em curso com o mesmo número de dias do anterior (v2.1.1)', () => {
+    const r = app.eval(`(() => {
+      dados.clear();
+      for (let d = '2026-11-01'; d <= '2026-12-05'; d = somaDias(d, 1)) dados.set(d, { data: d, enf: Object.fromEntries(ORDEM_ENF.map(i => [i, 2])), ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+      const mes = (m, n) => Array.from({ length: n }, (_, i) => '2026-' + m + '-' + String(i + 1).padStart(2, '0'));
+      const c = h => diasComparaveis(mes('12', 31), mes('11', 30), h, dados);
+      const a = c('2026-12-05'), b = c('2026-12-06'), f = c('2027-01-02'), p = c('2026-12-01');
+      dados.get('2026-12-05').enf = { '3B': 1 };
+      const inc = c('2026-12-05');
+      const comp = comparacaoPeriodo(estatisticasPeriodo(a.atual.slice(0, 4), dados), estatisticasPeriodo(a.anterior, dados));
+      dados.clear();
+      return JSON.stringify([a.atual.length, a.anterior.length, a.parcial, b.atual.length, f.atual.length, f.anterior.length, f.parcial, p.atual.length, inc.atual.length, comp.delta, comp.pct]);
+    })()`);
+    assert.deepEqual(JSON.parse(r), [5, 5, true, 5, 31, 30, false, 1, 4, 0, 0]);
   });
 
   it('gera CSV de histórico com BOM UTF-8 e escape', async () => {

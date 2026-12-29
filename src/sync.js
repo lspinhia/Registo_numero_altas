@@ -1,6 +1,6 @@
 import { hojeIso, somaDias, iso, lerDataTexto, fmtCurta } from './datas.js';
 import {
-  AREAS, aplicarEstrutura, payloadEstrutura, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
+  AREAS, aplicarEstrutura, payloadEstrutura, assinaturaEstrutura, ENF_LISTA, estadoEstrutura, ORDEM_ENF,
 } from './estrutura.js';
 import {
   campoValido, valorValido, rotuloCampo, valorCampo, definirValorCampo, novoRec,
@@ -10,7 +10,7 @@ import {
   BD, dados, meta, pendentesLocais, chavePendente, marcarPendente, limparPendentes,
   obterMeta, guardarMeta, gravarLocal, relogio, verTs, tsNum, canal,
 } from './bd.js';
-import { estado, toast, confirmar } from './estado.js';
+import { estado, toast, confirmar, diaFechado } from './estado.js';
 import { Notificacoes } from './notificacoes.js';
 
 const SERVICO = 'mi';
@@ -69,6 +69,7 @@ export const Sync = {
   enviosEmCurso: 0,
   _envioAtual: null,
   _reenviar: false,
+  _geracao: 0, // muda em cada troca de sessão: invalida os envios da sessão anterior
 
   chaveSincTotal() { return `sincTotal:${this.email}`; },
   get email() { return (this.user?.email || '').toLowerCase(); },
@@ -77,6 +78,9 @@ export const Sync = {
   get admin() { return this.acesso === 'autorizado' && !!this.config?.admins?.includes(this.email); },
   get ativo() { return !!this.user && this.acesso === 'autorizado'; },
   get corte() { return somaDias(hojeIso(), -JANELA_DIAS); },
+
+  // Alterações por enviar da conta atual (as de outras contas esperam que estas voltem a iniciar sessão).
+  pendentesProprios() { return [...pendentesLocais.values()].filter(p => !p.por || p.por === this.email); },
 
   async iniciar() {
     if (!window.FIREBASE_CONFIG) return;
@@ -149,8 +153,8 @@ export const Sync = {
         const antesAreas = new Set(AREAS.map(a => a.id));
         const antes = new Set(ORDEM_ENF);
         aplicarEstrutura(snap.data(), true);
-        // Garante que novas áreas ativas e enfermarias ficam selecionadas por defeito na exportação.
-        AREAS.forEach(a => { if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id); });
+        // Garante que novas áreas e enfermarias ficam selecionadas por defeito na exportação.
+        AREAS.forEach(a => { if (!antesAreas.has(a.id)) estado.exp.areas.add(a.id); });
         ORDEM_ENF.forEach(id => { if (!antes.has(id)) estado.exp.enf.add(id); });
       } else if (!snap.metadata.fromCache) {
         aplicarEstrutura(null, false);
@@ -166,24 +170,42 @@ export const Sync = {
     if (this.cancelarEstrutura) { this.cancelarEstrutura(); this.cancelarEstrutura = null; }
   },
 
-  async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
+  // Lê e grava a estrutura numa transação: exige rede (não fica em fila) e nunca parte de uma cópia desatualizada.
+  async _transacaoEstrutura(construir, aviso) {
     if (!this.admin) { toast('Só os administradores podem alterar a estrutura do Serviço'); return false; }
-    const payload = payloadEstrutura(enfermarias, fechadosAte, areas);
+    if (!navigator.onLine) { toast('É necessária ligação à rede para alterar a estrutura ou o fecho de período. Nada foi alterado.', 6000); return false; }
+    const antesAreas = new Set(AREAS.map(a => a.id));
+    const antes = new Set(ORDEM_ENF);
+    let conflito = false, payload;
     try {
-      await this.fb.setDoc(this.refEstrutura(), payload);
-      const antesAreas = new Set(AREAS.map(a => a.id));
-      const antes = new Set(ORDEM_ENF);
-      aplicarEstrutura(payload, true);
-      AREAS.forEach(a => { if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id); });
-      ORDEM_ENF.forEach(id => { if (!antes.has(id)) estado.exp.enf.add(id); });
-      toast('Estrutura do Serviço guardada');
-      hooks.render();
-      return true;
+      await this.fb.runTransaction(this.db, async tx => {
+        const snap = await tx.get(this.refEstrutura());
+        const servidor = snap.exists() ? snap.data() : {};
+        payload = construir(servidor);
+        conflito = !payload;
+        if (conflito) { payload = servidor; return; }
+        tx.set(this.refEstrutura(), payload);
+      });
     } catch (e) { this.falha(e); return false; }
+    aplicarEstrutura(payload, true);
+    AREAS.forEach(a => { if (!antesAreas.has(a.id)) estado.exp.areas.add(a.id); });
+    ORDEM_ENF.forEach(id => { if (!antes.has(id)) estado.exp.enf.add(id); });
+    toast(conflito ? 'Outro administrador alterou entretanto a estrutura. Já vê a versão atual: confirme-a e repita a alteração.' : aviso, conflito ? 8000 : undefined);
+    hooks.render();
+    return !conflito;
   },
 
-  async definirFechoPeriodo(data) {
-    return this.guardarEstrutura(ENF_LISTA, data || null, AREAS);
+  // Áreas e enfermarias. A data de fecho é sempre a do servidor.
+  guardarEstrutura(enfermarias = ENF_LISTA, areas = AREAS) {
+    const base = assinaturaEstrutura(ENF_LISTA, AREAS);
+    return this._transacaoEstrutura(srv => assinaturaEstrutura(srv.enfermarias, srv.areas) === base
+      ? payloadEstrutura(enfermarias, srv.fechadosAte || null, areas) : null, 'Estrutura do Serviço guardada');
+  },
+
+  // Fecho de período. As áreas e as enfermarias são sempre as do servidor.
+  definirFechoPeriodo(data) {
+    return this._transacaoEstrutura(srv => payloadEstrutura(srv.enfermarias || [], data || null, srv.areas || []),
+      data ? `Período fechado até ${fmtCurta(data)}` : 'Período reaberto');
   },
 
   async tornarAdmin() {
@@ -254,7 +276,7 @@ export const Sync = {
         this.primeiraSincronizacao = false;
         this.reconciliarTudo();
       }
-      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || pendentesLocais.size > 0) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
+      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.pendentesProprios().length > 0) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
       if (this.estado === 'sincronizado') this.ultimaSinc = new Date();
       if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
       else if (this.estado !== 'erro') this.erro = '';
@@ -305,6 +327,11 @@ export const Sync = {
     this.pararDias();
     this.desligarConfig();
     this.desligarEstrutura();
+    // Um envio sem rede fica suspenso até a mesma conta regressar: não pode bloquear a sessão seguinte.
+    // Nada se perde: as alterações continuam em «pendentes» e são reenviadas por reconciliarTudo().
+    this._geracao++;
+    clearTimeout(this.temporizadorEnvio);
+    this.filaEnvio.clear(); this._envioAtual = null; this._reenviar = false; this.enviosEmCurso = 0;
     this.acesso = 'desconhecido'; this.config = null; this.estado = 'desligado'; this.erro = ''; this.avisoRecusa = '';
     this.remoto.clear(); this.buscados.clear(); this.tentativas.clear(); this.falhasDia.clear();
   },
@@ -438,7 +465,8 @@ export const Sync = {
       return this._envioAtual;
     }
     if (!this.filaEnvio.size) return Promise.resolve();
-    this._envioAtual = (async () => {
+    const geracao = this._geracao;
+    const envio = (async () => {
       const F = this.fb;
       do {
         this._reenviar = false;
@@ -448,6 +476,7 @@ export const Sync = {
           const entradas = Object.entries(todos);
           let diaOk = true;
           for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
+            if (this._geracao !== geracao) return;
             if (!this.ativo) { diaOk = false; break; }
             const parte = entradas.slice(i, i + MAX_CAMPOS_ENVIO);
             const campos = Object.fromEntries(parte);
@@ -462,16 +491,18 @@ export const Sync = {
               limparPendentes(parte.map(([c, info]) => ({ data, c, ts: info.ts })));
             } catch (e) {
               diaOk = false;
+              if (this._geracao !== geracao) return;
               this.recusado(data, parte, e);
               break;
             } finally {
-              this.enviosEmCurso--;
+              if (this._geracao === geracao) this.enviosEmCurso--;
             }
           }
+          if (this._geracao !== geracao) return;
           if (diaOk) {
             this.tentativas.delete(data);
             this.falhasDia.delete(data);
-            if (this.avisoRecusa && !this.tentativas.size && !this.falhasDia.size && !pendentesLocais.size) {
+            if (this.avisoRecusa && !this.tentativas.size && !this.falhasDia.size && !this.pendentesProprios().length) {
               this.avisoRecusa = ''; this.erro = '';
             }
           }
@@ -480,12 +511,13 @@ export const Sync = {
       if (this.ativo) {
         if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
         else if (!navigator.onLine) this.estado = 'sem-rede';
-        else if (pendentesLocais.size) this.estado = 'pendente';
+        else if (this.pendentesProprios().length) this.estado = 'pendente';
         else { this.estado = 'sincronizado'; this.ultimaSinc = new Date(); }
         this.atualizarUI();
       }
-    })().finally(() => { this._envioAtual = null; });
-    return this._envioAtual;
+    })().finally(() => { if (this._envioAtual === envio) this._envioAtual = null; });
+    this._envioAtual = envio;
+    return envio;
   },
 
   recusado(data, parte, e) {
@@ -493,9 +525,10 @@ export const Sync = {
     const n = (this.tentativas.get(data) || 0) + 1;
     this.tentativas.set(data, n);
     if (e.code !== 'permission-denied') { this.falha(e); return; }
-    if (n > 2) {
+    const fechado = diaFechado(data) && !this.admin;
+    if (fechado || n > 2) {
       this.falhasDia.add(data);
-      this.avisoRecusa = 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores ou reponha os valores do servidor em Definições.';
+      this.avisoRecusa = fechado ? `As alterações feitas neste dispositivo em ${fmtCurta(data)} não foram partilhadas, porque o período até ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Peça a um administrador que o reabra e toque em «Sincronizar agora», ou reponha os valores do servidor em Definições.` : 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores ou reponha os valores do servidor em Definições.';
       this.erro = this.avisoRecusa; this.estado = 'erro';
       toast(this.erro, 8000); this.atualizarUI(); return;
     }
@@ -524,7 +557,7 @@ export const Sync = {
 
   async reporServidor() {
     if (!this.ativo) return;
-    const dias = new Set([...this.falhasDia, ...[...pendentesLocais.values()].map(p => p.data)]);
+    const dias = new Set([...this.falhasDia, ...this.pendentesProprios().map(p => p.data)]);
     if (!dias.size) return;
     const F = this.fb;
     try {
@@ -538,7 +571,7 @@ export const Sync = {
         this.remoto.set(data, rc);
         const rec = novoRec(data, dados.get(data));
         const m = obterMeta(data);
-        for (const p of [...pendentesLocais.values()].filter(x => x.data === data)) {
+        for (const p of this.pendentesProprios().filter(x => x.data === data)) {
           if (rc[p.c]) {
             definirValorCampo(rec, p.c, rc[p.c].v);
             m.ts[p.c] = rc[p.c].ts; m.por[p.c] = rc[p.c].por;
@@ -629,6 +662,7 @@ export const Sync = {
       'auth/unauthorized-domain': 'Este endereço não está autorizado no projeto Firebase (Authentication → Definições → Domínios autorizados).',
       'auth/operation-not-allowed': 'O início de sessão com Google não está ativado no projeto Firebase.',
       'auth/too-many-requests': 'Demasiadas tentativas. Tente mais tarde.',
+      'unavailable': 'Sem ligação ao servidor. Tente de novo quando houver rede.',
       'permission-denied': 'Acesso recusado pelas regras de segurança do Firestore.',
     };
     this.erro = msgs[e && e.code] || `Erro de sincronização${e && e.code ? ` (${e.code})` : ''}.`;

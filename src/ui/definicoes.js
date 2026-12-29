@@ -107,11 +107,13 @@ function blocoSincronizacao() {
     corpo = `${quem}<div class="aviso">Esta conta não está autorizada a aceder ao registo partilhado. Peça ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
       <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
   } else {
-    const nPend = pendentesLocais.size;
+    const nPend = Sync.pendentesProprios().length;
+    const nOutros = pendentesLocais.size - nPend;
     const botoesDiag = (nPend || Sync.falhasDia.size)
       ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ''}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ''}</div>`
       : '';
-    const notaPend = nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '';
+    const notaPend = (nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '')
+      + (nOutros ? `<p class="info" data-pend-outros>⚠ Neste dispositivo há ${pl(nOutros, 'alteração', 'alterações')} de outra conta por enviar, ainda não ${nOutros === 1 ? 'partilhada' : 'partilhadas'}. ${nOutros === 1 ? 'Será enviada' : 'Serão enviadas'} quando essa conta voltar a iniciar sessão aqui.</p>` : '');
     corpo = `${quem}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
       <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
       ${notaPend}${erro}${botoesDiag}${sair}`;

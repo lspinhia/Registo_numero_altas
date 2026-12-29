@@ -27,6 +27,7 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
 - **Totais:** vistas Dia, Semana, Mês e Ano. A semana é a semana ISO 8601 (segunda-feira a domingo; semana 1 = a que contém a primeira quinta-feira do ano) que contém a data selecionada. Inclui comparações entre períodos, médias **Dias úteis vs. Fim-de-semana**, gráficos SVG de evolução e pesquisa de observações. Na exportação, os atalhos «Esta semana» (de segunda-feira até hoje) e «Semana anterior» (segunda-feira a domingo).
 - **Novidades v2.0.x / v2.1.0:** arquitetura modular em `src/` (empacotada para `app.js` com `npm run build:app`), estrutura de **áreas** e **enfermarias** configurável pelos administradores (`servicos/mi/config/estrutura`, permitindo criar, editar, mover enfermarias entre áreas, arquivar/reativar preservando histórico e remover áreas personalizadas sem dados), fecho opcional de período (`fechadosAte`), botão **«Área sem altas (0)»** com aviso **Desfazer (10 s)**, aviso suave ao editar dias com mais de 14 dias e em observações com possíveis números identificativos (8–9 dígitos), exportação CSV do histórico de alterações, atualização do SheetJS para `0.20.3` e endurecimento da CSP de produção.
+- **Novidades v2.1.1 (correções):** «Desfazer» fica ligado ao dia da ação e não anula edições posteriores; a estrutura e o fecho de período gravam-se por transação (exigem rede e não se sobrepõem a alterações de outro administrador); a troca de conta após uma saída sem rede já não bloqueia o envio; a comparação entre períodos usa a **média diária** e, num período em curso, igual número de dias; a exportação inclui por defeito as áreas arquivadas com valores; «Dia sem altas» não preenche áreas arquivadas; remover o total manual pede confirmação em datas antigas ou fechadas e pode desfazer-se; a recusa por período fechado indica a causa.
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
 - Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Aspeto**.
 - Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (conta e sincronização, notificações, instalação, aspeto, dados, privacidade e «Sobre», com o manual em `docs/Manual_Registo_Altas.pdf`).
@@ -82,13 +83,13 @@ npm ci
 npm run build:app         # empacota os módulos ES em src/ para app.js (esbuild)
 npm run test:unit         # testes unitários da lógica pura (sem navegador nem Java)
 npm run emuladores        # noutro terminal: emuladores de autenticação e Firestore (requer Java)
-npm run test:regras       # 108 casos das regras de segurança
+npm run test:regras       # 114 casos das regras de segurança
 npm run test:app          # testes de ponta a ponta (Playwright) em modo local e partilhado
 npm run versao            # atualiza o nome da cache do service worker (impressão digital dos ficheiros)
 npm run manual            # gera docs/Manual_Registo_Altas.pdf a partir de docs/manual/manual.html (capturas com os emuladores)
 ```
 
-O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada envio para o GitHub. A publicação limpa para GitHub Pages (apenas ficheiros de execução em `_site/`, excluindo `tests/`, `scripts/`, `src/`, `firestore.rules`, `package*.json`) é feita por `.github/workflows/deploy.yml`, e a geração do manual pode ser disparada manualmente por `.github/workflows/manual.yml`. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.
+O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada pull request e antes de cada publicação (`deploy.yml` só publica se passarem). A publicação limpa para GitHub Pages (apenas ficheiros de execução em `_site/`, excluindo `tests/`, `scripts/`, `src/`, `firestore.rules`, `package*.json`) é feita por `.github/workflows/deploy.yml`, e a geração do manual pode ser disparada manualmente por `.github/workflows/manual.yml`. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.
 
 ## Licença e componentes de terceiros
 

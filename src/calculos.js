@@ -170,11 +170,23 @@ export function estatisticasPeriodo(dias, dadosMap) {
   return { totalAlt, nAlt, totalRet, nRet, totalFda, nFda };
 }
 
+// Compara médias por dia com registo, para não confrontar períodos com número de dias diferente.
 export function comparacaoPeriodo(atual, anterior) {
   if (!anterior || !anterior.nAlt) return null;
-  const delta = atual.totalAlt - anterior.totalAlt;
-  const pct = anterior.totalAlt > 0 ? Math.round((delta / anterior.totalAlt) * 100) : null;
-  return { delta, pct, anteriorTotal: anterior.totalAlt, anteriorDias: anterior.nAlt };
+  if (!atual.nAlt) return null;
+  const media = atual.totalAlt / atual.nAlt;
+  const mediaAnterior = anterior.totalAlt / anterior.nAlt;
+  const delta = media - mediaAnterior;
+  const pct = mediaAnterior > 0 ? Math.round((delta / mediaAnterior) * 100) : null;
+  return { media, mediaAnterior, delta, pct };
+}
+
+// Dias a comparar com o período anterior. Num período em curso, só contam os dias já decorridos
+// (o de hoje apenas se o registo estiver completo) e o mesmo número de dias do período anterior.
+export function diasComparaveis(dias, diasAnterior, hoje, dadosMap) {
+  if (!dias.length || dias[dias.length - 1] < hoje) return { atual: dias, anterior: diasAnterior, parcial: false };
+  const atual = dias.filter(d => d < hoje || (d === hoje && estadoRegisto(dadosMap.get(d)).completo));
+  return { atual, anterior: diasAnterior.slice(0, atual.length), parcial: atual.length < dias.length };
 }
 
 export function mediasSemanaFds(dias, dadosMap) {

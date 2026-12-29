@@ -132,8 +132,57 @@ async function descarregar(X, seletor, nome) {
   await responder(L, true);
   verifica('«Dia sem altas» põe a 0 as altas, retidas e fora de área', (await valor(L, 'enf:3B')) === 0 && (await valor(L, 'ret:3B')) === 0 && (await valor(L, 'fda:2F')) === 0 && (await valor(L, 'man:B')) === null);
   verifica('«Dia sem altas» mantém as observações', (await valor(L, 'obs:C')) === 'Duas altas  tardias');
+  // Desfazer depois de mudar de dia (v2.1.1): repõe o dia da ação e não toca no dia mostrado
+  await L.p.evaluate(() => { const h = estado.data; editar(somaDias(h, -1), r => { r.enf['3B'] = 7; r.enf['3C'] = 8; }, true); editar(h, r => { r.enf['3B'] = 3; r.enf['3C'] = 2; }, true); render(); });
+  await L.p.click('[data-acao="limpar-dia"]'); await responder(L, true);
+  await L.p.click('.data-nav [data-acao="dia-ant"]');
+  await L.p.evaluate(() => { const h = somaDias(estado.data, 1); editar(h, r => { r.enf['3C'] = 6; }, true); });
+  await L.p.click('[data-toast-acao="desfazer"]'); await espera(200);
+  const desf = await L.p.evaluate(() => { const o = estado.data, h = somaDias(o, 1); return [dados.get(o).enf['3B'], dados.get(o).enf['3C'], dados.get(h).enf['3B'], dados.get(h).enf['3C']].join(','); });
+  verifica('«Desfazer» após mudar de dia repõe o dia certo e respeita edições posteriores', desf === '7,8,3,6', desf);
+  verifica('«Desfazer» indica o dia reposto', /desfeita.*mantém-se/.test(await L.p.textContent('#toast')), await L.p.textContent('#toast'));
+  await L.p.click('[data-acao="hoje"]');
+  // Total manual: desligar pede confirmação em datas antigas e pode desfazer-se (v2.1.1)
+  await L.p.evaluate(() => { const d = somaDias(hojeIso(), -60); editar(d, r => { r.man.A = 9; r.enf['3B'] = 1; }, true); estado.data = d; render(); });
+  await L.p.click('label:has([data-manual-toggle="A"])');
+  verifica('desligar total manual em data antiga pede confirmação', /Data antiga/.test(await dialogo(L) || ''));
+  await responder(L, false);
+  verifica('recusar mantém o total manual', (await valor(L, 'man:A')) === 9 && await L.p.isChecked('[data-manual-toggle="A"]'));
+  await L.p.click('label:has([data-manual-toggle="A"])'); await responder(L, true);
+  verifica('confirmar remove o total manual', (await valor(L, 'man:A')) === null);
+  await L.p.click('[data-toast-acao="desfazer"]'); await espera(200);
+  verifica('«Desfazer» repõe o total manual', (await valor(L, 'man:A')) === 9 && await L.p.isChecked('[data-manual-toggle="A"]'));
+  await L.p.evaluate(() => editar(estado.data, r => { r.man = {}; r.enf = {}; }, true));
+  // Dia sem altas com área e enfermaria arquivadas (v2.1.1)
+  const arq = await L.p.evaluate(() => {
+    const d = somaDias(hojeIso(), -2), d2 = somaDias(hojeIso(), -1);
+    editar(d, r => { r.enf = { '3C': 5 }; }, true); editar(d2, r => { r.enf = {}; }, true);
+    aplicarEstrutura({ areas: AREAS.map(a => ({ ...a, ativa: a.id !== 'D' })), enfermarias: ENF_LISTA.map(e => ({ ...e, ativa: e.id !== '3C' })) });
+    estado.data = d; render(); return [d, d2];
+  });
+  await L.p.click('[data-acao="sem-altas"]'); await responder(L, true);
+  verifica('«Dia sem altas» não preenche áreas arquivadas e dá total 0', (await valor(L, 'enf:2B', arq[0])) === null && (await valor(L, 'enf:3C', arq[0])) === 0 && (await L.p.textContent('#resumoTotal')) === '0' && !(await L.p.isVisible('[data-desenrolar="D"]')));
+  await L.p.evaluate(ds => { aplicarEstrutura(null); ds.forEach(d => editar(d, r => { r.enf = {}; r.ret = {}; r.fda = {}; }, true)); }, arq);
+  await L.p.click('[data-acao="hoje"]');
+  await L.p.evaluate(() => editar(estado.data, r => { ORDEM_ENF.forEach(i => { r.enf[i] = 0; }); r.obs.C = 'Duas altas  tardias'; }, true));
+  // Exportação com área personalizada arquivada, após recarregar (v2.1.1)
+  {
+    const X = await pagina('exportacao-arquivada');
+    await X.p.evaluate(() => {
+      aplicarEstrutura({ areas: [...AREAS.map(a => ({ ...a })), { id: 'E', nome: 'Contingência', cor: '#047857', ativa: false, ordem: 9 }], enfermarias: [...ENF_LISTA.map(e => ({ ...e })), { id: 'CONT1', nome: 'Cont 1', area: 'E', ativa: true, ordem: 99 }] }, true);
+      editar(hojeIso(), r => { ORDEM_ENF.forEach(i => { r.enf[i] = 1; }); r.enf.CONT1 = 20; });
+    });
+    await espera(500); await X.p.reload(); await X.p.waitForSelector('.area');
+    const t = await X.p.evaluate(() => { const x = construirTabela(estado.exp); return [x.rotTotal, x.somas.at(-1)]; });
+    verifica('exportação inclui por defeito áreas arquivadas com valores', t[0] === 'Total do Serviço' && t[1] === 32, t.join(' '));
+    await X.p.click('[data-tab="exportar"]');
+    verifica('sem aviso quando nenhuma área fica de fora', (await X.p.locator('[data-areas-fora]').count()) === 0);
+    await X.p.click('[data-toggle-area="E"]');
+    verifica('aviso quando uma área com valores fica de fora', /Contingência/.test(await X.p.textContent('[data-areas-fora]')));
+    await X.ctx.close();
+  }
   // Data futura (B12)
-  await L.p.click('[data-acao="dia-seg"]');
+  await L.p.click('.data-nav [data-acao="dia-seg"]');
   await L.p.fill('input[data-campo="enf:3B"]', '4');
   verifica('data futura pede confirmação', /Data futura/.test(await dialogo(L) || ''));
   await responder(L, false);
@@ -405,6 +454,52 @@ if (!emuladores) {
   await responder(A, true);
   await espera(1500);
   verifica('admin arquiva área E preservando histórico', (await A.p.textContent('[data-area-toggle="E"]'))?.trim() === 'Reativar');
+  // Estrutura e fecho (v2.1.1): sem rede nada fica em fila; alterações concorrentes não se sobrepõem
+  await A.ctx.setOffline(true); await espera(300);
+  const semRede = await A.p.evaluate(async () => [await Sync.definirFechoPeriodo('2026-01-31'), document.getElementById('toast').textContent, estadoEstrutura.fechadosAte]);
+  verifica('fecho sem rede é recusado com aviso', semRede[0] === false && /ligação à rede/.test(semRede[1]) && semRede[2] === null, semRede[1]);
+  await A.ctx.setOffline(false); await espera(1500);
+  await A.p.evaluate(() => Sync.alterarLista('admins', 'admin2@exemplo.pt', true)); await espera(1000);
+  const F = await pagina('admin2', { cfg }); await entrar(F, 'admin2@exemplo.pt');
+  const conc = await Promise.all([
+    F.p.evaluate(() => Sync.guardarEstrutura([...ENF_LISTA.map(e => ({ ...e })), { id: 'CONT2', nome: 'Cont 2', area: 'A', ativa: true, opcional: true, ordem: 99 }])),
+    A.p.evaluate(() => Sync.definirFechoPeriodo('2026-01-31')),
+  ]);
+  await espera(2500);
+  const fim = X => X.p.evaluate(() => [!!ENF.CONT2, !!AREA_POR_ID.E, estadoEstrutura.fechadosAte].join());
+  verifica('fecho e nova enfermaria em simultâneo: ambos se mantêm', conc.every(Boolean) && (await fim(A)) === 'true,true,2026-01-31' && (await fim(F)) === 'true,true,2026-01-31', `${conc} | ${await fim(A)}`);
+  const confl = await F.p.evaluate(async () => {
+    // Cópia local desatualizada: simula uma alteração de outro administrador ainda não recebida.
+    aplicarEstrutura({ areas: AREAS.map(a => ({ ...a })), enfermarias: ENF_LISTA.filter(e => e.id !== 'CONT2').map(e => ({ ...e })) });
+    const r = await Sync.guardarEstrutura(ENF_LISTA.map(e => (e.id === '3B' ? { ...e, nome: 'Outro' } : { ...e })));
+    return [r, !!ENF.CONT2, ENF['3B'].nome, document.getElementById('toast').textContent];
+  });
+  verifica('estrutura desatualizada não se sobrepõe à do servidor', confl[0] === false && confl[1] && confl[2] === 'Med. 3-B' && /Outro administrador/.test(confl[3]), confl.join(' | '));
+  // Edição sem rede num dia entretanto fechado (v2.1.1)
+  await B.ctx.setOffline(true); await espera(300);
+  const diaF = await B.p.evaluate(() => { const d = somaDias(hojeIso(), -3); editar(d, r => { r.enf['3C'] = 5; }); return d; });
+  await A.p.evaluate(d => Sync.definirFechoPeriodo(d), diaF);
+  await B.ctx.setOffline(false);
+  await B.p.waitForFunction(() => Sync.avisoRecusa, null, { timeout: 45000 }).catch(() => {});
+  const recusa = await B.p.evaluate(() => Sync.avisoRecusa);
+  verifica('recusa em período fechado indica a causa certa', /fechado/.test(recusa) && !/hora do dispositivo/.test(recusa), recusa);
+  await A.p.evaluate(() => Sync.definirFechoPeriodo(null)); await espera(1000);
+  await B.p.evaluate(() => Sync.sincronizarAgora()); await espera(2500);
+  verifica('reaberto o período, a alteração é enviada', (await valor(A, 'enf:3C', diaF)) === 5 && (await B.p.evaluate(() => Sync.avisoRecusa + pendentesLocais.size)) === '0');
+  // Troca de conta após sair sem rede (v2.1.1)
+  await F.ctx.setOffline(true); await espera(300);
+  await F.p.evaluate(() => { editar(hojeIso(), r => { r.enf['1A'] = 4; }); }); await espera(1200);
+  await F.p.evaluate(() => Sync.sair(false)); await F.ctx.setOffline(false); await espera(500);
+  await entrar(F, 'colega@exemplo.pt');
+  await F.p.evaluate(() => { editar(hojeIso(), r => { r.enf['1B'] = 6; }); }); await espera(4000);
+  const troca = await F.p.evaluate(() => [Sync.estado, pendentesLocais.size, Sync.pendentesProprios().length].join());
+  verifica('troca de conta: a nova conta envia e fica sincronizada', (await valor(A, 'enf:1B')) === 6 && troca === 'sincronizado,1,0', troca);
+  await F.p.click('[data-tab="definicoes"]');
+  verifica('troca de conta: aviso das alterações da outra conta', (await F.p.locator('[data-pend-outros]').count()) === 1);
+  await F.p.evaluate(() => Sync.sair(false)); await entrar(F, 'admin2@exemplo.pt'); await espera(3000);
+  verifica('a primeira conta, ao regressar, envia o que tinha pendente', (await valor(A, 'enf:1A')) === 4 && (await F.p.evaluate(() => pendentesLocais.size)) === 0);
+  await F.ctx.close();
+  await A.p.click('[data-tab="definicoes"]');
   // Revogação
   await A.p.click('[data-remover="emails"][data-email="colega@exemplo.pt"]'); await responder(A, true); await espera(3000);
   verifica('acesso retirado ao colega', (await acesso(B)) === 'sem-acesso');

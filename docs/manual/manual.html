@@ -188,7 +188,7 @@
       <ul>
         <li><b>Expandir / Recolher todas as áreas.</b></li>
         <li><b>Área sem altas (0)</b>: põe a 0 os indicadores dessa área; tal como <b>Dia sem altas</b> e <b>Apagar registo do dia</b>, permite <b>Desfazer</b> durante 10 s.</li>
-        <li><b>Dia sem altas</b>: põe a 0 os três indicadores em todas as enfermarias (confirma se já houver valores). As observações mantêm-se.</li>
+        <li><b>Dia sem altas</b>: põe a 0 os três indicadores em todas as enfermarias (confirma se já houver valores). As observações mantêm-se. <b>Desfazer</b> repõe sempre o dia da ação, mesmo que já esteja a ver outro.</li>
         <li><b>Histórico de alterações do dia</b>: quem alterou o quê e quando, com exportação CSV (secção 8).</li>
         <li><b>Apagar registo do dia</b>: apaga todos os valores e observações desse dia, para todos os utilizadores.</li>
       </ul>
@@ -221,7 +221,7 @@
       <h3>Semana <span class="novo">NOVO</span></h3>
       <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
       <h3>Mês e Ano</h3>
-      <p>Totais e comparações com o período anterior; médias <b>Dias úteis vs. Fim-de-semana</b>; gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
+      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias <b>Dias úteis vs. Fim-de-semana</b>; gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
       <h3>Observações do período</h3>
       <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> no fim da página. Toque numa observação para abrir o dia.</p>
       <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
@@ -292,7 +292,7 @@
         <li><b>Administradores</b>: podem, além disso, gerir as listas e os nomes e importar cópias de segurança.</li>
         <li><b>Nome</b> <span class="novo">NOVO</span>: altera o nome de um utilizador (o nome surge no cabeçalho desse utilizador, nas notificações e no histórico). Um nome vazio passa a mostrar o e-mail. Cada utilizador pode também alterar o próprio nome.</li>
         <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar de ambas as listas). Tem de existir sempre pelo menos um administrador.</li>
-        <li><b>Áreas, enfermarias e fecho</b>: criar, editar, arquivar ou remover áreas sem dados, gerir/mover enfermarias e fechar dias até uma data para não administradores.</li>
+        <li><b>Áreas, enfermarias e fecho</b>: criar, editar, arquivar ou remover áreas sem dados, gerir/mover enfermarias e fechar dias até uma data para não administradores. Estas alterações exigem ligação à rede.</li>
       </ul>
       <div class="nota"><p><b>Importar cópias.</b> No registo partilhado, só administradores podem importar uma cópia de segurança. A importação compara campo a campo e só aplica valores mais recentes do que os atuais; nunca apaga valores que não constem da cópia.</p></div>
     </div>

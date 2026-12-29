@@ -1,9 +1,8 @@
 name: Testes
 
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_call: {} # chamado por deploy.yml: só se publica se estes testes passarem
 
 permissions:
   contents: read
@@ -25,6 +24,8 @@ jobs:
       - run: npm ci
       - name: Bundle app.js coincide com src/
         run: npm run build:app && git diff --exit-code app.js
+      - name: Cache do service worker atualizada (npm run versao)
+        run: npm run versao && git diff --exit-code sw.js
       - run: npm run verificar
       - run: npm run test:unit
       - name: Regras geradas coincidem com o gerador

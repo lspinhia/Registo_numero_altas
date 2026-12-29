@@ -10,10 +10,10 @@ import {
   esc, fmtNum, fmtMedia, pl, valorEnf, totalArea, manualArea,
   somaArea, totalServico, divergeArea, divergeReal, origemArea, obsArea,
   enfRegistadas, estadoRegisto, semContagens, estatisticasPeriodo,
-  comparacaoPeriodo, mediasSemanaFds,
+  comparacaoPeriodo, diasComparaveis, mediasSemanaFds,
 } from '../calculos.js';
 import { dados } from '../bd.js';
-import { estado } from '../estado.js';
+import { estado, getHoje } from '../estado.js';
 import { SVG, blocoData, blocoCalendario } from './registo.js';
 
 export function grelhaInd(itens, max) {
@@ -73,10 +73,11 @@ export function graficoSvg(pontos, titulo = 'Evolução das altas') {
 
 function blocoComparacao(comp, rotulo) {
   if (!comp) return '';
-  const sinal = comp.delta > 0 ? '+' : '';
-  const cls = comp.delta > 0 ? 'comp-pos' : comp.delta < 0 ? 'comp-neg' : 'comp-igual';
-  const pctTxt = comp.pct !== null ? ` (${sinal}${comp.pct}%)` : '';
-  return `<div class="comparacao ${cls}">${sinal}${comp.delta} altas${pctTxt} face ${rotulo} (${comp.anteriorTotal})</div>`;
+  const delta = Math.round(comp.delta * 10) / 10;
+  const sinal = delta > 0 ? '+' : '';
+  const pctTxt = comp.pct !== null ? ` (${comp.pct > 0 ? '+' : ''}${comp.pct}%)` : '';
+  const dif = delta === 0 ? 'Média diária sem variação' : `${sinal}${fmtMedia(delta)} altas/dia${pctTxt}`;
+  return `<div class="comparacao">${dif} face ${rotulo} (${fmtMedia(comp.mediaAnterior)}/dia)</div>`;
 }
 
 function blocoUteisFds(dias) {
@@ -198,12 +199,13 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
   const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
   const maxE = Math.max(1, ...Object.values(somaE.alt).map(o => o.s));
   const maxA = Math.max(1, ...Object.values(somaA.alt).map(o => o.s));
-  const comp = diasAnterior ? comparacaoPeriodo(estatisticasPeriodo(dias, dados), estatisticasPeriodo(diasAnterior, dados)) : null;
+  const cmp = diasAnterior ? diasComparaveis(dias, diasAnterior, getHoje(), dados) : null;
+  const comp = cmp ? comparacaoPeriodo(estatisticasPeriodo(cmp.atual, dados), estatisticasPeriodo(cmp.anterior, dados)) : null;
   return `${cab}
     <section class="cartao heroi"><div class="rot">Total de altas do Serviço ${txt.noPeriodo}</div><div class="n">${somaT.alt.s}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de área <b>${somaT.fda.s}</b></span></div>
       <div class="sub">média de ${media(somaT.alt)} altas por dia com registo</div>
-      ${blocoComparacao(comp, txt.rotAnterior || '')}
+      ${blocoComparacao(comp, cmp?.parcial ? txt.rotAnteriorParcial : txt.rotAnterior)}
       <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${somaA.alt[a.id].s}</span>`).join('')}</div></section>
     ${blocoUteisFds(dias)}
     <h2 class="tit-seccao">Evolução diária</h2>
@@ -232,7 +234,7 @@ function vistaTotaisMes() {
       <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
       <h2>${nomeMes(ano, mes)}<small>${sub}</small></h2>
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button></div>`,
-  { rotDia: s => s.slice(8), rotGraf: s => s.slice(8), noPeriodo: 'no mês', nestePeriodo: 'neste mês', doPeriodo: 'do mês', rotAnterior: 'ao mês anterior' }, diasAnt);
+  { rotDia: s => s.slice(8), rotGraf: s => s.slice(8), noPeriodo: 'no mês', nestePeriodo: 'neste mês', doPeriodo: 'do mês', rotAnterior: 'ao mês anterior', rotAnteriorParcial: 'a igual período do mês anterior' }, diasAnt);
 }
 
 function vistaTotaisSemana() {
@@ -243,7 +245,7 @@ function vistaTotaisSemana() {
       <button class="icone" data-acao="sem-ant" aria-label="Semana anterior">${SVG.esq}</button>
       <h2>${sem.titulo}<small>${sem.intervalo} · ${sub}</small></h2>
       <button class="icone" data-acao="sem-seg" aria-label="Semana seguinte">${SVG.dir}</button></div>`,
-  { rotDia: s => `${s.slice(8)}/${s.slice(5, 7)}`, rotGraf: s => diaAbrev(s), noPeriodo: 'na semana', nestePeriodo: 'nesta semana', doPeriodo: 'da semana', rotAnterior: 'à semana anterior' }, diasAnt);
+  { rotDia: s => `${s.slice(8)}/${s.slice(5, 7)}`, rotGraf: s => diaAbrev(s), noPeriodo: 'na semana', nestePeriodo: 'nesta semana', doPeriodo: 'da semana', rotAnterior: 'à semana anterior', rotAnteriorParcial: 'a igual período da semana anterior' }, diasAnt);
 }
 
 function vistaTotaisAno() {

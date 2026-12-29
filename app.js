@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.1.0";
+  var VERSAO = "2.1.1";
   var DATA_VERSAO = "2026-12-29";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -195,6 +195,13 @@
     const listaEnf = normalizarEnfermarias(enfermarias, mapaAreas);
     const enfIds = listaEnf.filter((e) => !ENF_BASE_IDS.has(e.id)).map((e) => e.id);
     return { areas: listaAreas, areaIds, enfermarias: listaEnf, enfIds, fechadosAte: fechadosAte || null };
+  }
+  function assinaturaEstrutura(enfermarias, areas) {
+    const p = payloadEstrutura(enfermarias || [], null, areas || []);
+    return JSON.stringify([
+      p.areas.map((a) => [a.id, a.nome, a.cor, a.ativa, a.ordem]),
+      p.enfermarias.map((e) => [e.id, e.nome, e.area, e.ativa, e.opcional, e.ordem])
+    ]);
   }
   function temValorEnf(rec, id) {
     return !!rec && PROPS_ENF.some((p) => Number.isInteger(rec[p]?.[id]) && rec[p][id] >= 0);
@@ -495,9 +502,17 @@
   }
   function comparacaoPeriodo(atual, anterior) {
     if (!anterior || !anterior.nAlt) return null;
-    const delta = atual.totalAlt - anterior.totalAlt;
-    const pct = anterior.totalAlt > 0 ? Math.round(delta / anterior.totalAlt * 100) : null;
-    return { delta, pct, anteriorTotal: anterior.totalAlt, anteriorDias: anterior.nAlt };
+    if (!atual.nAlt) return null;
+    const media = atual.totalAlt / atual.nAlt;
+    const mediaAnterior = anterior.totalAlt / anterior.nAlt;
+    const delta = media - mediaAnterior;
+    const pct = mediaAnterior > 0 ? Math.round(delta / mediaAnterior * 100) : null;
+    return { media, mediaAnterior, delta, pct };
+  }
+  function diasComparaveis(dias, diasAnterior, hoje, dadosMap) {
+    if (!dias.length || dias[dias.length - 1] < hoje) return { atual: dias, anterior: diasAnterior, parcial: false };
+    const atual = dias.filter((d) => d < hoje || d === hoje && estadoRegisto(dadosMap.get(d)).completo);
+    return { atual, anterior: diasAnterior.slice(0, atual.length), parcial: atual.length < dias.length };
   }
   function mediasSemanaFds(dias, dadosMap) {
     let uSoma = 0, uDias = 0, fSoma = 0, fDias = 0;
@@ -940,6 +955,8 @@
     enviosEmCurso: 0,
     _envioAtual: null,
     _reenviar: false,
+    _geracao: 0,
+    // muda em cada troca de sessão: invalida os envios da sessão anterior
     chaveSincTotal() {
       return `sincTotal:${this.email}`;
     },
@@ -961,6 +978,10 @@
     },
     get corte() {
       return somaDias(hojeIso(), -JANELA_DIAS);
+    },
+    // Alterações por enviar da conta atual (as de outras contas esperam que estas voltem a iniciar sessão).
+    pendentesProprios() {
+      return [...pendentesLocais.values()].filter((p) => !p.por || p.por === this.email);
     },
     async iniciar() {
       if (!window.FIREBASE_CONFIG) return;
@@ -1057,7 +1078,7 @@
           const antes = new Set(ORDEM_ENF);
           aplicarEstrutura(snap.data(), true);
           AREAS.forEach((a) => {
-            if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id);
+            if (!antesAreas.has(a.id)) estado.exp.areas.add(a.id);
           });
           ORDEM_ENF.forEach((id) => {
             if (!antes.has(id)) estado.exp.enf.add(id);
@@ -1080,33 +1101,57 @@
         this.cancelarEstrutura = null;
       }
     },
-    async guardarEstrutura(enfermarias = ENF_LISTA, fechadosAte = estadoEstrutura.fechadosAte, areas = AREAS) {
+    // Lê e grava a estrutura numa transação: exige rede (não fica em fila) e nunca parte de uma cópia desatualizada.
+    async _transacaoEstrutura(construir, aviso) {
       if (!this.admin) {
         toast("S\xF3 os administradores podem alterar a estrutura do Servi\xE7o");
         return false;
       }
-      const payload = payloadEstrutura(enfermarias, fechadosAte, areas);
+      if (!navigator.onLine) {
+        toast("\xC9 necess\xE1ria liga\xE7\xE3o \xE0 rede para alterar a estrutura ou o fecho de per\xEDodo. Nada foi alterado.", 6e3);
+        return false;
+      }
+      const antesAreas = new Set(AREAS.map((a) => a.id));
+      const antes = new Set(ORDEM_ENF);
+      let conflito = false, payload;
       try {
-        await this.fb.setDoc(this.refEstrutura(), payload);
-        const antesAreas = new Set(AREAS.map((a) => a.id));
-        const antes = new Set(ORDEM_ENF);
-        aplicarEstrutura(payload, true);
-        AREAS.forEach((a) => {
-          if (!antesAreas.has(a.id) && a.ativa !== false) estado.exp.areas.add(a.id);
+        await this.fb.runTransaction(this.db, async (tx) => {
+          const snap = await tx.get(this.refEstrutura());
+          const servidor = snap.exists() ? snap.data() : {};
+          payload = construir(servidor);
+          conflito = !payload;
+          if (conflito) {
+            payload = servidor;
+            return;
+          }
+          tx.set(this.refEstrutura(), payload);
         });
-        ORDEM_ENF.forEach((id) => {
-          if (!antes.has(id)) estado.exp.enf.add(id);
-        });
-        toast("Estrutura do Servi\xE7o guardada");
-        hooks2.render();
-        return true;
       } catch (e) {
         this.falha(e);
         return false;
       }
+      aplicarEstrutura(payload, true);
+      AREAS.forEach((a) => {
+        if (!antesAreas.has(a.id)) estado.exp.areas.add(a.id);
+      });
+      ORDEM_ENF.forEach((id) => {
+        if (!antes.has(id)) estado.exp.enf.add(id);
+      });
+      toast(conflito ? "Outro administrador alterou entretanto a estrutura. J\xE1 v\xEA a vers\xE3o atual: confirme-a e repita a altera\xE7\xE3o." : aviso, conflito ? 8e3 : void 0);
+      hooks2.render();
+      return !conflito;
     },
-    async definirFechoPeriodo(data) {
-      return this.guardarEstrutura(ENF_LISTA, data || null, AREAS);
+    // Áreas e enfermarias. A data de fecho é sempre a do servidor.
+    guardarEstrutura(enfermarias = ENF_LISTA, areas = AREAS) {
+      const base = assinaturaEstrutura(ENF_LISTA, AREAS);
+      return this._transacaoEstrutura((srv) => assinaturaEstrutura(srv.enfermarias, srv.areas) === base ? payloadEstrutura(enfermarias, srv.fechadosAte || null, areas) : null, "Estrutura do Servi\xE7o guardada");
+    },
+    // Fecho de período. As áreas e as enfermarias são sempre as do servidor.
+    definirFechoPeriodo(data) {
+      return this._transacaoEstrutura(
+        (srv) => payloadEstrutura(srv.enfermarias || [], data || null, srv.areas || []),
+        data ? `Per\xEDodo fechado at\xE9 ${fmtCurta(data)}` : "Per\xEDodo reaberto"
+      );
     },
     async tornarAdmin() {
       try {
@@ -1192,7 +1237,7 @@
           this.primeiraSincronizacao = false;
           this.reconciliarTudo();
         }
-        this.estado = !navigator.onLine ? "sem-rede" : snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || pendentesLocais.size > 0 ? "pendente" : snap.metadata.fromCache ? "sem-rede" : "sincronizado";
+        this.estado = !navigator.onLine ? "sem-rede" : snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.pendentesProprios().length > 0 ? "pendente" : snap.metadata.fromCache ? "sem-rede" : "sincronizado";
         if (this.estado === "sincronizado") this.ultimaSinc = /* @__PURE__ */ new Date();
         if (this.avisoRecusa) {
           this.estado = "erro";
@@ -1259,6 +1304,12 @@
       this.pararDias();
       this.desligarConfig();
       this.desligarEstrutura();
+      this._geracao++;
+      clearTimeout(this.temporizadorEnvio);
+      this.filaEnvio.clear();
+      this._envioAtual = null;
+      this._reenviar = false;
+      this.enviosEmCurso = 0;
       this.acesso = "desconhecido";
       this.config = null;
       this.estado = "desligado";
@@ -1410,7 +1461,8 @@
         return this._envioAtual;
       }
       if (!this.filaEnvio.size) return Promise.resolve();
-      this._envioAtual = (async () => {
+      const geracao = this._geracao;
+      const envio = (async () => {
         const F = this.fb;
         do {
           this._reenviar = false;
@@ -1420,6 +1472,7 @@
             const entradas = Object.entries(todos);
             let diaOk = true;
             for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
+              if (this._geracao !== geracao) return;
               if (!this.ativo) {
                 diaOk = false;
                 break;
@@ -1437,16 +1490,18 @@
                 limparPendentes(parte.map(([c, info]) => ({ data, c, ts: info.ts })));
               } catch (e) {
                 diaOk = false;
+                if (this._geracao !== geracao) return;
                 this.recusado(data, parte, e);
                 break;
               } finally {
-                this.enviosEmCurso--;
+                if (this._geracao === geracao) this.enviosEmCurso--;
               }
             }
+            if (this._geracao !== geracao) return;
             if (diaOk) {
               this.tentativas.delete(data);
               this.falhasDia.delete(data);
-              if (this.avisoRecusa && !this.tentativas.size && !this.falhasDia.size && !pendentesLocais.size) {
+              if (this.avisoRecusa && !this.tentativas.size && !this.falhasDia.size && !this.pendentesProprios().length) {
                 this.avisoRecusa = "";
                 this.erro = "";
               }
@@ -1458,7 +1513,7 @@
             this.estado = "erro";
             this.erro = this.avisoRecusa;
           } else if (!navigator.onLine) this.estado = "sem-rede";
-          else if (pendentesLocais.size) this.estado = "pendente";
+          else if (this.pendentesProprios().length) this.estado = "pendente";
           else {
             this.estado = "sincronizado";
             this.ultimaSinc = /* @__PURE__ */ new Date();
@@ -1466,9 +1521,10 @@
           this.atualizarUI();
         }
       })().finally(() => {
-        this._envioAtual = null;
+        if (this._envioAtual === envio) this._envioAtual = null;
       });
-      return this._envioAtual;
+      this._envioAtual = envio;
+      return envio;
     },
     recusado(data, parte, e) {
       console.warn("Escrita recusada", data, e);
@@ -1478,9 +1534,10 @@
         this.falha(e);
         return;
       }
-      if (n > 2) {
+      const fechado = diaFechado(data) && !this.admin;
+      if (fechado || n > 2) {
         this.falhasDia.add(data);
-        this.avisoRecusa = "Algumas altera\xE7\xF5es deste dispositivo foram recusadas pelo servidor e n\xE3o est\xE3o partilhadas. Confirme que a data e a hora do dispositivo est\xE3o certas (acerto autom\xE1tico) e volte a editar os valores ou reponha os valores do servidor em Defini\xE7\xF5es.";
+        this.avisoRecusa = fechado ? `As altera\xE7\xF5es feitas neste dispositivo em ${fmtCurta(data)} n\xE3o foram partilhadas, porque o per\xEDodo at\xE9 ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Pe\xE7a a um administrador que o reabra e toque em \xABSincronizar agora\xBB, ou reponha os valores do servidor em Defini\xE7\xF5es.` : "Algumas altera\xE7\xF5es deste dispositivo foram recusadas pelo servidor e n\xE3o est\xE3o partilhadas. Confirme que a data e a hora do dispositivo est\xE3o certas (acerto autom\xE1tico) e volte a editar os valores ou reponha os valores do servidor em Defini\xE7\xF5es.";
         this.erro = this.avisoRecusa;
         this.estado = "erro";
         toast(this.erro, 8e3);
@@ -1518,7 +1575,7 @@
     },
     async reporServidor() {
       if (!this.ativo) return;
-      const dias = /* @__PURE__ */ new Set([...this.falhasDia, ...[...pendentesLocais.values()].map((p) => p.data)]);
+      const dias = /* @__PURE__ */ new Set([...this.falhasDia, ...this.pendentesProprios().map((p) => p.data)]);
       if (!dias.size) return;
       const F = this.fb;
       try {
@@ -1534,7 +1591,7 @@
           this.remoto.set(data, rc);
           const rec = novoRec(data, dados.get(data));
           const m = obterMeta(data);
-          for (const p of [...pendentesLocais.values()].filter((x) => x.data === data)) {
+          for (const p of this.pendentesProprios().filter((x) => x.data === data)) {
             if (rc[p.c]) {
               definirValorCampo(rec, p.c, rc[p.c].v);
               m.ts[p.c] = rc[p.c].ts;
@@ -1644,6 +1701,7 @@
         "auth/unauthorized-domain": "Este endere\xE7o n\xE3o est\xE1 autorizado no projeto Firebase (Authentication \u2192 Defini\xE7\xF5es \u2192 Dom\xEDnios autorizados).",
         "auth/operation-not-allowed": "O in\xEDcio de sess\xE3o com Google n\xE3o est\xE1 ativado no projeto Firebase.",
         "auth/too-many-requests": "Demasiadas tentativas. Tente mais tarde.",
+        "unavailable": "Sem liga\xE7\xE3o ao servidor. Tente de novo quando houver rede.",
         "permission-denied": "Acesso recusado pelas regras de seguran\xE7a do Firestore."
       };
       this.erro = msgs[e && e.code] || `Erro de sincroniza\xE7\xE3o${e && e.code ? ` (${e.code})` : ""}.`;
@@ -2463,10 +2521,11 @@
   }
   function blocoComparacao(comp, rotulo) {
     if (!comp) return "";
-    const sinal = comp.delta > 0 ? "+" : "";
-    const cls = comp.delta > 0 ? "comp-pos" : comp.delta < 0 ? "comp-neg" : "comp-igual";
-    const pctTxt = comp.pct !== null ? ` (${sinal}${comp.pct}%)` : "";
-    return `<div class="comparacao ${cls}">${sinal}${comp.delta} altas${pctTxt} face ${rotulo} (${comp.anteriorTotal})</div>`;
+    const delta = Math.round(comp.delta * 10) / 10;
+    const sinal = delta > 0 ? "+" : "";
+    const pctTxt = comp.pct !== null ? ` (${comp.pct > 0 ? "+" : ""}${comp.pct}%)` : "";
+    const dif = delta === 0 ? "M\xE9dia di\xE1ria sem varia\xE7\xE3o" : `${sinal}${fmtMedia(delta)} altas/dia${pctTxt}`;
+    return `<div class="comparacao">${dif} face ${rotulo} (${fmtMedia(comp.mediaAnterior)}/dia)</div>`;
   }
   function blocoUteisFds(dias) {
     const m = mediasSemanaFds(dias, dados);
@@ -2588,12 +2647,13 @@
     const media = (o) => o.n ? fmtMedia(o.s / o.n) : "\u2014";
     const maxE = Math.max(1, ...Object.values(somaE.alt).map((o) => o.s));
     const maxA = Math.max(1, ...Object.values(somaA.alt).map((o) => o.s));
-    const comp = diasAnterior ? comparacaoPeriodo(estatisticasPeriodo(dias, dados), estatisticasPeriodo(diasAnterior, dados)) : null;
+    const cmp = diasAnterior ? diasComparaveis(dias, diasAnterior, getHoje(), dados) : null;
+    const comp = cmp ? comparacaoPeriodo(estatisticasPeriodo(cmp.atual, dados), estatisticasPeriodo(cmp.anterior, dados)) : null;
     return `${cab}
     <section class="cartao heroi"><div class="rot">Total de altas do Servi\xE7o ${txt.noPeriodo}</div><div class="n">${somaT.alt.s}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de \xE1rea <b>${somaT.fda.s}</b></span></div>
       <div class="sub">m\xE9dia de ${media(somaT.alt)} altas por dia com registo</div>
-      ${blocoComparacao(comp, txt.rotAnterior || "")}
+      ${blocoComparacao(comp, cmp?.parcial ? txt.rotAnteriorParcial : txt.rotAnterior)}
       <div class="chips-areas">${areasVis.map((a) => `<span>${esc(a.nome)}: ${somaA.alt[a.id].s}</span>`).join("")}</div></section>
     ${blocoUteisFds(dias)}
     <h2 class="tit-seccao">Evolu\xE7\xE3o di\xE1ria</h2>
@@ -2623,7 +2683,7 @@
       <button class="icone" data-acao="mes-ant" aria-label="M\xEAs anterior">${SVG.esq}</button>
       <h2>${nomeMes(ano, mes)}<small>${sub}</small></h2>
       <button class="icone" data-acao="mes-seg" aria-label="M\xEAs seguinte">${SVG.dir}</button></div>`,
-      { rotDia: (s) => s.slice(8), rotGraf: (s) => s.slice(8), noPeriodo: "no m\xEAs", nestePeriodo: "neste m\xEAs", doPeriodo: "do m\xEAs", rotAnterior: "ao m\xEAs anterior" },
+      { rotDia: (s) => s.slice(8), rotGraf: (s) => s.slice(8), noPeriodo: "no m\xEAs", nestePeriodo: "neste m\xEAs", doPeriodo: "do m\xEAs", rotAnterior: "ao m\xEAs anterior", rotAnteriorParcial: "a igual per\xEDodo do m\xEAs anterior" },
       diasAnt
     );
   }
@@ -2637,7 +2697,7 @@
       <button class="icone" data-acao="sem-ant" aria-label="Semana anterior">${SVG.esq}</button>
       <h2>${sem.titulo}<small>${sem.intervalo} \xB7 ${sub}</small></h2>
       <button class="icone" data-acao="sem-seg" aria-label="Semana seguinte">${SVG.dir}</button></div>`,
-      { rotDia: (s) => `${s.slice(8)}/${s.slice(5, 7)}`, rotGraf: (s) => diaAbrev(s), noPeriodo: "na semana", nestePeriodo: "nesta semana", doPeriodo: "da semana", rotAnterior: "\xE0 semana anterior" },
+      { rotDia: (s) => `${s.slice(8)}/${s.slice(5, 7)}`, rotGraf: (s) => diaAbrev(s), noPeriodo: "na semana", nestePeriodo: "nesta semana", doPeriodo: "da semana", rotAnterior: "\xE0 semana anterior", rotAnteriorParcial: "a igual per\xEDodo da semana anterior" },
       diasAnt
     );
   }
@@ -2753,6 +2813,7 @@
     }
     const areasVis = areasDoPeriodo(datasValidas, dados);
     const areasSel = areasVis.filter((a) => f.areas.has(a.id));
+    const areasFora = areasVis.filter((a) => !f.areas.has(a.id) && datasValidas.some((d) => temValorArea(dados.get(d), a)));
     if (Sync.ativo && f.de <= f.ate && periodoValido(f) && f.de < Sync.corte) {
       Sync.garantirPeriodo(f.de, f.ate).then((mudou) => {
         if (mudou && estado.tab === "exportar") onRenderRemoto2();
@@ -2777,6 +2838,7 @@
     <section class="cartao">
       <h2 class="tit">\xC1reas <span><button class="link" data-acao="areas-todas">Todas</button></span></h2>
       <div class="chips">${areasVis.map((a) => `<button class="chip ${f.areas.has(a.id) ? "ativo" : ""}" style="--cor:${a.cor}" data-toggle-area="${esc(a.id)}">${esc(a.nome)}${a.ativa === false ? " (arq.)" : ""}</button>`).join("")}</div>
+      ${areasFora.length ? `<p class="info" data-areas-fora>\u26A0 Com valores no per\xEDodo, mas fora da exporta\xE7\xE3o e dos seus totais: ${areasFora.map((a) => esc(a.nome)).join(", ")}.</p>` : ""}
     </section>
     <section class="cartao">
       <h2 class="tit">Enfermarias <span><button class="link" data-acao="enf-todas">Todas</button><button class="link" data-acao="enf-nenhuma">Nenhuma</button></span></h2>
@@ -2890,9 +2952,10 @@
       corpo = `${quem}<div class="aviso">Esta conta n\xE3o est\xE1 autorizada a aceder ao registo partilhado. Pe\xE7a ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
       <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
     } else {
-      const nPend = pendentesLocais.size;
+      const nPend = Sync.pendentesProprios().length;
+      const nOutros = pendentesLocais.size - nPend;
       const botoesDiag = nPend || Sync.falhasDia.size ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ""}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ""}</div>` : "";
-      const notaPend = nPend ? `<p class="info">${pl(nPend, "altera\xE7\xE3o pendente", "altera\xE7\xF5es pendentes")} de envio neste dispositivo.</p>` : "";
+      const notaPend = (nPend ? `<p class="info">${pl(nPend, "altera\xE7\xE3o pendente", "altera\xE7\xF5es pendentes")} de envio neste dispositivo.</p>` : "") + (nOutros ? `<p class="info" data-pend-outros>\u26A0 Neste dispositivo h\xE1 ${pl(nOutros, "altera\xE7\xE3o", "altera\xE7\xF5es")} de outra conta por enviar, ainda n\xE3o ${nOutros === 1 ? "partilhada" : "partilhadas"}. ${nOutros === 1 ? "Ser\xE1 enviada" : "Ser\xE3o enviadas"} quando essa conta voltar a iniciar sess\xE3o aqui.</p>` : "");
       corpo = `${quem}<p class="info">O registo \xE9 partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de \xE1rea prevalece a edi\xE7\xE3o mais recente.</p>
       <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>\xB7 ${Sync.ultimaSinc.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}</small>` : ""}</p>
       ${notaPend}${erro}${botoesDiag}${sair}`;
@@ -3068,14 +3131,56 @@
     if (!silencioso) toast("Guardado");
     return mudados;
   }
-  function restaurarSnapshot(data, snapRec) {
-    editar(data, (r) => {
-      PROPS_REC.forEach((p) => {
-        r[p] = { ...snapRec?.[p] || {} };
-      });
-    }, true);
-    toast("Altera\xE7\xE3o desfeita");
+  function editarComDesfazer(data, fn, aviso) {
+    const antes = novoRec(data, dados.get(data));
+    const mudados = editar(data, fn, true);
     render();
+    if (!mudados.length) {
+      toast(aviso);
+      return;
+    }
+    const marcas = obterMeta(data).ts;
+    toastDesfazer(aviso, () => {
+      const atuais = obterMeta(data).ts;
+      const repor = mudados.filter((c) => atuais[c] === marcas[c]);
+      editar(data, (r) => repor.forEach((c) => definirValorCampo(r, c, valorCampo(antes, c))), true);
+      const mantidos = mudados.length - repor.length;
+      render();
+      toast(`${data === estado.data ? "Altera\xE7\xE3o desfeita" : `Altera\xE7\xE3o de ${fmtCurta(data)} desfeita`}${mantidos ? ` (${pl(mantidos, "valor editado entretanto mant\xE9m-se", "valores editados entretanto mant\xEAm-se")})` : ""}`, mantidos ? 5e3 : void 0);
+    });
+  }
+  function zerarArea(r, area) {
+    const ids = area.ativa === false ? area.todasEnf.filter((e) => temValorEnf(r, e.id)).map((e) => e.id) : enfermariasDoDia(area, r).map(([id]) => id);
+    ids.forEach((id) => PROPS_ENF.forEach((p) => {
+      r[p][id] = 0;
+    }));
+    PROPS_AREA.forEach((p) => {
+      delete r[p][area.id];
+    });
+  }
+  async function desligarManual(id) {
+    const data = estado.data, area = AREA_POR_ID[id];
+    if (area && temManual(dados.get(data), area)) {
+      if (!await podeEditar(data)) {
+        render();
+        return;
+      }
+      estado.manualAberto.delete(id);
+      editarComDesfazer(data, (r) => {
+        PROPS_AREA.forEach((p) => {
+          delete r[p][id];
+        });
+      }, `Total manual da ${area.nome} removido`);
+      return;
+    }
+    estado.manualAberto.delete(id);
+    const linha = document.querySelector(`[data-manual-linha="${id}"]`);
+    if (linha) {
+      linha.hidden = true;
+      linha.querySelectorAll("input").forEach((i) => {
+        i.value = "";
+      });
+    }
   }
   function agendarObs(areaId, texto) {
     const data = estado.data;
@@ -3340,7 +3445,7 @@
     }
     const cor = confirmar.campos.areaCorNova || area.cor;
     const novasAreas = AREAS.map((a) => a.id === id ? { ...a, nome, cor } : { ...a });
-    await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+    await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
   }
   async function editarEnfermaria(id) {
     const enf = ENF_LISTA.find((e) => e.id === id);
@@ -3363,7 +3468,7 @@
     }
     const area = AREA_POR_ID[confirmar.campos.enfAreaNovo] ? confirmar.campos.enfAreaNovo : enf.area;
     const lista = ENF_LISTA.map((e) => e.id === id ? { ...e, nome, area, opcional: confirmar.campos.enfOpcionalNovo === true } : { ...e });
-    await Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+    await Sync.guardarEstrutura(lista);
   }
   var SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   var SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
@@ -3467,7 +3572,7 @@
         if (!await confirmar({ titulo: "Arquivar \xE1rea", texto: `A \xE1rea ${alvo.nome} deixa de aparecer em dias sem registos nessa \xE1rea.${notaEnf} Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
       }
       const novasAreas = AREAS.map((a) => a.id === id ? { ...a, ativa: !a.ativa } : { ...a });
-      await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      await Sync.guardarEstrutura(ENF_LISTA, novasAreas);
       return;
     }
     const areaRem = e.target.closest("[data-area-remover]");
@@ -3493,9 +3598,10 @@
       }
       if (!await confirmar({ titulo: "Remover \xE1rea", texto: `A \xE1rea ${alvo.nome} (${alvo.id}) ser\xE1 removida definitivamente da estrutura.`, ok: "Remover", perigo: true })) return;
       const novasAreas = AREAS.filter((a) => a.id !== id).map((a) => ({ ...a }));
-      estado.exp.areas.delete(id);
-      estado.areasAbertas.delete(id);
-      await Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      if (await Sync.guardarEstrutura(ENF_LISTA, novasAreas)) {
+        estado.exp.areas.delete(id);
+        estado.areasAbertas.delete(id);
+      }
       return;
     }
     const enfEd = e.target.closest("[data-enf-editar]");
@@ -3510,30 +3616,19 @@
       if (!alvo) return;
       if (alvo.ativa && !await confirmar({ titulo: "Arquivar enfermaria", texto: `A enfermaria ${alvo.nome} deixa de aparecer em dias sem registos nessa enfermaria. Todos os valores hist\xF3ricos s\xE3o preservados e pode reativ\xE1-la quando quiser.`, ok: "Arquivar" })) return;
       const lista = ENF_LISTA.map((x) => x.id === id ? { ...x, ativa: !x.ativa } : { ...x });
-      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+      Sync.guardarEstrutura(lista);
       return;
     }
     const az = e.target.closest("[data-area-zero]");
     if (az) {
       const a = AREA_POR_ID[az.dataset.areaZero];
-      if (!a || !await podeEditar()) return;
-      const atual = dados.get(estado.data);
-      const snap = novoRec(estado.data, atual);
+      const data = estado.data;
+      if (!a || !await podeEditar(data)) return;
+      const atual = dados.get(data);
       const tem = areaTemValores(atual, a);
-      if (tem && !await confirmar({ titulo: `\xC1rea sem altas (${a.nome})`, texto: `J\xE1 existem valores na ${a.nome} em ${fmtLonga(estado.data)}. Pretende colocar a 0 todas as enfermarias ativas da ${a.nome} e remover os totais manuais? As observa\xE7\xF5es mant\xEAm-se.`, ok: "Substituir" })) return;
-      editar(estado.data, (r) => {
-        PROPS_ENF.forEach((p) => {
-          a.enf.forEach(([id]) => {
-            r[p][id] = 0;
-          });
-        });
-        PROPS_AREA.forEach((p) => {
-          delete r[p][a.id];
-        });
-      }, true);
+      if (tem && !await confirmar({ titulo: `\xC1rea sem altas (${a.nome})`, texto: `J\xE1 existem valores na ${a.nome} em ${fmtLonga(data)}. Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais? As observa\xE7\xF5es mant\xEAm-se.`, ok: "Substituir" })) return;
       estado.manualAberto.delete(a.id);
-      render();
-      toastDesfazer(`${a.nome} colocada a 0`, () => restaurarSnapshot(estado.data, snap));
+      editarComDesfazer(data, (r) => zerarArea(r, a), `${a.nome} colocada a 0`);
       return;
     }
     const rem = e.target.closest("[data-remover]");
@@ -3686,43 +3781,30 @@
         break;
       }
       case "sem-altas": {
-        if (!await podeEditar()) break;
-        const rec = dados.get(estado.data);
-        const snap = novoRec(estado.data, rec);
+        const data = estado.data;
+        if (!await podeEditar(data)) break;
+        const rec = dados.get(data);
         const temValores = rec && PROPS.some((p) => Object.values(rec[p] || {}).some((v) => v !== null && v !== void 0));
-        if (temValores && !await confirmar({ titulo: "Dia sem altas", texto: `J\xE1 existem valores ou totais manuais registados em ${fmtLonga(estado.data)}. Pretende substitu\xED-los por 0 em todas as enfermarias ativas e nos tr\xEAs indicadores (Altas, Altas retidas, Fora de \xE1rea)? Os totais manuais das \xE1reas s\xE3o removidos.${Sync.ativo ? " A altera\xE7\xE3o aplica-se ao registo partilhado, para todos os utilizadores." : ""}`, ok: "Substituir" })) break;
-        editar(estado.data, (r) => {
-          PROPS_ENF.forEach((p) => {
-            AREAS.forEach((a) => a.enf.forEach(([id]) => {
-              r[p][id] = 0;
-            }));
-          });
-          PROPS_AREA.forEach((p) => {
-            r[p] = {};
-          });
-        }, true);
+        if (temValores && !await confirmar({ titulo: "Dia sem altas", texto: `J\xE1 existem valores ou totais manuais registados em ${fmtLonga(data)}. Pretende substitu\xED-los por 0 em todas as enfermarias e nos tr\xEAs indicadores (Altas, Altas retidas, Fora de \xE1rea)? Os totais manuais das \xE1reas s\xE3o removidos.${Sync.ativo ? " A altera\xE7\xE3o aplica-se ao registo partilhado, para todos os utilizadores." : ""}`, ok: "Substituir" })) break;
         estado.manualAberto.clear();
-        render();
-        toastDesfazer("Dia colocado a 0", () => restaurarSnapshot(estado.data, snap));
+        editarComDesfazer(data, (r) => AREAS.forEach((a) => zerarArea(r, a)), "Dia colocado a 0");
         break;
       }
       case "limpar-dia": {
         descarregarObsPendentes();
-        if (!dados.has(estado.data)) {
+        const data = estado.data;
+        if (!dados.has(data)) {
           toast("Este dia n\xE3o tem registo");
           break;
         }
-        if (!await podeEditar()) break;
-        const snap = novoRec(estado.data, dados.get(estado.data));
-        if (await confirmar({ titulo: "Apagar registo do dia", texto: `Ser\xE3o apagados todos os valores de ${fmtLonga(estado.data)}.${Sync.ativo ? " O registo partilhado \xE9 alterado para todos os utilizadores; os valores anteriores ficam no hist\xF3rico de altera\xE7\xF5es." : ""}`, ok: "Apagar", perigo: true })) {
-          editar(estado.data, (r) => {
+        if (!await podeEditar(data)) break;
+        if (await confirmar({ titulo: "Apagar registo do dia", texto: `Ser\xE3o apagados todos os valores de ${fmtLonga(data)}.${Sync.ativo ? " O registo partilhado \xE9 alterado para todos os utilizadores; os valores anteriores ficam no hist\xF3rico de altera\xE7\xF5es." : ""}`, ok: "Apagar", perigo: true })) {
+          estado.manualAberto.clear();
+          editarComDesfazer(data, (r) => {
             PROPS_REC.forEach((p) => {
               r[p] = {};
             });
-          }, true);
-          estado.manualAberto.clear();
-          render();
-          toastDesfazer("Registo do dia apagado", () => restaurarSnapshot(estado.data, snap));
+          }, "Registo do dia apagado");
         }
         break;
       }
@@ -3867,19 +3949,7 @@
         linha.hidden = false;
         linha.querySelector("input").focus();
       } else {
-        estado.manualAberto.delete(id);
-        linha.hidden = true;
-        linha.querySelectorAll("input").forEach((i) => {
-          i.value = "";
-        });
-        if (temManual(dados.get(estado.data), AREA_POR_ID[id])) {
-          editar(estado.data, (r) => {
-            PROPS_AREA.forEach((p) => {
-              delete r[p][id];
-            });
-          });
-          atualizarResumo();
-        }
+        desligarManual(id);
       }
     } else if (el.matches('[data-exp="de"],[data-exp="ate"]')) {
       if (el.value) {
@@ -3951,7 +4021,7 @@
         return;
       }
       const novasAreas = [...AREAS.map((a) => ({ ...a })), { id, nome, cor, ativa: true, ordem: AREAS.length }];
-      Sync.guardarEstrutura(ENF_LISTA, estadoEstrutura.fechadosAte, novasAreas);
+      Sync.guardarEstrutura(ENF_LISTA, novasAreas);
       return;
     }
     if (form === "add-enf") {
@@ -3970,7 +4040,7 @@
         return;
       }
       const lista = [...ENF_LISTA.map((x) => ({ ...x })), { id, nome, area, ativa: true, opcional, ordem: ENF_LISTA.length }];
-      Sync.guardarEstrutura(lista, estadoEstrutura.fechadosAte, AREAS);
+      Sync.guardarEstrutura(lista);
       return;
     }
     if (form === "fecho-periodo") {
@@ -4130,6 +4200,7 @@
     textoPdf,
     estatisticasPeriodo,
     comparacaoPeriodo,
+    diasComparaveis,
     mediasSemanaFds,
     construirTabela,
     construirTabelas,
@@ -4164,9 +4235,7 @@
     set: setHoje
   });
   carregarEstruturaLocal();
-  AREAS.forEach((a) => {
-    if (a.ativa !== false) estado.exp.areas.add(a.id);
-  });
+  AREAS.forEach((a) => estado.exp.areas.add(a.id));
   ORDEM_ENF.forEach((id) => estado.exp.enf.add(id));
   aplicarTema();
   atualizarBotaoInstalar();
