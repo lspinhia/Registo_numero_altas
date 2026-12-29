@@ -25,7 +25,8 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - Quando o total manual difere da soma porque faltam enfermarias, a app indica «soma incompleta» e não uma divergência.
 - **Completude:** uma área está completa quando tem total manual de altas ou todas as enfermarias registadas (a UCIMI é facultativa: conta para os totais, mas não para a completude); um dia está completo quando as quatro áreas o estão. Os dias incompletos são assinalados no calendário, na vista mensal e nas exportações (coluna «Estado do registo»; † no PDF), e podem ser excluídos da exportação.
 - **Médias diárias:** em cada coluna, soma ÷ número de dias com valor nessa coluna.
-- **Totais:** vistas Dia, Semana e Mês. A semana é a semana ISO 8601 (segunda-feira a domingo; semana 1 = a que contém a primeira quinta-feira do ano) que contém a data selecionada. Na exportação, os atalhos «Esta semana» (de segunda-feira até hoje) e «Semana anterior» (segunda-feira a domingo).
+- **Totais:** vistas Dia, Semana, Mês e Ano. A semana é a semana ISO 8601 (segunda-feira a domingo; semana 1 = a que contém a primeira quinta-feira do ano) que contém a data selecionada. Inclui comparações entre períodos, médias **Dias úteis vs. Fim-de-semana**, gráficos SVG de evolução e pesquisa de observações. Na exportação, os atalhos «Esta semana» (de segunda-feira até hoje) e «Semana anterior» (segunda-feira a domingo).
+- **Novidades v2.0.x:** arquitetura modular em `src/` (empacotada para `app.js` com `npm run build:app`), estrutura de enfermarias configurável pelos administradores (`servicos/mi/config/estrutura`, para enfermarias de contingência, facultativas ou arquivadas preservando histórico), fecho opcional de período (`fechadosAte`), botão **«Área sem altas (0)»** com aviso **Desfazer (10 s)**, aviso suave ao editar dias com mais de 14 dias e em observações com possíveis números identificativos (8–9 dígitos), exportação CSV do histórico de alterações, atualização do SheetJS para `0.20.3` e endurecimento da CSP de produção.
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
 - Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Aspeto**.
 - Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (conta e sincronização, notificações, instalação, aspeto, dados, privacidade e «Sobre», com o manual em `docs/Manual_Registo_Altas.pdf`).
@@ -47,7 +48,7 @@ O Firefox para computador pode não permitir a instalação; a app funciona nele
 
 ## Privacidade e dados
 
-A app regista apenas contagens diárias agregadas; **não devem ser introduzidos dados de doentes**. Sem sessão, os dados ficam só no navegador do dispositivo (IndexedDB). Com o registo partilhado, os registos, o e-mail do autor de cada alteração (histórico) e as listas de contas autorizadas ficam no Cloud Firestore do projeto Firebase do Serviço (localização na UE), e a autenticação é feita pela Google. O e-mail de cada utilizador é visível aos restantes utilizadores autorizados. Ao terminar sessão num computador partilhado, pode apagar-se também a cópia local. A página aplica uma política de segurança de conteúdos (CSP) que só permite código próprio e os serviços Google necessários à autenticação.
+A app regista apenas contagens diárias agregadas; **não devem ser introduzidos dados de doentes**. Sem sessão, os dados ficam só no navegador do dispositivo (IndexedDB). Com o registo partilhado, os registos, o e-mail do autor de cada alteração (histórico), as listas de contas autorizadas e a configuração opcional da estrutura ficam no Cloud Firestore do projeto Firebase do Serviço (localização na UE), e a autenticação é feita pela Google. O e-mail de cada utilizador é visível aos restantes utilizadores autorizados. Ao terminar sessão num computador partilhado, pode apagar-se também a cópia local. A página aplica uma política de segurança de conteúdos (CSP) endurecida para produção (sem origens `localhost`) que só permite código próprio e os serviços Google necessários à autenticação e ao Firebase.
 
 ## Registo partilhado e sincronização
 
@@ -55,7 +56,7 @@ Com sessão iniciada com uma conta Google autorizada, o registo do Serviço é p
 
 O acesso é controlado pela lista de e-mails em `servicos/mi/config/acesso` (listas `emails` e `admins`, e o mapa opcional `nomes` = { e-mail: nome }), gerida pelos administradores na própria app (**Definições → Conta e sincronização**). A primeira conta a configurar o acesso fica como administradora. Os administradores definem o nome de cada utilizador; cada utilizador autorizado pode alterar apenas o próprio nome (as regras verificam-no). O nome de quem tem a sessão iniciada aparece no cabeçalho (na falta dele, o nome da conta Google) e os nomes substituem os e-mails nas notificações e no histórico. No modo partilhado, só os administradores podem importar cópias de segurança; a importação funde campo a campo e só aplica valores mais recentes do que os atuais.
 
-As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os 52 nomes de campo, valores inteiros 0–999 (nas observações, `obs_A`…`obs_D`, texto com 1 a 200 caracteres), os nomes (texto até 60 caracteres), marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
+As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** por `scripts/gerar-regras.mjs` (`npm run regras`, v2.0). Exigem conta Google com e-mail verificado e autorizada; validam o identificador do dia, os campos base e eventuais enfermarias adicionais definidas em `servicos/mi/config/estrutura`, o fecho opcional de período (`fechadosAte`, contornável apenas por administradores), valores inteiros 0–999 (nas observações, `obs_A`…`obs_D`, texto com 1 a 200 caracteres), os nomes (texto até 60 caracteres), marcas temporais crescentes e não mais de cinco minutos adiantadas face ao servidor, e a autoria (`por` = e-mail de quem escreve); impedem remover campos, apagar dias e alterar o histórico. Por limite de avaliação das regras, cada escrita altera no máximo 6 campos, indicados em `alt`; a app divide automaticamente os envios maiores.
 
 ### Configuração do projeto Firebase
 
@@ -78,15 +79,17 @@ A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a part
 
 ```
 npm ci
+npm run build:app         # empacota os módulos ES em src/ para app.js (esbuild)
+npm run test:unit         # testes unitários da lógica pura (sem navegador nem Java)
 npm run emuladores        # noutro terminal: emuladores de autenticação e Firestore (requer Java)
-npm run test:regras       # 88 casos das regras de segurança
+npm run test:regras       # 108 casos das regras de segurança
 npm run test:app          # testes de ponta a ponta (Playwright) em modo local e partilhado
 npm run versao            # atualiza o nome da cache do service worker (impressão digital dos ficheiros)
 npm run manual            # gera docs/Manual_Registo_Altas.pdf a partir de docs/manual/manual.html (capturas com os emuladores)
 ```
 
-O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada envio para o GitHub. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.
+O fluxo `.github/workflows/testes.yml` executa os mesmos testes em cada envio para o GitHub. A publicação limpa para GitHub Pages (apenas ficheiros de execução em `_site/`, excluindo `tests/`, `scripts/`, `src/`, `firestore.rules`, `package*.json`) é feita por `.github/workflows/deploy.yml`, e a geração do manual pode ser disparada manualmente por `.github/workflows/manual.yml`. Antes de publicar, executar `npm run versao`, para que a atualização chegue a todos os dispositivos.
 
 ## Licença e componentes de terceiros
 
-© 2026 Luís Santos Pinheiro. Todos os direitos reservados (ver [`LICENSE`](LICENSE)). As bibliotecas incluídas em `lib/` (SheetJS 0.18.5, jsPDF 4.2.1, jsPDF-AutoTable 5.0.9 e Firebase JS SDK 13.5.0) mantêm as suas licenças: ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+© 2026 Luís Santos Pinheiro. Todos os direitos reservados (ver [`LICENSE`](LICENSE)). As bibliotecas incluídas em `lib/` (SheetJS 0.20.3, jsPDF 4.2.1, jsPDF-AutoTable 5.0.9 e Firebase JS SDK 13.5.0) mantêm as suas licenças: ver [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

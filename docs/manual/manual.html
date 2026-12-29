@@ -104,7 +104,7 @@
       <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
       <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
     </table>
-    <div class="nota"><p><b>Novidades da versão 1.8.</b> Vista <b>Semana</b> nos totais (secção 6); atalhos de semana nas exportações (secção 7); campo <b>Obs.</b> em cada área (secção 4); <b>nome</b> de cada utilizador, visível no cabeçalho e na autoria das alterações (secções 3, 8 e 9).</p></div>
+    <div class="nota"><p><b>Novidades da versão 2.0.</b> Enfermarias configuráveis e fecho de período para administradores (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias <b>Dias úteis vs. Fim-de-semana</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
   </div>
 </section>
 
@@ -155,7 +155,7 @@
         <li>tocando num dia do <b>calendário</b> mensal;</li>
         <li>com o botão <span class="tecla">Hoje</span>.</li>
       </ul>
-      <p>O registo numa data futura pede confirmação, para evitar enganos.</p>
+      <p>O registo numa data futura pede confirmação, e dias com mais de 14 dias mostram um aviso suave para evitar enganos.</p>
       <p>Ao descer na página, quando a caixa da data deixa de estar visível, aparece logo abaixo do cabeçalho uma <b>barra compacta</b> com a data selecionada e as setas <span class="tecla">‹</span> <span class="tecla">›</span>, para mudar de dia sem voltar ao topo. <span class="novo">NOVO</span></p>
       <h3>Resumo do dia</h3>
       <p>Por baixo do calendário, uma faixa mostra o total de altas do Serviço nesse dia, as altas retidas e as fora de área, e indica se o registo do dia está <b>completo</b> ou <b>incompleto</b> (ver secção 5).</p>
@@ -180,15 +180,16 @@
     <div>
       <h3 style="margin-top:0">Observações da área <span class="novo">NOVO</span></h3>
       <p>Na última linha de cada área, abaixo de «Introduzir os totais da área manualmente», o campo <b>Obs.</b> aceita uma linha de texto livre (até 200 caracteres) sobre esse dia e essa área, por exemplo camas bloqueadas ou uma enfermaria encerrada. É guardado e partilhado como os restantes valores e surge na vista de totais e nas exportações. Quando uma área tem observação, o resumo da área (mesmo recolhida) mostra a indicação <b>Obs.</b></p>
-      <div class="nota aviso"><p>Não escreva nas observações nomes, números de processo ou outros elementos que identifiquem doentes.</p></div>
+      <div class="nota aviso"><p>Não escreva nas observações nomes, números de processo ou outros elementos que identifiquem doentes. A app mostra um aviso suave se detetar 8–9 dígitos seguidos.</p></div>
       <h3>Total manual de uma área</h3>
       <p>O total de cada área é, por defeito, a soma das suas enfermarias. Se apenas souber o total da área, ative <b>Introduzir os totais da área manualmente</b> e preencha a linha «Total». O total manual prevalece sobre a soma.</p>
       <p>Se o total manual for diferente da soma de todas as enfermarias, a aplicação assinala uma <b>divergência ⚠</b>. Se faltarem enfermarias por preencher, indica apenas «soma incompleta».</p>
       <h3>Ações sobre o dia</h3>
       <ul>
         <li><b>Expandir / Recolher todas as áreas.</b></li>
-        <li><b>Dia sem altas</b>: põe a 0 os três indicadores em todas as enfermarias (pede confirmação se já existirem valores). As observações mantêm-se.</li>
-        <li><b>Histórico de alterações do dia</b>: mostra quem alterou o quê e quando (secção 8).</li>
+        <li><b>Área sem altas (0)</b>: põe a 0 os indicadores dessa área; tal como <b>Dia sem altas</b> e <b>Apagar registo do dia</b>, permite <b>Desfazer</b> durante 10 s.</li>
+        <li><b>Dia sem altas</b>: põe a 0 os três indicadores em todas as enfermarias (confirma se já houver valores). As observações mantêm-se.</li>
+        <li><b>Histórico de alterações do dia</b>: quem alterou o quê e quando, com exportação CSV (secção 8).</li>
         <li><b>Apagar registo do dia</b>: apaga todos os valores e observações desse dia, para todos os utilizadores.</li>
       </ul>
     </div>
@@ -214,15 +215,15 @@
   <h2><span class="n">6</span>Consultar totais</h2>
   <div class="duas">
     <div>
-      <p>O separador <b>Totais</b> tem três vistas, escolhidas no topo: <b>Dia</b>, <b>Semana</b> e <b>Mês</b>.</p>
+      <p>O separador <b>Totais</b> tem quatro vistas: <b>Dia</b>, <b>Semana</b>, <b>Mês</b> e <b>Ano</b>.</p>
       <h3>Dia</h3>
       <p>Total do Serviço no dia, com altas retidas e fora de área; o total e a origem de cada área (soma das enfermarias ou total manual), com a discriminação por enfermaria e a observação da área, se existir; e a lista das enfermarias ordenada pelo número de altas.</p>
       <h3>Semana <span class="novo">NOVO</span></h3>
       <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
-      <h3>Mês</h3>
-      <p>Total mensal do Serviço; tabela com uma linha por dia e colunas por área, altas, retidas e fora de área; totais e médias do período; e somas por área e por enfermaria. Toque numa linha para abrir esse dia.</p>
+      <h3>Mês e Ano</h3>
+      <p>Totais e comparações com o período anterior; médias <b>Dias úteis vs. Fim-de-semana</b>; gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
       <h3>Observações do período</h3>
-      <p>Nas vistas de semana e de mês, os dias com observações estão marcados com ✎ e as observações surgem, por dia e por área, numa lista no fim da página. Toque numa observação para abrir o dia.</p>
+      <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> no fim da página. Toque numa observação para abrir o dia.</p>
       <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
     </div>
     <figure><img src="img/totais-semana.png" alt=""><figcaption>Totais: vista semanal</figcaption></figure>
@@ -273,7 +274,7 @@
       <h3>Notificações</h3>
       <p>Quando outro utilizador acrescenta, altera ou remove um valor, a aplicação mostra um aviso com o <b>nome</b> do autor e o dia. Em <b>Definições → Notificações</b> pode desligar os avisos, ativar as <b>notificações do sistema</b> (com a aplicação aberta em segundo plano; tocar na notificação abre o dia alterado) e rever as alterações recebidas. Com a aplicação fechada não há avisos.</p>
       <h3>Histórico de alterações</h3>
-      <p>No separador Registo, o botão <b>Histórico de alterações do dia</b> mostra cada alteração desse dia, com a hora, o campo, o novo valor e o autor (pelo nome, quando definido).</p>
+      <p>No separador Registo, o botão <b>Histórico de alterações do dia</b> mostra cada alteração (hora, campo, valor e autor) e permite exportá-la em <b>CSV</b>.</p>
     </div>
     <figure><img src="img/cabecalho.png" alt=""><figcaption>Cabeçalho: nome do utilizador, tema e sincronização</figcaption>
       <img src="img/historico.png" alt="" style="margin-top:10px"><figcaption>Histórico de alterações do dia</figcaption></figure>
@@ -291,6 +292,7 @@
         <li><b>Administradores</b>: podem, além disso, gerir as listas e os nomes e importar cópias de segurança.</li>
         <li><b>Nome</b> <span class="novo">NOVO</span>: altera o nome de um utilizador (o nome surge no cabeçalho desse utilizador, nas notificações e no histórico). Um nome vazio passa a mostrar o e-mail. Cada utilizador pode também alterar o próprio nome.</li>
         <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar de ambas as listas). Tem de existir sempre pelo menos um administrador.</li>
+        <li><b>Enfermarias e fecho de período</b>: permitem adicionar enfermarias (p. ex., contingência), marcá-las como facultativas, arquivar/reativar preservando histórico e fechar dias até uma data para não administradores.</li>
       </ul>
       <div class="nota"><p><b>Importar cópias.</b> No registo partilhado, só administradores podem importar uma cópia de segurança. A importação compara campo a campo e só aplica valores mais recentes do que os atuais; nunca apaga valores que não constem da cópia.</p></div>
     </div>

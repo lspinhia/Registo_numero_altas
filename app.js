@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.0.0";
+  var VERSAO = "2.0.1";
   var DATA_VERSAO = "2026-12-29";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 

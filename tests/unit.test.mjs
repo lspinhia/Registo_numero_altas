@@ -399,3 +399,18 @@ describe('funcionalidades v2.0 (estrutura dinâmica, PII, analytics e histórico
     assert.ok(txt.includes('Obs. Área A'));
   });
 });
+
+describe('segurança e produção (v2.0.1)', () => {
+  it('CSP de produção em index.html não inclui localhost nem 127.0.0.1', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const match = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/);
+    assert.ok(match, 'meta CSP deve existir em index.html');
+    assert.ok(!/localhost|127\.0\.0\.1/.test(match[1]), 'CSP de produção não deve conter localhost/127.0.0.1');
+  });
+
+  it('SheetJS empacotado em lib/xlsx.full.min.js é versão 0.20.x', () => {
+    const xlsx = readFileSync(new URL('../lib/xlsx.full.min.js', import.meta.url), 'utf8');
+    assert.ok(/0\.20\./.test(xlsx.slice(0, 200)) || xlsx.includes('"0.20.'), 'SheetJS deve ser 0.20.x');
+    assert.ok(!xlsx.includes('"0.18.5"'), 'SheetJS não deve ser 0.18.5');
+  });
+});
