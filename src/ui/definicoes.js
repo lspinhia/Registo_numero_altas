@@ -27,6 +27,11 @@ export function chaveEstadoSync() {
 }
 
 export const preferenciaTema = () => localStorage.getItem('tema') || 'auto';
+// [identificador (data-paleta, em app.css e tema.js), nome, amostra]
+export const PALETAS = [
+  ['petroleo', 'Azul petróleo', '#12808f'], ['cinzento', 'Cinzento', '#6b7280'], ['marinho', 'Azul-marinho', '#3b66b0'],
+  ['verde', 'Verde-floresta', '#2f8058'], ['ameixa', 'Ameixa', '#8d4c96'], ['castanho', 'Castanho', '#946639'],
+];
 export const preferenciaPaleta = () => localStorage.getItem('paleta') || 'petroleo';
 
 export const instalada = () => matchMedia('(display-mode: standalone)').matches
@@ -73,10 +78,13 @@ export function passosInstalacao() {
 let getPedidoInstalacao = () => null;
 export function configurarVistaDefinicoes({ pedidoInstalacao }) { getPedidoInstalacao = pedidoInstalacao; }
 
+// Secção colapsável; o estado (aberta ou recolhida) mantém-se quando a página é redesenhada.
+const dobra = (id, titulo, n, corpo, classe = '') => `<details class="dobra ${classe}" data-dobra="${id}" ${estado.dobrasAbertas.has(id) ? 'open' : ''}>
+    <summary><h3>${titulo}</h3><span class="dobra-n">${n}</span></summary>${corpo}</details>`;
+
 function listaEmails(lista, rotulo) {
   const itens = Sync.config?.[lista] || [];
-  return `<div class="lista-acesso">
-    <h3>${rotulo}</h3>
+  return dobra(lista, rotulo, itens.length, `
     ${itens.length ? `<ul>${itens.map(e => {
       const nome = limparNome(Sync.nomes[String(e).toLowerCase()]);
       return `<li><span class="ua"><span class="ua-nome ${nome ? '' : 'sem'}">${nome ? esc(nome) : 'Sem nome'}</span><span class="ua-email">${esc(e)}</span></span>
@@ -86,7 +94,7 @@ function listaEmails(lista, rotulo) {
       <input type="text" name="nome" maxlength="${MAX_NOME}" placeholder="Nome (p. ex. Dr. Luís Pinheiro)" aria-label="Nome do utilizador a adicionar">
       <input type="email" name="email" placeholder="nome@gmail.com" required aria-label="E-mail a adicionar">
       <button class="btn sec pequeno" type="submit">Adicionar</button>
-    </form></div>`;
+    </form>`, 'lista-acesso');
 }
 
 function blocoSincronizacao() {
@@ -181,8 +189,7 @@ function blocoEstrutura() {
   return `<h2 class="tit-seccao">Estrutura do Serviço</h2>
     <section class="cartao">
       <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova áreas e enfermarias (por exemplo, contingências). Mudar uma enfermaria de área, arquivá-la ou torná-la facultativa vale a partir da data que indicar: os dias anteriores mantêm os totais e a completude que tinham. Só pode remover o que foi criado por si e não tem valores registados.</p>
-      <h3 class="est-subtit">Áreas</h3>
-      <ul class="lista-enf lista-areas">${listaAreas}</ul>
+      ${dobra('areas', 'Áreas', nAtivas, `<ul class="lista-enf lista-areas">${listaAreas}</ul>
       <form class="form-enf form-area" data-form="add-area" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Contingência)" required aria-label="Nome da nova área">
         <input type="text" name="id" maxlength="12" placeholder="Código (opcional, ex.: E)" aria-label="Código da nova área">
@@ -191,9 +198,8 @@ function blocoEstrutura() {
         </select>
         ${campoDesde('Nova área')}
         <button type="submit" class="btn sec pequeno">Adicionar área</button>
-      </form>
-      <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
-      ${porArea}
+      </form>`)}
+      ${dobra('enfermarias', 'Enfermarias', ENF_LISTA.filter(e => e.ativa).length, `${porArea}
       <form class="form-enf" data-form="add-enf" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Contingência 1)" required aria-label="Nome da nova enfermaria">
         <input type="text" name="id" maxlength="12" placeholder="Código (opcional, ex.: CONT1)" aria-label="Código da nova enfermaria">
@@ -203,7 +209,7 @@ function blocoEstrutura() {
         ${campoDesde('Nova enfermaria')}
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (não afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
-      </form>
+      </form>`)}
       <div class="fecho-periodo">
         <h3 class="tit" style="margin:14px 0 6px">Fecho de período</h3>
         <p class="info" style="margin-top:0">Bloqueia a edição de registos até à data selecionada (inclusive) para utilizadores não administradores. Deixe vazio para manter todos os dias abertos.</p>
@@ -250,13 +256,13 @@ function blocoInstalar() {
 
 const vistaGeral = () => `<h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
-      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
-        ${[['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      <div class="segmentado modos" role="group" aria-label="Modo" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[['auto', 'Automático'], ['claro', 'Claro'], ['intermedio', 'Intermédio'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
       </div>
-      <p class="info">«Automático» segue a definição do telemóvel ou do computador. O botão no cabeçalho alterna rapidamente entre claro e escuro.</p>
+      <p class="info">«Automático» segue a definição do telemóvel ou do computador (claro ou escuro). «Intermédio» mantém as caixas claras sobre um fundo escuro. O botão no cabeçalho percorre os três modos.</p>
       <p class="info" style="margin-bottom:6px;font-weight:600">Cor</p>
-      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
-        ${[['petroleo', 'Azul petróleo'], ['cinzento', 'Cinzento']].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? 'ativo' : ''}">${r}</button>`).join('')}
+      <div class="chips paletas" role="group" aria-label="Cor">
+        ${PALETAS.map(([k, r, cor]) => `<button class="chip ${preferenciaPaleta() === k ? 'ativo' : ''}" data-paleta-opcao="${k}"><i style="background:${cor}"></i>${r}</button>`).join('')}
       </div>
     </section>
     ${blocoNotificacoes()}
@@ -303,9 +309,9 @@ const vistaAcerca = () => `<h2 class="tit-seccao">Acerca</h2>
 
 /* Separadores das Definições: [id, nome completo, nome curto (ecrãs estreitos), vista]. A estrutura só surge aos administradores. */
 const ABAS_DEF = [
+  ['geral', 'Geral', 'Geral', vistaGeral, () => true],
   ['conta', 'Conta e sincronização', 'Conta', blocoSincronizacao, () => Sync.disponivel],
   ['estrutura', 'Estrutura do Serviço', 'Estrutura', blocoEstrutura, () => Sync.ativo && Sync.admin],
-  ['geral', 'Geral', 'Geral', vistaGeral, () => true],
   ['acerca', 'Acerca', 'Acerca', vistaAcerca, () => true],
 ];
 export const IDS_ABAS_DEF = ABAS_DEF.map(([id]) => id);

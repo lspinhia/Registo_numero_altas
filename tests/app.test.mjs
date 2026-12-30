@@ -56,7 +56,7 @@ async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogi
 }
 const valor = (X, c, data) => X.p.evaluate(([c, data]) => { const [t, id] = c.split(':'); const r = dados.get(data || estado.data); return r?.[t]?.[id] ?? null; }, [c, data]);
 const preencher = async (X, c, v) => { await X.p.fill(`input[data-campo="${c}"]`, String(v)); await X.p.evaluate(() => document.activeElement.blur()); };
-const defs = async (X, aba) => { await X.p.click('.nav [data-tab="definicoes"]'); await X.p.click(`[data-aba-def="${aba}"]`); };
+const defs = async (X, aba) => { await X.p.click('.nav [data-tab="definicoes"]'); await X.p.evaluate(() => ['emails', 'leitores', 'admins', 'areas', 'enfermarias'].forEach(d => estado.dobrasAbertas.add(d))); await X.p.click(`[data-aba-def="${aba}"]`); };
 const dialogo = X => X.p.evaluate(() => { const d = document.getElementById('modal'); return d.open ? d.innerText.replace(/\s+/g, ' ') : null; });
 const esperarDialogo = (X, ms = 10000) => X.p.waitForFunction(() => document.getElementById('modal').open, null, { timeout: ms }).catch(() => {});
 const semDialogo = async X => { if (await dialogo(X)) await responder(X, true); };
@@ -307,7 +307,7 @@ if (PARTE !== 'partilha') {
     const raiz = document.documentElement, antes = [raiz.dataset.tema, raiz.dataset.paleta];
     const est = document.createElement('style'); est.textContent = '* { transition: none !important }'; document.head.append(est);
     let pior = 99;
-    for (const tema of ['claro', 'escuro']) for (const paleta of ['', 'cinzento']) {
+    for (const tema of ['claro', 'intermedio', 'escuro']) for (const paleta of ['petroleo', 'cinzento', 'marinho', 'verde', 'ameixa', 'castanho']) {
       raiz.dataset.tema = tema; raiz.dataset.paleta = paleta;
       document.querySelectorAll('.chip.ativo').forEach(el => { const s = getComputedStyle(el); const [a, b] = [lum(s.color), lum(s.backgroundColor)].sort((x, y) => y - x); pior = Math.min(pior, (a + 0.05) / (b + 0.05)); });
     }
@@ -340,7 +340,7 @@ if (PARTE !== 'partilha') {
   // Definições
   await defs(L, 'geral');
   const titulos = X => X.p.evaluate(() => [...document.querySelectorAll('main h2.tit-seccao')].map(h => h.textContent).join());
-  verifica('Definições → Geral: aspeto e dados', (await titulos(L)) === 'Aspeto,Dados' && (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3, await titulos(L));
+  verifica('Definições → Geral: aspeto e dados', (await titulos(L)) === 'Aspeto,Dados' && (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 4, await titulos(L));
   verifica('sem registo partilhado, só há Geral e Acerca', (await L.p.locator('[data-aba-def]').count()) === 2 && (await L.p.getAttribute('[data-aba-def="geral"]', 'aria-pressed')) === 'true');
   await L.p.focus('[data-aba-def="acerca"]'); await L.p.keyboard.press('Enter');
   verifica('Definições → Acerca: versão, manual, instalação e privacidade', (await titulos(L)) === 'Acerca,Instalar a aplicação,Privacidade' && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1, await titulos(L));
@@ -376,6 +376,41 @@ if (PARTE !== 'partilha') {
   verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
   const rodape = await L.p.evaluate(() => [document.querySelector('footer.copyright').textContent, VERSAO, DATA_VERSAO]);
   verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · desenvolvido com Claude Code`, rodape[0]);
+  // Modo intermédio e cores (v2.7)
+  await defs(L, 'geral');
+  verifica('Geral é a primeira aba', (await L.p.getAttribute('.abas-def button', 'data-aba-def')) === 'geral');
+  await L.p.click('[data-tema-opcao="claro"]');
+  const modos = [];
+  for (let i = 0; i < 3; i++) { await L.p.click('#btnTema'); modos.push(await L.p.evaluate(() => `${document.documentElement.dataset.tema}/${document.querySelector('[data-tema-opcao].ativo').dataset.temaOpcao}`)); }
+  verifica('o ícone do cabeçalho percorre os três modos', modos.join() === 'intermedio/intermedio,escuro/escuro,claro/claro', modos.join());
+  const paletas = await L.p.evaluate(() => [...document.querySelectorAll('[data-paleta-opcao]')].map(b => b.dataset.paletaOpcao));
+  const cores = new Set();
+  for (const k of paletas) { await L.p.click(`[data-paleta-opcao="${k}"]`); cores.add(await L.p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--primaria').trim() + document.querySelector('meta[name="theme-color"]').content)); }
+  verifica('cada cor tem a sua paleta', paletas.length >= 4 && cores.size === paletas.length, `${cores.size}/${paletas.length}`);
+  // No modo intermédio, o texto escrito diretamente sobre o fundo escuro tem de se ler.
+  const piores = [];
+  for (const k of paletas) {
+    await L.p.evaluate(c => { localStorage.setItem('paleta', c); localStorage.setItem('tema', 'intermedio'); aplicarTemaPagina(); }, k);
+    for (const [tab, sub] of [['registo'], ['totais', 'dia'], ['totais', 'semana'], ['totais', 'mes'], ['totais', 'ano'], ['exportar'], ['definicoes', 'geral'], ['definicoes', 'acerca']]) {
+      piores.push(...await L.p.evaluate(([t, s]) => {
+        estado.tab = t; if (t === 'totais') estado.vistaTotais = s; if (t === 'definicoes') estado.abaDef = s; render(false);
+        const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+        const pagina = getComputedStyle(document.body).backgroundColor; const maus = [];
+        for (const el of document.querySelectorAll('main *')) {
+          if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || !el.offsetParent) continue;
+          let a = el; while (a !== document.body) { const e = getComputedStyle(a); if (e.backgroundColor !== 'rgba(0, 0, 0, 0)' || e.backgroundImage !== 'none') break; a = a.parentElement; }
+          if (a !== document.body) continue;
+          const [x, y] = [lum(getComputedStyle(el).color), lum(pagina)].sort((p, q) => q - p); const c = (x + 0.05) / (y + 0.05);
+          if (c < 4.5) maus.push(`${t}/${s || ''} ${el.textContent.trim().slice(0, 30)} ${c.toFixed(1)}`);
+        }
+        return maus;
+      }, [tab, sub]));
+    }
+  }
+  verifica('modo intermédio: texto sobre o fundo com contraste de 4,5:1', piores.length === 0, piores.slice(0, 5).join(' | '));
+  await L.p.evaluate(() => { localStorage.setItem('paleta', 'petroleo'); aplicarTemaPagina(); });
+  await L.p.reload(); await L.p.waitForSelector('.area');
+  verifica('modo intermédio mantém-se ao reabrir', (await L.p.evaluate(() => document.documentElement.dataset.tema)) === 'intermedio');
   await defs(L, 'geral');
   await L.p.click('[data-tema-opcao="escuro"]');
   await L.p.click('[data-tab="registo"]');
@@ -409,6 +444,10 @@ if (PARTE === 'local') {
   await defs(A, 'conta'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
   verifica('alterações sem sessão: pergunta se envia (M2)', /sem sessão/.test(await dialogo(A) || ''));
   await responder(A, true); await espera(2000);
+  await A.p.evaluate(() => { estado.dobrasAbertas.clear(); render(); });
+  verifica('listas de acesso recolhidas por defeito', (await A.p.locator('details.dobra').count()) === 3 && (await A.p.locator('details.dobra[open]').count()) === 0 && await A.p.isHidden('[data-form="add-emails"]'));
+  await A.p.click('[data-dobra="emails"] summary'); await espera(200); await A.p.evaluate(() => render());
+  verifica('lista aberta mantém-se aberta ao redesenhar', await A.p.isVisible('[data-form="add-emails"]') && await A.p.isHidden('[data-form="add-admins"]'));
   verifica('primeira conta fica administradora', (await A.p.evaluate(() => Sync.admin)) === true);
   await entrar(C, 'intruso@exemplo.pt');
   verifica('intruso sem acesso', (await acesso(C)) === 'sem-acesso');

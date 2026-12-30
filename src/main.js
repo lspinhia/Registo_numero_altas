@@ -529,16 +529,20 @@ const SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy=
 const SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
 const mqEscuro = matchMedia('(prefers-color-scheme: dark)');
 
+const SVG_MEIO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor"/></svg>';
+// O botão do cabeçalho percorre os três modos e mostra o ícone do modo seguinte.
+const TEMA_SEGUINTE = {
+  claro: ['intermedio', SVG_MEIO, 'Mudar para o modo intermédio'],
+  intermedio: ['escuro', SVG_LUA, 'Mudar para o modo escuro'],
+  escuro: ['claro', SVG_SOL, 'Mudar para o modo claro'],
+};
+const temaAtual = () => document.documentElement.getAttribute('data-tema') || 'claro';
+
 function aplicarTema() {
-  const t = preferenciaTema();
-  const escuro = t === 'escuro' || (t === 'auto' && mqEscuro.matches);
-  const cinzento = preferenciaPaleta() === 'cinzento';
-  document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
-  document.documentElement.setAttribute('data-paleta', cinzento ? 'cinzento' : 'petroleo');
-  const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', cinzento ? (escuro ? '#26282b' : '#2f343b') : (escuro ? '#0b2a31' : '#0b4f5c'));
+  globalThis.aplicarTemaPagina?.(); // tema.js
+  const [, icone, titulo] = TEMA_SEGUINTE[temaAtual()];
   const b = document.getElementById('btnTema');
-  if (b) { b.innerHTML = escuro ? SVG_SOL : SVG_LUA; b.title = escuro ? 'Mudar para tema claro' : 'Mudar para tema escuro'; }
+  if (b) { b.innerHTML = icone; b.title = titulo; b.setAttribute('aria-label', titulo); }
 }
 const definirTema = t => { localStorage.setItem('tema', t); aplicarTema(); if (estado.tab === 'definicoes') render(); };
 const definirPaleta = p => { localStorage.setItem('paleta', p); aplicarTema(); if (estado.tab === 'definicoes') render(); };
@@ -995,7 +999,11 @@ document.addEventListener('submit', e => {
   }
 });
 
-document.addEventListener('toggle', e => { if (e.target.matches?.('.faltas')) estado.faltasAbertas = e.target.open; }, true);
+document.addEventListener('toggle', e => {
+  if (e.target.matches?.('.faltas')) estado.faltasAbertas = e.target.open;
+  const dobra = e.target.dataset?.dobra;
+  if (dobra) e.target.open ? estado.dobrasAbertas.add(dobra) : estado.dobrasAbertas.delete(dobra);
+}, true);
 document.addEventListener('focusout', () => {
   setTimeout(() => { if (renderPendente && !(document.activeElement && document.activeElement.matches('input, select'))) render(); }, 50);
 });
@@ -1031,7 +1039,7 @@ if (canal) canal.onmessage = async ev => {
 
 mqEscuro.addEventListener('change', aplicarTema);
 document.getElementById('btnTema')?.addEventListener('click', () => {
-  definirTema(document.documentElement.getAttribute('data-tema') === 'escuro' ? 'claro' : 'escuro');
+  definirTema(TEMA_SEGUINTE[temaAtual()][0]);
 });
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();

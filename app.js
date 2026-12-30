@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.6.0";
+  var VERSAO = "2.7.0";
   var DATA_VERSAO = "2026-12-30";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -885,8 +885,10 @@
     mesCal: { ano: Number(_hoje.slice(0, 4)), mes: Number(_hoje.slice(5, 7)) - 1 },
     calAberto: true,
     vistaTotais: "dia",
-    abaDef: "conta",
+    abaDef: "geral",
     // separador das Definições
+    dobrasAbertas: /* @__PURE__ */ new Set(),
+    // secções abertas em Conta e Estrutura (recolhidas por defeito)
     manualAberto: /* @__PURE__ */ new Set(),
     areasAbertas: /* @__PURE__ */ new Set(),
     faltasAbertas: false,
@@ -3530,6 +3532,14 @@
     return Sync.estado;
   }
   var preferenciaTema = () => localStorage.getItem("tema") || "auto";
+  var PALETAS = [
+    ["petroleo", "Azul petr\xF3leo", "#12808f"],
+    ["cinzento", "Cinzento", "#6b7280"],
+    ["marinho", "Azul-marinho", "#3b66b0"],
+    ["verde", "Verde-floresta", "#2f8058"],
+    ["ameixa", "Ameixa", "#8d4c96"],
+    ["castanho", "Castanho", "#946639"]
+  ];
   var preferenciaPaleta = () => localStorage.getItem("paleta") || "petroleo";
   var instalada = () => matchMedia("(display-mode: standalone)").matches || matchMedia("(display-mode: window-controls-overlay)").matches || navigator.standalone === true;
   function plataforma() {
@@ -3567,10 +3577,11 @@
   function configurarVistaDefinicoes({ pedidoInstalacao: pedidoInstalacao2 }) {
     getPedidoInstalacao = pedidoInstalacao2;
   }
+  var dobra = (id, titulo, n, corpo, classe = "") => `<details class="dobra ${classe}" data-dobra="${id}" ${estado.dobrasAbertas.has(id) ? "open" : ""}>
+    <summary><h3>${titulo}</h3><span class="dobra-n">${n}</span></summary>${corpo}</details>`;
   function listaEmails(lista, rotulo) {
     const itens = Sync.config?.[lista] || [];
-    return `<div class="lista-acesso">
-    <h3>${rotulo}</h3>
+    return dobra(lista, rotulo, itens.length, `
     ${itens.length ? `<ul>${itens.map((e) => {
       const nome = limparNome(Sync.nomes[String(e).toLowerCase()]);
       return `<li><span class="ua"><span class="ua-nome ${nome ? "" : "sem"}">${nome ? esc(nome) : "Sem nome"}</span><span class="ua-email">${esc(e)}</span></span>
@@ -3580,7 +3591,7 @@
       <input type="text" name="nome" maxlength="${MAX_NOME}" placeholder="Nome (p. ex. Dr. Lu\xEDs Pinheiro)" aria-label="Nome do utilizador a adicionar">
       <input type="email" name="email" placeholder="nome@gmail.com" required aria-label="E-mail a adicionar">
       <button class="btn sec pequeno" type="submit">Adicionar</button>
-    </form></div>`;
+    </form>`, "lista-acesso");
   }
   function blocoSincronizacao() {
     if (!Sync.disponivel) return "";
@@ -3667,8 +3678,7 @@
     return `<h2 class="tit-seccao">Estrutura do Servi\xE7o</h2>
     <section class="cartao">
       <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova \xE1reas e enfermarias (por exemplo, conting\xEAncias). Mudar uma enfermaria de \xE1rea, arquiv\xE1-la ou torn\xE1-la facultativa vale a partir da data que indicar: os dias anteriores mant\xEAm os totais e a completude que tinham. S\xF3 pode remover o que foi criado por si e n\xE3o tem valores registados.</p>
-      <h3 class="est-subtit">\xC1reas</h3>
-      <ul class="lista-enf lista-areas">${listaAreas}</ul>
+      ${dobra("areas", "\xC1reas", nAtivas, `<ul class="lista-enf lista-areas">${listaAreas}</ul>
       <form class="form-enf form-area" data-form="add-area" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Conting\xEAncia)" required aria-label="Nome da nova \xE1rea">
         <input type="text" name="id" maxlength="12" placeholder="C\xF3digo (opcional, ex.: E)" aria-label="C\xF3digo da nova \xE1rea">
@@ -3677,9 +3687,8 @@
         </select>
         ${campoDesde("Nova \xE1rea")}
         <button type="submit" class="btn sec pequeno">Adicionar \xE1rea</button>
-      </form>
-      <h3 class="est-subtit" style="margin-top:16px">Enfermarias</h3>
-      ${porArea}
+      </form>`)}
+      ${dobra("enfermarias", "Enfermarias", ENF_LISTA.filter((e) => e.ativa).length, `${porArea}
       <form class="form-enf" data-form="add-enf" autocomplete="off">
         <input type="text" name="nome" maxlength="32" placeholder="Nome (ex.: Conting\xEAncia 1)" required aria-label="Nome da nova enfermaria">
         <input type="text" name="id" maxlength="12" placeholder="C\xF3digo (opcional, ex.: CONT1)" aria-label="C\xF3digo da nova enfermaria">
@@ -3689,7 +3698,7 @@
         ${campoDesde("Nova enfermaria")}
         <label class="interruptor"><input type="checkbox" name="opcional"><span class="pista"></span><span>Facultativa (n\xE3o afeta a completude)</span></label>
         <button type="submit" class="btn sec pequeno">Adicionar enfermaria</button>
-      </form>
+      </form>`)}
       <div class="fecho-periodo">
         <h3 class="tit" style="margin:14px 0 6px">Fecho de per\xEDodo</h3>
         <p class="info" style="margin-top:0">Bloqueia a edi\xE7\xE3o de registos at\xE9 \xE0 data selecionada (inclusive) para utilizadores n\xE3o administradores. Deixe vazio para manter todos os dias abertos.</p>
@@ -3733,13 +3742,13 @@
   }
   var vistaGeral = () => `<h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
-      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
-        ${[["auto", "Autom\xE1tico"], ["claro", "Claro"], ["escuro", "Escuro"]].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? "ativo" : ""}">${r}</button>`).join("")}
+      <div class="segmentado modos" role="group" aria-label="Modo" style="margin:0;box-shadow:none;background:var(--fundo)">
+        ${[["auto", "Autom\xE1tico"], ["claro", "Claro"], ["intermedio", "Interm\xE9dio"], ["escuro", "Escuro"]].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? "ativo" : ""}">${r}</button>`).join("")}
       </div>
-      <p class="info">\xABAutom\xE1tico\xBB segue a defini\xE7\xE3o do telem\xF3vel ou do computador. O bot\xE3o no cabe\xE7alho alterna rapidamente entre claro e escuro.</p>
+      <p class="info">\xABAutom\xE1tico\xBB segue a defini\xE7\xE3o do telem\xF3vel ou do computador (claro ou escuro). \xABInterm\xE9dio\xBB mant\xE9m as caixas claras sobre um fundo escuro. O bot\xE3o no cabe\xE7alho percorre os tr\xEAs modos.</p>
       <p class="info" style="margin-bottom:6px;font-weight:600">Cor</p>
-      <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
-        ${[["petroleo", "Azul petr\xF3leo"], ["cinzento", "Cinzento"]].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? "ativo" : ""}">${r}</button>`).join("")}
+      <div class="chips paletas" role="group" aria-label="Cor">
+        ${PALETAS.map(([k, r, cor]) => `<button class="chip ${preferenciaPaleta() === k ? "ativo" : ""}" data-paleta-opcao="${k}"><i style="background:${cor}"></i>${r}</button>`).join("")}
       </div>
     </section>
     ${blocoNotificacoes()}
@@ -3783,9 +3792,9 @@
       </details>
     </section>`;
   var ABAS_DEF = [
+    ["geral", "Geral", "Geral", vistaGeral, () => true],
     ["conta", "Conta e sincroniza\xE7\xE3o", "Conta", blocoSincronizacao, () => Sync.disponivel],
     ["estrutura", "Estrutura do Servi\xE7o", "Estrutura", blocoEstrutura, () => Sync.ativo && Sync.admin],
-    ["geral", "Geral", "Geral", vistaGeral, () => true],
     ["acerca", "Acerca", "Acerca", vistaAcerca, () => true]
   ];
   var IDS_ABAS_DEF = ABAS_DEF.map(([id]) => id);
@@ -4306,18 +4315,21 @@
   var SVG_SOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   var SVG_LUA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>';
   var mqEscuro = matchMedia("(prefers-color-scheme: dark)");
+  var SVG_MEIO = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17Z" fill="currentColor"/></svg>';
+  var TEMA_SEGUINTE = {
+    claro: ["intermedio", SVG_MEIO, "Mudar para o modo interm\xE9dio"],
+    intermedio: ["escuro", SVG_LUA, "Mudar para o modo escuro"],
+    escuro: ["claro", SVG_SOL, "Mudar para o modo claro"]
+  };
+  var temaAtual = () => document.documentElement.getAttribute("data-tema") || "claro";
   function aplicarTema() {
-    const t = preferenciaTema();
-    const escuro = t === "escuro" || t === "auto" && mqEscuro.matches;
-    const cinzento = preferenciaPaleta() === "cinzento";
-    document.documentElement.setAttribute("data-tema", escuro ? "escuro" : "claro");
-    document.documentElement.setAttribute("data-paleta", cinzento ? "cinzento" : "petroleo");
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) metaTheme.setAttribute("content", cinzento ? escuro ? "#26282b" : "#2f343b" : escuro ? "#0b2a31" : "#0b4f5c");
+    globalThis.aplicarTemaPagina?.();
+    const [, icone, titulo] = TEMA_SEGUINTE[temaAtual()];
     const b = document.getElementById("btnTema");
     if (b) {
-      b.innerHTML = escuro ? SVG_SOL : SVG_LUA;
-      b.title = escuro ? "Mudar para tema claro" : "Mudar para tema escuro";
+      b.innerHTML = icone;
+      b.title = titulo;
+      b.setAttribute("aria-label", titulo);
     }
   }
   var definirTema = (t) => {
@@ -4939,6 +4951,8 @@
   });
   document.addEventListener("toggle", (e) => {
     if (e.target.matches?.(".faltas")) estado.faltasAbertas = e.target.open;
+    const dobra2 = e.target.dataset?.dobra;
+    if (dobra2) e.target.open ? estado.dobrasAbertas.add(dobra2) : estado.dobrasAbertas.delete(dobra2);
   }, true);
   document.addEventListener("focusout", () => {
     setTimeout(() => {
@@ -5002,7 +5016,7 @@
   };
   mqEscuro.addEventListener("change", aplicarTema);
   document.getElementById("btnTema")?.addEventListener("click", () => {
-    definirTema(document.documentElement.getAttribute("data-tema") === "escuro" ? "claro" : "escuro");
+    definirTema(TEMA_SEGUINTE[temaAtual()][0]);
   });
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
