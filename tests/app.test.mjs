@@ -224,7 +224,16 @@ if (PARTE !== 'partilha') {
   verifica('vista anual renderiza evolução mensal', /Evolução mensal/.test(await L.p.textContent('main')) && (await L.p.locator('.grafico-svg').count()) === 1);
   await L.p.fill('#obsBusca', 'Duas altas');
   verifica('pesquisa de observações encontra resultado', /Área C/.test(await L.p.textContent('#obsResultados')));
-  await L.p.fill('#obsBusca', '');
+  await L.p.evaluate(() => editar(hojeIso(), r => { r.obs.B = 'Reunião clínica'; }, true));
+  await L.p.fill('#obsBusca', 'REUNIAO clinica');
+  verifica('pesquisa de observações ignora acentos e maiúsculas', /Reunião clínica/.test(await L.p.textContent('#obsResultados')));
+  verifica('listas e tabelas sem função de botão nos itens', (await L.p.locator('li[role="button"], tr[role="button"]').count()) === 0 && (await L.p.locator('#obsResultados li > button').count()) === 1);
+  await L.p.focus('#obsResultados .obs-botao'); await L.p.keyboard.press('Enter');
+  verifica('observação abre o dia pelo teclado', await L.p.evaluate(() => estado.vistaTotais === 'dia' && estado.data === hojeIso()));
+  await L.p.evaluate(() => editar(hojeIso(), r => { delete r.obs.B; }, true));
+  await L.p.click('[data-seg="mes"]');
+  await L.p.focus('.tab .linha-botao >> nth=0'); await L.p.keyboard.press('Enter');
+  verifica('linha da tabela abre o dia pelo teclado', await L.p.evaluate(() => estado.vistaTotais === 'dia'));
   await L.p.click('[data-seg="mes"]');
   verifica('segmentado com aria-pressed', (await L.p.getAttribute('[data-seg="mes"]', 'aria-pressed')) === 'true');
   // Média por coluna = soma ÷ dias com valor (M4)
@@ -262,6 +271,35 @@ if (PARTE !== 'partilha') {
   verifica('XLSX sem células de texto vazio (B3)', xlsxVazios === 0);
   const pdfObs = await L.p.evaluate(async () => { const b = await gerarPDF(estado.exp, construirTabelas(estado.exp)); return b.size; });
   verifica('PDF com observações gerado', pdfObs > 5000);
+  const contraste = await L.p.evaluate(() => {
+    const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(x => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const raiz = document.documentElement, antes = [raiz.dataset.tema, raiz.dataset.paleta];
+    const est = document.createElement('style'); est.textContent = '* { transition: none !important }'; document.head.append(est);
+    let pior = 99;
+    for (const tema of ['claro', 'escuro']) for (const paleta of ['', 'cinzento']) {
+      raiz.dataset.tema = tema; raiz.dataset.paleta = paleta;
+      document.querySelectorAll('.chip.ativo').forEach(el => { const s = getComputedStyle(el); const [a, b] = [lum(s.color), lum(s.backgroundColor)].sort((x, y) => y - x); pior = Math.min(pior, (a + 0.05) / (b + 0.05)); });
+    }
+    est.remove(); raiz.dataset.tema = antes[0] || ''; if (antes[1] === undefined) delete raiz.dataset.paleta; else raiz.dataset.paleta = antes[1];
+    return Math.round(pior * 100) / 100;
+  });
+  verifica('contraste dos botões selecionados ≥ 4,5:1 em todos os temas', contraste >= 4.5, `${contraste}:1`);
+  const muitas = await L.p.evaluate(async () => {
+    aplicarEstrutura({ areas: [...AREAS.map(a => ({ ...a })), ...[5, 6, 7, 8, 9, 10].map(n => ({ id: `X${n}`, nome: `Área suplementar ${n}`, cor: '#047857', ativa: true, ordem: n }))], enfermarias: ENF_LISTA.map(e => ({ ...e })) });
+    const f = { ...estado.exp, areas: new Set(AREAS.map(a => a.id)), aviso: 'teste de aviso' };
+    const txt = new TextDecoder('latin1').decode(await (await gerarPDF(f, construirTabelas(f))).arrayBuffer());
+    const csv = await gerarCSV(f, construirTabelas(f)).text();
+    const antes = estadoRegisto(dados.get(estado.data)).N;
+    editar(estado.data, r => zerarArea(r, AREA_POR_ID.X5), true);
+    const res = { cab: txt.match(/\(Per[^\n]*?\) Tj/)?.[0] || '', dez: txt.includes('suplementar 10'), aviso: txt.includes('Aviso: teste de aviso') && csv.includes('Aviso: teste de aviso'), antes, x5: valorCampo(dados.get(estado.data), 'man_X5') };
+    editar(estado.data, r => { PROPS_AREA.forEach(p => { delete r[p].X5; }); }, true);
+    aplicarEstrutura(null, false); try { localStorage.removeItem('estruturaLocal'); } catch { /* ignora */ }
+    render();
+    return res;
+  });
+  verifica('PDF: lista de muitas áreas quebra em linhas', muitas.dez && muitas.cab.length > 0 && !muitas.cab.includes('suplementar 10'), muitas.cab.slice(0, 200));
+  verifica('aviso de dados por confirmar consta do PDF e do CSV', muitas.aviso);
+  verifica('«Área sem altas» numa área sem enfermarias usa o total manual', muitas.x5 === 0);
   await L.p.check('[data-exp="excluirIncompletos"]', { force: true });
   verifica('opção «Excluir dias com registo incompleto»', /incompletos? excluídos?/.test(await L.p.textContent('.cartao p.info >> nth=4').catch(() => '')) || /excluíd/.test(await L.p.textContent('main')));
   await L.p.evaluate(() => { estado.exp.de = '2015-01-01'; render(); });
@@ -419,6 +457,19 @@ if (PARTE === 'local') {
   verifica('importação não substitui valor mais recente', (await valor(B, 'enf:3C', dataHoje)) !== 99);
   await B.p.evaluate(() => Sync.garantirPeriodo('2026-01-01', '2026-01-31')); await espera(1000);
   verifica('valor importado sincronizado (mês antigo obtido a pedido)', (await valor(B, 'enf:2F', '2026-01-15')) === 11);
+  // Exportação sem rede: avisa e só gera com confirmação
+  await B.p.click('[data-tab="exportar"]'); await espera(500);
+  verifica('com rede, período confirmado: sem aviso', (await B.p.evaluate(() => Sync.periodoPorConfirmar(hojeIso(), hojeIso()))) === false);
+  await B.ctx.setOffline(true); await espera(500);
+  await B.p.evaluate(() => { exportar('csv'); }); await esperarDialogo(B);
+  const txtSemRede = await dialogo(B) || '';
+  verifica('exportação sem rede pede confirmação', /podem faltar dias/.test(txtSemRede), txtSemRede.slice(0, 120));
+  if (txtSemRede) {
+    const [dl] = await Promise.all([B.p.waitForEvent('download'), responder(B, true)]);
+    verifica('ficheiro gerado sem rede leva o aviso', /Aviso: Ficheiro gerado sem ligação/.test(await readFile(await dl.path(), 'utf8')));
+  }
+  await B.ctx.setOffline(false); await espera(2500);
+  await B.p.click('[data-tab="registo"]');
   // Regressão 60 dias: recarregar com dia sincronizado >60 dias em meta (mas fora de Sync.remoto) não gera erro.
   await B.p.evaluate(() => { localStorage.setItem(Sync.chaveSincTotal(), '1'); });
   await B.p.reload(); await B.p.waitForSelector('.area'); await espera(3500);

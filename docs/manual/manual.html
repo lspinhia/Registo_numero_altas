@@ -204,7 +204,7 @@
     <p>O calendário mensal mostra, em cada dia com registo, o total de altas do Serviço e, por baixo, quando preenchidos, as altas retidas e as fora de área no formato <b>retidas/fora de área</b> (por exemplo, <b>1/2</b>; «—» quando um dos valores não está preenchido). <span class="novo">NOVO</span> As cores indicam o estado do registo:</p>
     <table>
       <tr><th style="width:30%">Aspeto</th><th>Significado</th></tr>
-      <tr><td>Fundo azul-claro</td><td><b>Registo completo</b>: as quatro áreas têm total (todas as enfermarias preenchidas, exceto a UCIMI, que é facultativa, ou total manual de altas).</td></tr>
+      <tr><td>Fundo azul-claro</td><td><b>Registo completo</b>: as quatro áreas têm total (todas as enfermarias preenchidas, exceto a UCIMI, que é facultativa, ou total manual de altas, obrigatório nas áreas sem enfermarias).</td></tr>
       <tr><td>Riscado, com contorno</td><td><b>Registo incompleto</b>: há pelo menos uma área sem total completo.</td></tr>
       <tr><td>Contorno</td><td>Dia de hoje.</td></tr>
       <tr><td>Fundo escuro</td><td>Dia selecionado.</td></tr>
@@ -224,9 +224,9 @@
       <h3>Semana <span class="novo">NOVO</span></h3>
       <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
       <h3>Mês e Ano</h3>
-      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b> (nacionais e 13 de junho, em Lisboa); gráfico de evolução; tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
+      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b> (nacionais e 13 de junho, em Lisboa); gráfico de evolução (um traço na base indica 0 altas; sem barra, dia sem registo); tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
       <h3>Observações do período</h3>
-      <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> no fim da página. Toque numa observação para abrir o dia.</p>
+      <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> (sem distinguir acentos) no fim da página. Toque numa observação para abrir o dia.</p>
       <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
     </div>
     <figure><img src="img/totais-semana.png" alt=""><figcaption>Totais: vista semanal</figcaption></figure>
@@ -252,7 +252,7 @@
         <tr><td><b>XLSX</b></td><td>Livro Excel com uma folha por indicador e uma folha «Resumo».</td></tr>
         <tr><td><b>PDF</b></td><td>Relatório paginado e pronto a imprimir, com uma secção por indicador, as observações e o resumo do período.</td></tr>
       </table>
-      <p>Todos os formatos incluem a coluna <b>Estado do registo</b> (no PDF, os dias incompletos estão marcados com †), os totais e as médias do período. Quando há observações das áreas selecionadas, o CSV e o XLSX têm uma coluna <b>Observações</b> e o PDF uma tabela própria. <span class="novo">NOVO</span></p>
+      <p>Todos os formatos incluem a coluna <b>Estado do registo</b> (no PDF, os dias incompletos estão marcados com †), os totais e as médias do período. Quando há observações das áreas selecionadas, o CSV e o XLSX têm uma coluna <b>Observações</b> e o PDF uma tabela própria. Sem rede, a app pede confirmação e o ficheiro leva um aviso, pois podem faltar dias. <span class="novo">NOVO</span></p>
       <figure style="margin-top:6px"><img src="img/exportar-botoes.png" alt="" style="width:80%"><figcaption>Botões de exportação</figcaption></figure>
     </div>
     <figure><img src="img/exportar.png" alt=""><figcaption>Período (com os atalhos de semana), indicadores e áreas</figcaption></figure>

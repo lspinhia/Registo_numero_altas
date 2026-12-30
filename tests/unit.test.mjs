@@ -456,10 +456,11 @@ describe('áreas configuráveis (v2.1)', () => {
     assert.equal(app.eval('ENF.CE1.area.id'), 'E');
     assert.equal(app.eval('TODOS_CAMPOS.includes("man_E") && TODOS_CAMPOS.includes("obs_E")'), true);
 
-    // Área ativa sem enfermarias obrigatórias (TMP) não bloqueia completude.
+    // Área ativa sem enfermarias (TMP) só fica completa com o total manual de altas.
     const areaTmp = app.eval('AREA_POR_ID.TMP');
     const recBase = { data: '2026-12-20', enf: { '3B': 1 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} };
-    assert.equal(app.call('areaCompleta', recBase, areaTmp), true);
+    assert.equal(app.call('areaCompleta', recBase, areaTmp), false);
+    assert.equal(app.call('areaCompleta', { ...recBase, man: { TMP: 0 } }, areaTmp), true);
 
     // Arquivar área E oculta-a em dias sem valores, mas mantém-na visível em dias com histórico (man_E / obs_E / CE1).
     app.eval(`
@@ -627,5 +628,21 @@ describe('dias em falta, feriados e plausibilidade (v2.3)', () => {
     S.aplicarEstrutura({ areas: S.AREAS.map(a => ({ ...a })), enfermarias: S.ENF_LISTA.map(e => ({ ...e, ...(e.id === '3B' ? { lotacao: 3 } : { lotacao: -2 }) })) });
     assert.equal(S.ENF_LISTA.find(e => e.id === '3C').lotacao, undefined);
     assert.match(S.avisosPlausibilidade(rec('2026-12-20', { '3B': 4 }), S.AREA_POR_ID.A, S.dados)[0], /4 excede a lotação \(3\)/);
+  });
+
+  it('área só com enfermarias facultativas não bloqueia a completude', () => {
+    const S = carregarApp().ctx;
+    S.aplicarEstrutura({ areas: S.AREAS.map(a => ({ ...a })), enfermarias: S.ENF_LISTA.map(e => ({ ...e, opcional: e.area === 'A' })) });
+    assert.equal(S.areaCompleta(rec('2026-12-20', {}), S.AREA_POR_ID.A), true);
+  });
+
+  it('pesquisa sem acentos e gráfico que distingue 0 altas de dia sem registo', () => {
+    const S = carregarApp().ctx;
+    assert.equal(S.semAcentos('Reunião de SERVIÇO'), 'reuniao de servico');
+    const g = S.graficoSvg([{ rotulo: '1', v: 0 }, { rotulo: '2', v: null }, { rotulo: '3', v: 5 }]);
+    assert.equal((g.match(/<rect/g) || []).length, 2);
+    assert.match(g, /graf-barra zero"[^>]*height="2\.0"/);
+    assert.match(g, /Traço na base: 0 altas/);
+    assert.doesNotMatch(S.graficoSvg([{ rotulo: '1', v: 3 }]), /Traço na base/);
   });
 });

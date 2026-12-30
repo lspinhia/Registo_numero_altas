@@ -16,7 +16,7 @@ import {
   limparNome, valorCampo, definirValorCampo, sanear, somaArea, manualArea,
   totalArea, divergeArea, divergeReal, temManual, totalServico, areaCompleta,
   estadoRegisto, textoArFa, rotuloCampo, estatisticasPeriodo, comparacaoPeriodo,
-  diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade,
+  diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, semAcentos,
 } from './calculos.js';
 import {
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
@@ -36,7 +36,7 @@ import {
   importarCopia, textoPdf,
 } from './exportar.js';
 import { vistaRegisto, atualizarResumo, atualizarDataFixa, areaTemValores } from './ui/registo.js';
-import { vistaTotais } from './ui/totais.js';
+import { vistaTotais, graficoSvg } from './ui/totais.js';
 import { vistaExportar, atalhosPeriodo, configurarVistaExportar } from './ui/exportar.js';
 import {
   vistaDefinicoes, ROTULOS_SYNC, chaveEstadoSync, preferenciaTema,
@@ -98,7 +98,9 @@ function zerarArea(r, areaAtual) {
     ? area.todasEnf.filter(e => temValorEnf(r, e.id)).map(e => e.id)
     : enfermariasDoDia(area, r).map(([id]) => id);
   ids.forEach(id => PROPS_ENF.forEach(p => { r[p][id] = 0; }));
-  PROPS_AREA.forEach(p => { delete r[p][area.id]; });
+  // Uma área em vigor sem enfermarias só pode ficar a 0 pelo total manual.
+  const soManual = area.ativa !== false && !ids.length;
+  PROPS_AREA.forEach(p => { if (soManual) r[p][area.id] = 0; else delete r[p][area.id]; });
 }
 
 async function desligarManual(id) {
@@ -644,7 +646,7 @@ document.addEventListener('click', async e => {
     if (!a || !(await podeEditar(data))) return;
     const atual = dados.get(data);
     const tem = areaTemValores(atual, a);
-    if (tem && !(await confirmar({ titulo: `Área sem altas (${a.nome})`, texto: `Já existem valores na ${a.nome} em ${fmtLonga(data)}. Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais? As observações mantêm-se.`, ok: 'Substituir' }))) return;
+    if (tem && !(await confirmar({ titulo: `Área sem altas (${a.nome})`, texto: `Já existem valores na ${a.nome} em ${fmtLonga(data)}. ${enfermariasDoDia(areaEm(a, data), atual, data).length ? `Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais?` : 'Pretende colocar a 0 os totais manuais desta área?'} As observações mantêm-se.`, ok: 'Substituir' }))) return;
     estado.manualAberto.delete(a.id);
     editarComDesfazer(data, r => zerarArea(r, a), `${a.nome} colocada a 0`);
     return;
@@ -681,7 +683,7 @@ document.addEventListener('click', async e => {
   }
   if (el.dataset.dia) {
     irPara(el.dataset.dia);
-    if (el.tagName === 'TR' || el.tagName === 'LI') { estado.vistaTotais = 'dia'; render(false); }
+    if (el.tagName === 'TR' || el.classList.contains('obs-botao')) { estado.vistaTotais = 'dia'; render(false); }
     return;
   }
   if (el.dataset.passo) {
@@ -806,7 +808,7 @@ document.addEventListener('click', async e => {
     case 'sync-admin': Sync.tornarAdmin(); break;
     case 'sync-verificar': Sync.desligarConfig(); Sync.verificarAcesso(); Sync.atualizarUI(); break;
     case 'apagar-tudo': {
-      if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
+      if (await confirmar({ titulo: 'Apagar todos os dados', texto: `Serão eliminados definitivamente ${pl(dados.size, 'dia', 'dias')} de registos deste dispositivo. Recomenda-se exportar antes uma cópia de segurança.`, ok: 'Apagar tudo', perigo: true })) {
         await BD.limpar(); await BD.limpar('meta'); await BD.limpar('pendentes');
         dados.clear(); meta.clear(); pendentesLocais.clear();
         canal?.postMessage({ tipo: 'limpar' });
@@ -901,18 +903,6 @@ document.addEventListener('keydown', e => {
     const todos = [...document.querySelectorAll('input[data-campo]')].filter(i => i.offsetParent !== null);
     const i = todos.indexOf(e.target);
     if (todos[i + 1]) todos[i + 1].focus(); else e.target.blur();
-  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-dia], li[data-dia]')) {
-    e.preventDefault();
-    irPara(e.target.dataset.dia);
-    estado.vistaTotais = 'dia';
-    render(false);
-  } else if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('tr[data-mes]')) {
-    e.preventDefault();
-    const [y, m] = e.target.dataset.mes.split('-').map(Number);
-    estado.mesCal = { ano: y, mes: m - 1 };
-    estado.vistaTotais = 'mes';
-    render(false);
-    garantirMes(estado.mesCal);
   }
 });
 
@@ -1034,7 +1024,7 @@ Object.assign(globalThis, {
   estadoEstrutura, aplicarEstrutura, areasAtivas, areasDoDia, areasDoPeriodo,
   enfermariasDoDia, enfermariasDoPeriodo, temValorArea,
   areasEm, areaEm, situacaoEm, aplicarVigencia, inicioDe, definirInicio, descreverAlteracoes, payloadEstrutura, fundirEstrutura,
-  importarCopia, exportarCopia,
+  importarCopia, exportarCopia, exportar, semAcentos, graficoSvg, valorCampo, zerarArea,
   sanearIdEnf, sanearIdArea, pareceDadosDoente,
   lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
   somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,

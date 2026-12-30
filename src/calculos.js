@@ -8,6 +8,8 @@ import {
 export const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const fmtNum = v => (v === null || v === undefined) ? '—' : String(v);
 export const fmtMedia = v => (v === null || v === undefined) ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+// Texto para pesquisa: sem acentos nem distinção de maiúsculas («reuniao» encontra «Reunião»).
+export const semAcentos = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 export const ehInteiro = v => Number.isInteger(v) && v >= 0;
 // Concordância em número: pl(1, 'dia', 'dias') → «1 dia»; pl(3, …) → «3 dias».
 export const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
@@ -132,14 +134,14 @@ export function divergeReal(rec, area, ind = 'alt') {
 }
 
 /* Completude do registo de um dia (indicador Altas), segundo a estrutura em vigor nessa data: uma área está completa quando está arquivada,
- * tem total manual de altas, não tem enfermarias obrigatórias ativas, ou tem todas preenchidas. */
+ * tem total manual de altas, ou tem preenchidas todas as enfermarias obrigatórias. Sem nenhuma enfermaria em vigor, só o total manual a completa. */
 export function areaCompleta(rec, area) {
   const a = areaEm(area, rec?.data);
   if (a.ativa === false) return true;
   if (manualArea(rec, a) !== null) return true;
-  const obrigatorias = a.todasEnf.filter(e => e.ativa !== false && !e.opcional);
-  if (!obrigatorias.length) return true;
-  return obrigatorias.every(e => valorEnf(rec, e.id) !== null);
+  const emVigor = a.todasEnf.filter(e => e.ativa !== false);
+  if (!emVigor.length) return false;
+  return emVigor.filter(e => !e.opcional).every(e => valorEnf(rec, e.id) !== null);
 }
 export function estadoRegisto(rec) {
   if (semContagens(rec)) return { cls: 'vazio', completo: false, n: 0, N: 0, txt: 'Sem registo' };

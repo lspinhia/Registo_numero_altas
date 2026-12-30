@@ -333,10 +333,10 @@ export const Sync = {
     });
   },
 
-  async garantirPeriodo(de, ate) {
-    if (!this.ativo) return false;
+  // Meses do período, anteriores à janela em escuta, ainda não confirmados com o servidor.
+  mesesPorObter(de, ate) {
     const corte = this.corte;
-    if (de >= corte) return false;
+    if (de >= corte) return [];
     const fim = ate < corte ? ate : somaDias(corte, -1);
     const meses = [];
     const agora = Date.now();
@@ -348,6 +348,19 @@ export const Sync = {
       const [y, mm] = m.split('-').map(Number);
       d = iso(new Date(y, mm, 1));
     }
+    return meses;
+  },
+
+  // Com sessão iniciada: os dados do período podem estar incompletos ou desatualizados neste dispositivo?
+  periodoPorConfirmar(de, ate) {
+    if (!this.user || this.acesso === 'sem-acesso' || this.acesso === 'sem-config') return false;
+    if (!this.ativo || !navigator.onLine || this.estado === 'sem-rede') return true;
+    return (ate >= this.corte && this.primeiraSincronizacao) || this.mesesPorObter(de, ate).length > 0;
+  },
+
+  async garantirPeriodo(de, ate) {
+    if (!this.ativo) return false;
+    const meses = this.mesesPorObter(de, ate);
     if (!meses.length) return false;
     const F = this.fb;
     try {

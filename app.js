@@ -1,7 +1,7 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.3.0";
-  var DATA_VERSAO = "2026-12-29";
+  var VERSAO = "2.3.1";
+  var DATA_VERSAO = "2026-12-30";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
   // src/datas.js
@@ -458,6 +458,7 @@
   var esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var fmtNum = (v) => v === null || v === void 0 ? "\u2014" : String(v);
   var fmtMedia = (v) => v === null || v === void 0 ? "\u2014" : v.toLocaleString("pt-PT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  var semAcentos = (s) => String(s ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   var ehInteiro = (v) => Number.isInteger(v) && v >= 0;
   var pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
   var CAMPO_RE = /^(enf|ret|fda|man|mret|mfda|obs)_([A-Z0-9]+)$/;
@@ -613,9 +614,9 @@
     const a = areaEm(area, rec?.data);
     if (a.ativa === false) return true;
     if (manualArea(rec, a) !== null) return true;
-    const obrigatorias = a.todasEnf.filter((e) => e.ativa !== false && !e.opcional);
-    if (!obrigatorias.length) return true;
-    return obrigatorias.every((e) => valorEnf(rec, e.id) !== null);
+    const emVigor = a.todasEnf.filter((e) => e.ativa !== false);
+    if (!emVigor.length) return false;
+    return emVigor.filter((e) => !e.opcional).every((e) => valorEnf(rec, e.id) !== null);
   }
   function estadoRegisto(rec) {
     if (semContagens(rec)) return { cls: "vazio", completo: false, n: 0, N: 0, txt: "Sem registo" };
@@ -1502,10 +1503,10 @@
         this.falha(e);
       });
     },
-    async garantirPeriodo(de, ate) {
-      if (!this.ativo) return false;
+    // Meses do período, anteriores à janela em escuta, ainda não confirmados com o servidor.
+    mesesPorObter(de, ate) {
       const corte = this.corte;
-      if (de >= corte) return false;
+      if (de >= corte) return [];
       const fim = ate < corte ? ate : somaDias(corte, -1);
       const meses = [];
       const agora = Date.now();
@@ -1517,6 +1518,17 @@
         const [y, mm] = m.split("-").map(Number);
         d = iso(new Date(y, mm, 1));
       }
+      return meses;
+    },
+    // Com sessão iniciada: os dados do período podem estar incompletos ou desatualizados neste dispositivo?
+    periodoPorConfirmar(de, ate) {
+      if (!this.user || this.acesso === "sem-acesso" || this.acesso === "sem-config") return false;
+      if (!this.ativo || !navigator.onLine || this.estado === "sem-rede") return true;
+      return ate >= this.corte && this.primeiraSincronizacao || this.mesesPorObter(de, ate).length > 0;
+    },
+    async garantirPeriodo(de, ate) {
+      if (!this.ativo) return false;
+      const meses = this.mesesPorObter(de, ate);
       if (!meses.length) return false;
       const F = this.fb;
       try {
@@ -2056,6 +2068,14 @@
     const ind = INDICADORES.filter((i) => f.ind.has(i.k)).map((i) => i.nome).join(", ");
     return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt, ind };
   }
+  var AVISO_POR_CONFIRMAR = "Ficheiro gerado sem liga\xE7\xE3o ao registo partilhado: podem faltar dias ou altera\xE7\xF5es de outros utilizadores.";
+  async function aceitarPorConfirmar() {
+    return confirmar({
+      titulo: "Dados por confirmar",
+      texto: "N\xE3o foi poss\xEDvel confirmar todos os dias deste per\xEDodo com o registo partilhado. O ficheiro ter\xE1 apenas o que existe neste dispositivo e levar\xE1 um aviso: podem faltar dias ou altera\xE7\xF5es de outros utilizadores. Pretende ger\xE1-lo mesmo assim?",
+      ok: "Gerar com aviso"
+    });
+  }
   var nomeFicheiro = (f, ext) => `altas_medicina_interna_${f.de}_a_${f.ate}.${ext}`;
   function linhasResumo(ts) {
     const base = ts[0];
@@ -2095,6 +2115,7 @@
     });
     L.push(["Total do per\xEDodo", "", "", ...inter((t, i) => num(t.somas[i]))].map(csvEsc).join(sep));
     L.push(["M\xE9dia di\xE1ria (dias com valor)", "", "", ...inter((t, i) => dec(t.medias[i]))].map(csvEsc).join(sep));
+    if (f.aviso) L.push(csvEsc(`Aviso: ${f.aviso}`));
     return new Blob(["\uFEFF" + L.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
   }
   function gerarHistoricoCSV(data, itens) {
@@ -2160,6 +2181,7 @@
     const cabR = cabResumo(ts);
     const res = [
       ["Registo de Altas \u2014 Servi\xE7o de Medicina Interna"],
+      ...f.aviso ? [["Aviso", f.aviso]] : [],
       ["Per\xEDodo", filt.periodo],
       ["Indicadores", filt.ind],
       ["\xC1reas", filt.areas],
@@ -2207,20 +2229,33 @@
     const filt = descricaoFiltros(f, base);
     const PRIM = [11, 79, 92];
     const fmtM = (v) => v === null ? "\u2014" : v.toLocaleString("pt-PT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(9.5);
+    const cabLinhas = doc.splitTextToSize(textoPdf(`Per\xEDodo: ${filt.periodo}   \xB7   \xC1reas: ${filt.areas}`), W - 24);
+    const hCab = 24 + (cabLinhas.length - 1) * 4.2;
     doc.setFillColor(...PRIM);
-    doc.rect(0, 0, W, 24, "F");
+    doc.rect(0, 0, W, hCab, "F");
     doc.setTextColor(255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(15);
     doc.text("Registo de Altas \u2014 Servi\xE7o de Medicina Interna", 12, 11);
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9.5);
-    doc.text(`Per\xEDodo: ${filt.periodo}   \xB7   \xC1reas: ${filt.areas}`, 12, 18);
-    doc.setTextColor(40);
+    doc.text(cabLinhas, 12, 18, { lineHeightFactor: 1.25 });
     doc.setFontSize(8.5);
+    let y = hCab + 6;
+    if (f.aviso) {
+      const l = doc.splitTextToSize(`Aviso: ${f.aviso}`, W - 24);
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(180, 83, 9);
+      doc.text(l, 12, y);
+      doc.setFont("helvetica", "normal");
+      y += l.length * 4;
+    }
+    doc.setTextColor(40);
     const enfLinhas = doc.splitTextToSize(`Enfermarias: ${filt.enf}   \xB7   Indicadores: ${filt.ind}`, W - 24);
-    doc.text(enfLinhas, 12, 30);
-    let y = 30 + enfLinhas.length * 4;
+    doc.text(enfLinhas, 12, y);
+    y += enfLinhas.length * 4;
     doc.text(`Dias com registo: ${base.nComRegisto}${base.nExcluidos ? ` (${base.nExcluidos} com registo incompleto exclu\xEDdos)` : ""}   \xB7   ${ts.map((t) => `${t.nomeInd}: ${t.somas[t.somas.length - 1] ?? 0}`).join("   \xB7   ")}`, 12, y);
     y += 6;
     const colTot = new Set(base.colunas.map((c, i) => c.tipo !== "enf" ? i + 2 : -1));
@@ -2388,7 +2423,7 @@
   }
   async function exportar(fmt, copyright = "") {
     onDescarregarObs();
-    const f = estado.exp;
+    let f = estado.exp;
     if (f.de > f.ate) {
       toast("A data inicial \xE9 posterior \xE0 data final");
       return;
@@ -2408,6 +2443,10 @@
     if (Sync.ativo && f.de < Sync.corte) {
       toast("A obter do registo partilhado os dias mais antigos\u2026");
       await Sync.garantirPeriodo(f.de, f.ate);
+    }
+    if (Sync.periodoPorConfirmar(f.de, f.ate)) {
+      if (!await aceitarPorConfirmar()) return;
+      f = { ...f, aviso: AVISO_POR_CONFIRMAR };
     }
     const t = construirTabelas(f);
     if (!t[0].linhas.length) {
@@ -2430,9 +2469,11 @@
       Sync.buscados.clear();
       await Sync.garantirPeriodo("2000-01-01", somaDias(hojeIso(), 365));
     }
+    const aviso = Sync.periodoPorConfirmar("2000-01-01", somaDias(hojeIso(), 365)) ? AVISO_POR_CONFIRMAR : "";
+    if (aviso && !await aceitarPorConfirmar()) return;
     const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data)).map((r) => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
     const { areas, enfermarias, fechadosAte } = payloadEstrutura();
-    const obj = { app: "registo-altas-mi", formato: 3, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), estrutura: { areas, enfermarias, fechadosAte }, dias };
+    const obj = { app: "registo-altas-mi", formato: 3, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), ...aviso ? { aviso } : {}, estrutura: { areas, enfermarias, fechadosAte }, dias };
     const blob = new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" });
     await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
   }
@@ -2684,7 +2725,7 @@
     <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? "" : "hidden"}>
       <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
       ${listaEnf.length ? `<div class="linha3 cab3"><button type="button" class="link ajuda-ind" data-acao="definicoes-ind">O que contar?</button><span>Altas</span><span>Retidas</span><span>Fora de \xE1rea</span></div>
-      ${listaEnf.map(([id, nome, meta2]) => linha(nome, "enf", "ret", "fda", id, nome, meta2 && meta2.ativa === false)).join("")}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta \xE1rea. Pode adicionar enfermarias em Defini\xE7\xF5es ou usar o total manual.</p>'}
+      ${listaEnf.map(([id, nome, meta2]) => linha(nome, "enf", "ret", "fda", id, nome, meta2 && meta2.ativa === false)).join("")}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta \xE1rea. O registo desta \xE1rea s\xF3 fica completo com o total manual.</p>'}
       <div class="obs-aviso" data-plaus="${esc(a.id)}" role="status" hidden></div>
       <div class="manual">
         <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? "checked" : ""} ${dis}><span class="pista"></span><span>Introduzir os totais da \xE1rea manualmente</span></label>
@@ -2823,11 +2864,11 @@
     const barras = pontos.map((p, i) => {
       const cx = pL + i * step + step / 2;
       const val = p.v;
-      const bh = val !== null && val !== void 0 ? Math.max(val > 0 ? 2 : 0, val / max * gH) : 0;
+      const bh = val !== null && val !== void 0 ? Math.max(2, val / max * gH) : 0;
       const by = pT + gH - bh;
       const rot = p.rotulo || "";
       const mostraRot = pontos.length <= 12 || i === 0 || i === pontos.length - 1 || i % 5 === 0;
-      return `${val !== null && val !== void 0 ? `<rect class="graf-barra${p.parcial ? " parcial" : ""}" x="${(cx - bW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"><title>${esc(p.tip || rot)}: ${val}</title></rect>` : ""}
+      return `${val !== null && val !== void 0 ? `<rect class="graf-barra${val === 0 ? " zero" : ""}${p.parcial ? " parcial" : ""}" x="${(cx - bW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"><title>${esc(p.tip || rot)}: ${val}</title></rect>` : ""}
       ${mostraRot ? `<text class="graf-lbl" x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(rot)}</text>` : ""}`;
     }).join("");
     const linhaMedia = media !== null ? `<line class="graf-media" x1="${pL}" y1="${y(media).toFixed(1)}" x2="${W - pR}" y2="${y(media).toFixed(1)}"/>` : "";
@@ -2838,7 +2879,7 @@
       <text class="graf-lbl" x="${pL - 4}" y="${pT + gH}" text-anchor="end">0</text>
       ${linhaMedia}${barras}
     </svg>
-    ${media !== null ? `<figcaption>Linha tracejada: m\xE9dia (${fmtMedia(media)}/ponto com valor).</figcaption>` : ""}
+    ${media !== null ? `<figcaption>Linha tracejada: m\xE9dia (${fmtMedia(media)}/ponto com valor).${pontos.some((p) => p.v === 0) ? " Tra\xE7o na base: 0 altas." : ""}</figcaption>` : ""}
   </figure>`;
   }
   function blocoComparacao(comp, rotulo) {
@@ -2857,8 +2898,9 @@
     <div><span class="gu-rot">Fins de semana e feriados</span><b class="gu-val">${fmtMedia(m.fds.media)}</b><small>${pl(m.fds.dias, "dia", "dias")} \xB7 ${pl(m.fds.soma, "alta", "altas")}</small></div>
   </section>`;
   }
+  var itemObs = (data, area, txt) => `<li><button type="button" class="obs-botao" data-dia="${data}"><span class="obs-quando">${fmtCurta(data)}</span> <b class="obs-area" style="${estiloCorArea(area)}">${esc(area.nome)}</b> \xB7 ${esc(txt)}</button></li>`;
   function blocoPesquisaObs() {
-    const q = (estado.obsBusca || "").trim().toLowerCase();
+    const q = semAcentos(estado.obsBusca).trim();
     const areaF = estado.obsAreaFiltro || "";
     const todas = [];
     for (const [s, rec] of dados.entries()) {
@@ -2866,7 +2908,7 @@
         if (areaF && a.id !== areaF) continue;
         const txt = obsArea(rec, a);
         if (!txt) continue;
-        if (q && !txt.toLowerCase().includes(q) && !fmtCurta(s).includes(q) && !a.nome.toLowerCase().includes(q)) continue;
+        if (q && !semAcentos(txt).includes(q) && !fmtCurta(s).includes(q) && !semAcentos(a.nome).includes(q)) continue;
         todas.push({ data: s, area: a, txt });
       }
     }
@@ -2882,7 +2924,7 @@
         </select>
       </div>
       <div id="obsResultados" class="obs-resultados">
-        ${visiveis.length ? `<ul class="lista-obs">${visiveis.map((o) => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="${estiloCorArea(o.area)}">${esc(o.area.nome)}</b> \xB7 ${esc(o.txt)}</li>`).join("")}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ""}` : '<p class="info" style="margin:8px 0 0">Sem observa\xE7\xF5es correspondentes.</p>'}
+        ${visiveis.length ? `<ul class="lista-obs">${visiveis.map((o) => itemObs(o.data, o.area, o.txt)).join("")}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ""}` : '<p class="info" style="margin:8px 0 0">Sem observa\xE7\xF5es correspondentes.</p>'}
       </div>
     </section>`;
   }
@@ -2960,10 +3002,10 @@
         areasVis.forEach((a) => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
         enfsPeriodo.forEach((id) => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
       });
-      linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observa\xE7\xF5es" aria-label="Com observa\xE7\xF5es">\u270E</span>` : ""}${er.completo ? "" : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">\u25D0</span>`}</td>${areasVis.map((a) => `<td class="${manualArea(rec, a) !== null ? "man" : ""}">${fmtNum(totalArea(rec, a))}</td>`).join("")}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+      linhas.push(`<tr data-dia="${s}"><td><button type="button" class="linha-botao" aria-label="Abrir ${fmtLonga(s)}">${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small></button>${obsDia.length ? ` <span class="marca-obs" title="Com observa\xE7\xF5es" aria-label="Com observa\xE7\xF5es">\u270E</span>` : ""}${er.completo ? "" : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">\u25D0</span>`}</td>${areasVis.map((a) => `<td class="${manualArea(rec, a) !== null ? "man" : ""}">${fmtNum(totalArea(rec, a))}</td>`).join("")}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
     }
     const cab = cabecalho(`${pl(nDias, "dia de registo", "dias de registo")}${nInc ? ` (${nInc} ${nInc === 1 ? "incompleto" : "incompletos"})` : ""}`);
-    const obs = dias.flatMap((s) => areasVis.filter((a) => obsArea(dados.get(s), a)).map((a) => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="${estiloCorArea(a)}">${esc(a.nome)}</b> \xB7 ${esc(obsArea(dados.get(s), a))}</li>`));
+    const obs = dias.flatMap((s) => areasVis.filter((a) => obsArea(dados.get(s), a)).map((a) => itemObs(s, a, obsArea(dados.get(s), a))));
     const blocoObs = obs.length ? `<h2 class="tit-seccao">Observa\xE7\xF5es ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join("")}</ul></section>` : "";
     if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">\u{1F5D3}\uFE0F</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
     const media = (o) => o.n ? fmtMedia(o.s / o.n) : "\u2014";
@@ -3057,7 +3099,7 @@
           }
         });
       }
-      linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${areasVis.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
+      linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}"><td><button type="button" class="linha-botao" aria-label="Abrir ${MESES[m]} de ${ano}">${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></button></td>${areasVis.map((a) => `<td>${porA[a.id]}</td>`).join("")}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
     }
     const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
@@ -3494,8 +3536,10 @@
     ids.forEach((id) => PROPS_ENF.forEach((p) => {
       r[p][id] = 0;
     }));
+    const soManual = area.ativa !== false && !ids.length;
     PROPS_AREA.forEach((p) => {
-      delete r[p][area.id];
+      if (soManual) r[p][area.id] = 0;
+      else delete r[p][area.id];
     });
   }
   async function desligarManual(id) {
@@ -4078,7 +4122,7 @@
       if (!a || !await podeEditar(data)) return;
       const atual = dados.get(data);
       const tem = areaTemValores(atual, a);
-      if (tem && !await confirmar({ titulo: `\xC1rea sem altas (${a.nome})`, texto: `J\xE1 existem valores na ${a.nome} em ${fmtLonga(data)}. Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais? As observa\xE7\xF5es mant\xEAm-se.`, ok: "Substituir" })) return;
+      if (tem && !await confirmar({ titulo: `\xC1rea sem altas (${a.nome})`, texto: `J\xE1 existem valores na ${a.nome} em ${fmtLonga(data)}. ${enfermariasDoDia(areaEm(a, data), atual, data).length ? `Pretende colocar a 0 todas as enfermarias da ${a.nome} e remover os totais manuais?` : "Pretende colocar a 0 os totais manuais desta \xE1rea?"} As observa\xE7\xF5es mant\xEAm-se.`, ok: "Substituir" })) return;
       estado.manualAberto.delete(a.id);
       editarComDesfazer(data, (r) => zerarArea(r, a), `${a.nome} colocada a 0`);
       return;
@@ -4117,7 +4161,7 @@
     }
     if (el.dataset.dia) {
       irPara(el.dataset.dia);
-      if (el.tagName === "TR" || el.tagName === "LI") {
+      if (el.tagName === "TR" || el.classList.contains("obs-botao")) {
         estado.vistaTotais = "dia";
         render(false);
       }
@@ -4331,7 +4375,7 @@
         Sync.atualizarUI();
         break;
       case "apagar-tudo": {
-        if (await confirmar({ titulo: "Apagar todos os dados", texto: `Ser\xE3o eliminados definitivamente ${dados.size} dias de registos deste dispositivo. Recomenda-se exportar antes uma c\xF3pia de seguran\xE7a.`, ok: "Apagar tudo", perigo: true })) {
+        if (await confirmar({ titulo: "Apagar todos os dados", texto: `Ser\xE3o eliminados definitivamente ${pl(dados.size, "dia", "dias")} de registos deste dispositivo. Recomenda-se exportar antes uma c\xF3pia de seguran\xE7a.`, ok: "Apagar tudo", perigo: true })) {
           await BD.limpar();
           await BD.limpar("meta");
           await BD.limpar("pendentes");
@@ -4442,18 +4486,6 @@
       const i = todos.indexOf(e.target);
       if (todos[i + 1]) todos[i + 1].focus();
       else e.target.blur();
-    } else if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr[data-dia], li[data-dia]")) {
-      e.preventDefault();
-      irPara(e.target.dataset.dia);
-      estado.vistaTotais = "dia";
-      render(false);
-    } else if ((e.key === "Enter" || e.key === " ") && e.target.matches("tr[data-mes]")) {
-      e.preventDefault();
-      const [y, m] = e.target.dataset.mes.split("-").map(Number);
-      estado.mesCal = { ano: y, mes: m - 1 };
-      estado.vistaTotais = "mes";
-      render(false);
-      garantirMes(estado.mesCal);
     }
   });
   document.addEventListener("submit", (e) => {
@@ -4661,6 +4693,11 @@
     fundirEstrutura,
     importarCopia,
     exportarCopia,
+    exportar,
+    semAcentos,
+    graficoSvg,
+    valorCampo,
+    zerarArea,
     sanearIdEnf,
     sanearIdArea,
     pareceDadosDoente,
