@@ -220,6 +220,35 @@ if (PARTE !== 'partilha') {
   verifica('pontos de cor visíveis nos totais', !!ponto && ponto.w > 0 && ponto.h > 0, JSON.stringify(ponto));
   verifica('vista mensal marca dias incompletos', (await L.p.locator('.marca-inc').count()) > 0);
   verifica('vista mensal com gráfico SVG e dias úteis vs fds', (await L.p.locator('.grafico-svg').count()) === 1 && (await L.p.locator('.grelha-uteis').count()) === 1);
+  // Médias só com dias completos, altas por cama e comparação homóloga (v2.4)
+  verifica('sem registos homólogos, a app di-lo', /^Sem registos em .*para comparar\.$/.test(await L.p.textContent('[data-homologo]')));
+  verifica('sem lotação, indica onde a definir', await L.p.isVisible('[data-sem-lotacao]'));
+  const v24 = await L.p.evaluate(async () => {
+    const espera = () => new Promise(r => setTimeout(r, 50));
+    const texto = s => document.querySelector(s)?.textContent.replace(/\s+/g, ' ').trim() || '';
+    const guardado = [...dados], cal = { ...estado.mesCal }, estr = ENF_LISTA.map(e => ({ ...e }));
+    const rec = (data, enf) => dados.set(data, { data, enf, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+    const todas = v => Object.fromEntries(ORDEM_ENF.map(i => [i, v]));
+    dados.clear();
+    rec('2025-03-10', todas(1)); rec('2025-03-11', { '3B': 0 });
+    rec('2026-03-10', todas(2)); rec('2026-03-11', { '3B': 4 });
+    aplicarEstrutura({ areas: AREAS.map(a => ({ ...a })), enfermarias: estr.map(e => (e.id === '3B' ? { ...e, lotacao: 12 } : e)) });
+    estado.mesCal = { ano: 2026, mes: 2 }; render();
+    const ler = () => [texto('.heroi .n'), texto('.heroi .sub'), texto('[data-homologo]'), texto('.graf-wrap figcaption')];
+    const antes = ler(), camas = texto('[data-camas="3B"]');
+    document.getElementById('soCompletos').click(); await espera();
+    const depois = ler(), pref = localStorage.getItem('mediasCompletos');
+    estado.vistaTotais = 'ano'; render();
+    const ano = [texto('.heroi .sub'), texto('[data-homologo]')];
+    document.getElementById('soCompletos').click(); await espera();
+    dados.clear(); guardado.forEach(([k, v]) => dados.set(k, v));
+    aplicarEstrutura(null); estado.mesCal = cal; estado.vistaTotais = 'mes'; render();
+    return { antes, camas, depois, pref, ano };
+  });
+  verifica('comparação homóloga da média diária', /\+8,0 altas\/dia \(\+133%\) face a março de 2025 \(6,0\/dia\)/.test(v24.antes[2]) && /média de 14,0/.test(v24.antes[1]), v24.antes.join(' | '));
+  verifica('médias só com dias completos, sem alterar o total', v24.antes[0] === '28' && v24.depois[0] === '28' && /média de 24,0 altas por dia completo \(1 dia incompleto excluído\)/.test(v24.depois[1]) && /\+12,0 .*\(12,0\/dia\)/.test(v24.depois[2]) && /24,0\/dia completo/.test(v24.depois[3]) && v24.pref === '1', v24.depois.join(' | '));
+  verifica('vista anual: média e comparação homóloga', /média de 24,0/.test(v24.ano[0]) && /face a (igual período de )?2025/.test(v24.ano[1]), v24.ano.join(' | '));
+  verifica('altas por cama', /12 ?2 ?6 ?0,50$/.test(v24.camas), v24.camas);
   await L.p.click('[data-seg="ano"]');
   verifica('vista anual renderiza evolução mensal', /Evolução mensal/.test(await L.p.textContent('main')) && (await L.p.locator('.grafico-svg').count()) === 1);
   await L.p.fill('#obsBusca', 'Duas altas');

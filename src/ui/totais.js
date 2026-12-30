@@ -10,10 +10,12 @@ import {
   esc, fmtNum, fmtMedia, pl, valorEnf, totalArea, manualArea,
   somaArea, totalServico, divergeArea, divergeReal, origemArea, obsArea,
   enfRegistadas, estadoRegisto, semContagens, estatisticasPeriodo,
-  comparacaoPeriodo, diasComparaveis, mediasSemanaFds, semAcentos,
+  comparacaoPeriodo, diasComparaveis, mediasSemanaFds, semAcentos, fmtRacio,
+  diasHomologos, diasParaMedia, altasPorCama,
 } from '../calculos.js';
 import { dados } from '../bd.js';
 import { estado, getHoje } from '../estado.js';
+import { Sync } from '../sync.js';
 import { SVG, blocoData, blocoCalendario } from './registo.js';
 
 export function grelhaInd(itens, max) {
@@ -36,11 +38,11 @@ const itemEnf = (rec, id, ponto = false, cor = null) => ({
 });
 
 // Gráfico de barras leve em SVG (zero dependências externas, acessível e compatível com tema claro/escuro).
-export function graficoSvg(pontos, titulo = 'Evolução das altas') {
+export function graficoSvg(pontos, titulo = 'Evolução das altas', soCompletos = false) {
   if (!pontos.length) return '';
   const vals = pontos.map(p => p.v ?? 0);
   const max = Math.max(1, ...vals);
-  const comValor = pontos.filter(p => p.v !== null && p.v !== undefined);
+  const comValor = pontos.filter(p => p.v !== null && p.v !== undefined && !(soCompletos && p.parcial));
   const media = comValor.length ? comValor.reduce((a, p) => a + p.v, 0) / comValor.length : null;
   const W = 540, H = 136, pL = 28, pR = 8, pT = 14, pB = 22;
   const gW = W - pL - pR, gH = H - pT - pB;
@@ -67,7 +69,7 @@ export function graficoSvg(pontos, titulo = 'Evolução das altas') {
       <text class="graf-lbl" x="${pL - 4}" y="${pT + gH}" text-anchor="end">0</text>
       ${linhaMedia}${barras}
     </svg>
-    ${media !== null ? `<figcaption>Linha tracejada: média (${fmtMedia(media)}/ponto com valor).${pontos.some(p => p.v === 0) ? ' Traço na base: 0 altas.' : ''}</figcaption>` : ''}
+    ${media !== null ? `<figcaption>Linha tracejada: média (${fmtMedia(media)}/${soCompletos ? 'dia completo' : 'ponto com valor'}).${pontos.some(p => p.v === 0) ? ' Traço na base: 0 altas.' : ''}</figcaption>` : ''}
   </figure>`;
 }
 
@@ -80,8 +82,40 @@ function blocoComparacao(comp, rotulo) {
   return `<div class="comparacao">${dif} face ${rotulo} (${fmtMedia(comp.mediaAnterior)}/dia)</div>`;
 }
 
+// Comparação com o mesmo período do ano anterior. Sem registos nesse período, di-lo, se os dados estiverem confirmados.
+function blocoHomologo(dias, dHom, nomePeriodo) {
+  const cmp = diasComparaveis(dias, dHom, getHoje(), dados);
+  if (!cmp.atual.length) return '';
+  const anterior = cmp.parcial ? diasHomologos(cmp.atual) : dHom;
+  const stats = ds => estatisticasPeriodo(diasParaMedia(ds, dados, estado.soCompletos), dados);
+  const ant = stats(anterior);
+  if (!ant.nAlt) {
+    return Sync.periodoPorConfirmar(dHom[0], dHom[dHom.length - 1]) ? ''
+      : `<div class="sub" data-homologo>Sem ${estado.soCompletos ? 'dias completos' : 'registos'} em ${cmp.parcial ? 'igual período de ' : ''}${nomePeriodo} para comparar.</div>`;
+  }
+  const comp = comparacaoPeriodo(stats(cmp.atual), ant);
+  return comp ? `<div data-homologo>${blocoComparacao(comp, `a ${cmp.parcial ? 'igual período de ' : ''}${nomePeriodo}`)}</div>` : '';
+}
+
+const opcaoCompletos = () => `<label class="interruptor opcao-completos"><input type="checkbox" id="soCompletos" ${estado.soCompletos ? 'checked' : ''}><span class="pista"></span><span>Médias só com dias completos</span></label>`;
+const textoMedia = (media, nFora) => `média de ${media} altas por dia ${estado.soCompletos ? 'completo' : 'com registo'}${estado.soCompletos && nFora ? ` (${pl(nFora, 'dia incompleto excluído', 'dias incompletos excluídos')})` : ''}`;
+
+function blocoCamas(dias, ids, titulo) {
+  const linhas = altasPorCama(dias, dados, ids).filter(l => l.dias);
+  const com = linhas.filter(l => l.camas), sem = linhas.filter(l => !l.camas);
+  if (!com.length) {
+    return Sync.admin || !Sync.disponivel ? `<h2 class="tit-seccao">Altas por cama ${titulo}</h2><section class="cartao"><p class="info" data-sem-lotacao>Para ver as altas por cama, indique a lotação de cada enfermaria em Definições.</p></section>` : '';
+  }
+  const nome = l => esc(ENF[l.id]?.nome || l.id);
+  return `<h2 class="tit-seccao">Altas por cama ${titulo}</h2>
+    <section class="cartao"><div class="tabela-wrap"><table class="tab tab-camas">
+      <thead><tr><th scope="col">Enfermaria</th><th scope="col">Camas</th><th scope="col">Dias</th><th scope="col">Altas</th><th scope="col">Altas por cama</th></tr></thead>
+      <tbody>${com.sort((a, b) => b.racio - a.racio).map(l => `<tr data-camas="${esc(l.id)}"><td>${nome(l)}</td><td>${l.camas}</td><td>${l.dias}</td><td>${l.altas}</td><td class="tot">${fmtRacio(l.racio)}</td></tr>`).join('')}</tbody>
+    </table></div><p class="info">Altas registadas na enfermaria ÷ lotação atual. «Dias» são os dias com altas registadas na enfermaria: só são comparáveis enfermarias com um número de dias semelhante.${sem.length ? ` Sem lotação indicada: ${sem.map(nome).join(', ')}.` : ''}</p></section>`;
+}
+
 function blocoUteisFds(dias) {
-  const m = mediasSemanaFds(dias, dados);
+  const m = mediasSemanaFds(diasParaMedia(dias, dados, estado.soCompletos), dados);
   if (!m.uteis.dias && !m.fds.dias) return '';
   return `<section class="cartao grelha-uteis">
     <div><span class="gu-rot">Dias úteis (exceto feriados)</span><b class="gu-val">${fmtMedia(m.uteis.media)}</b><small>${pl(m.uteis.dias, 'dia', 'dias')} · ${pl(m.uteis.soma, 'alta', 'altas')}</small></div>
@@ -161,10 +195,11 @@ function vistaTotaisDia() {
     <section class="cartao">${grelhaInd(porEnf, maxEnf)}</section>`;
 }
 
-function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
+function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null, homologo = null) {
   const linhas = [];
-  const acc = () => ({ s: 0, n: 0 });
-  const junta = (o, v) => { if (v !== null) { o.s += v; o.n++; } };
+  // s: soma de todos os dias; ms e n: soma e número de dias que contam para a média.
+  const acc = () => ({ s: 0, ms: 0, n: 0 });
+  const junta = (o, v, conta) => { if (v !== null) { o.s += v; if (conta) { o.ms += v; o.n++; } } };
   const areasVis = areasDoPeriodo(dias, dados);
   const enfsPeriodo = [...new Set(areasVis.flatMap(a => enfermariasDoPeriodo(a, dias, dados).map(([id]) => id)))];
   const somaA = Object.fromEntries(INDICADORES.map(i => [i.k, Object.fromEntries(areasVis.map(a => [a.id, acc()]))]));
@@ -186,11 +221,12 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
     if (er.cls === 'vazio') continue;
     nDias++;
     if (!er.completo) nInc++;
+    const conta = er.completo || !estado.soCompletos;
     const t = {};
     INDICADORES.forEach(i => {
-      t[i.k] = totalServico(rec, AREAS, i.k); junta(somaT[i.k], t[i.k]);
-      areasVis.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
-      enfsPeriodo.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
+      t[i.k] = totalServico(rec, AREAS, i.k); junta(somaT[i.k], t[i.k], conta);
+      areasVis.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k), conta));
+      enfsPeriodo.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k), conta));
     });
     linhas.push(`<tr data-dia="${s}"><td><button type="button" class="linha-botao" aria-label="Abrir ${fmtLonga(s)}">${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small></button>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${areasVis.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
@@ -198,33 +234,36 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
   const obs = dias.flatMap(s => areasVis.filter(a => obsArea(dados.get(s), a)).map(a => itemObs(s, a, obsArea(dados.get(s), a))));
   const blocoObs = obs.length ? `<h2 class="tit-seccao">Observações ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join('')}</ul></section>` : '';
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
-  const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
+  const media = o => o.n ? fmtMedia(o.ms / o.n) : '—';
   const maxE = Math.max(1, ...Object.values(somaE.alt).map(o => o.s));
   const maxA = Math.max(1, ...Object.values(somaA.alt).map(o => o.s));
   const cmp = diasAnterior ? diasComparaveis(dias, diasAnterior, getHoje(), dados) : null;
-  const comp = cmp ? comparacaoPeriodo(estatisticasPeriodo(cmp.atual, dados), estatisticasPeriodo(cmp.anterior, dados)) : null;
+  const comp = cmp ? comparacaoPeriodo(...[cmp.atual, cmp.anterior].map(ds => estatisticasPeriodo(diasParaMedia(ds, dados, estado.soCompletos), dados))) : null;
   return `${cab}
     <section class="cartao heroi"><div class="rot">Total de altas do Serviço ${txt.noPeriodo}</div><div class="n">${somaT.alt.s}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${somaT.ret.s}</b></span><span>Fora de área <b>${somaT.fda.s}</b></span></div>
-      <div class="sub">média de ${media(somaT.alt)} altas por dia com registo</div>
+      <div class="sub">${textoMedia(media(somaT.alt), nInc)}</div>
       ${blocoComparacao(comp, cmp?.parcial ? txt.rotAnteriorParcial : txt.rotAnterior)}
+      ${homologo ? blocoHomologo(dias, homologo.dias, homologo.nome) : ''}
       <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${somaA.alt[a.id].s}</span>`).join('')}</div></section>
+    ${opcaoCompletos()}
     ${blocoUteisFds(dias)}
     <h2 class="tit-seccao">Evolução diária</h2>
-    <section class="cartao">${graficoSvg(pontosGraf, `Altas ${txt.noPeriodo}`)}</section>
+    <section class="cartao">${graficoSvg(pontosGraf, `Altas ${txt.noPeriodo}`, estado.soCompletos)}</section>
     <h2 class="tit-seccao">Totais diários</h2>
     <section class="cartao"><div class="tabela-wrap"><table class="tab">
       <thead><tr><th scope="col">Dia</th>${areasVis.map(a => `<th scope="col" title="${esc(a.nome)}">${esc(a.id)}</th>`).join('')}<th scope="col">Altas</th><th scope="col" class="sep">Retidas</th><th scope="col">Fora de área</th></tr></thead>
       <tbody>${linhas.join('')}</tbody>
       <tfoot><tr><td>Total</td>${areasVis.map(a => `<td>${somaA.alt[a.id].s}</td>`).join('')}<td>${somaT.alt.s}</td><td class="sep">${somaT.ret.s}</td><td>${somaT.fda.s}</td></tr>
       <tr><td>Média/dia</td>${areasVis.map(a => `<td>${media(somaA.alt[a.id])}</td>`).join('')}<td>${media(somaT.alt)}</td><td class="sep">${media(somaT.ret)}</td><td>${media(somaT.fda)}</td></tr></tfoot>
-    </table></div><p class="info">Colunas das áreas (${areasVis.map(a => esc(a.id)).join(', ')}): altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias com valor nessa coluna. ${nObs ? ' ✎ dia com observações.' : ''} Toque ou clique num dia para o abrir.</p></section>
+    </table></div><p class="info">Colunas das áreas (${areasVis.map(a => esc(a.id)).join(', ')}): altas por área; * total da área introduzido manualmente; ◐ registo incompleto (nem todas as áreas têm total completo). Média/dia: soma da coluna ÷ número de dias${estado.soCompletos ? ' completos' : ''} com valor nessa coluna. ${nObs ? ' ✎ dia com observações.' : ''} Toque ou clique num dia para o abrir.</p></section>
     <h2 class="tit-seccao">Por área ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(areasVis.map(a => ({ nome: a.nome, cor: a.cor, ponto: true, alt: somaA.alt[a.id].s, ret: somaA.ret[a.id].s, fda: somaA.fda[a.id].s })), maxA)}
       <p class="info">Soma dos totais diários de cada área (incluindo totais introduzidos manualmente).</p></section>
     <h2 class="tit-seccao">Por enfermaria ${txt.noPeriodo}</h2>
     <section class="cartao">${grelhaInd(enfsPeriodo.map(id => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || '#0b4f5c', ponto: true, alt: somaE.alt[id].s, ret: somaE.ret[id].s, fda: somaE.fda[id].s })), maxE)}
-      <p class="info">Soma dos valores registados por enfermaria (não inclui totais de área introduzidos apenas manualmente).</p></section>${blocoObs}`;
+      <p class="info">Soma dos valores registados por enfermaria (não inclui totais de área introduzidos apenas manualmente).</p></section>
+    ${blocoCamas(dias, enfsPeriodo, txt.noPeriodo)}${blocoObs}`;
 }
 
 function vistaTotaisMes() {
@@ -236,7 +275,7 @@ function vistaTotaisMes() {
       <button class="icone" data-acao="mes-ant" aria-label="Mês anterior">${SVG.esq}</button>
       <h2>${nomeMes(ano, mes)}<small>${sub}</small></h2>
       <button class="icone" data-acao="mes-seg" aria-label="Mês seguinte">${SVG.dir}</button></div>`,
-  { rotDia: s => s.slice(8), rotGraf: s => s.slice(8), noPeriodo: 'no mês', nestePeriodo: 'neste mês', doPeriodo: 'do mês', rotAnterior: 'ao mês anterior', rotAnteriorParcial: 'a igual período do mês anterior' }, diasAnt);
+  { rotDia: s => s.slice(8), rotGraf: s => s.slice(8), noPeriodo: 'no mês', nestePeriodo: 'neste mês', doPeriodo: 'do mês', rotAnterior: 'ao mês anterior', rotAnteriorParcial: 'a igual período do mês anterior' }, diasAnt, { dias: diasHomologos(dias), nome: nomeMes(ano - 1, mes) });
 }
 
 function vistaTotaisSemana() {
@@ -277,6 +316,9 @@ function vistaTotaisAno() {
     }
     linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}"><td><button type="button" class="linha-botao" aria-label="Abrir ${MESES[m]} de ${ano}">${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></button></td>${areasVis.map(a => `<td>${porA[a.id]}</td>`).join('')}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
   }
+  const diasComRegisto = diasAno.filter(d => !semContagens(dados.get(d)));
+  const nInc = diasComRegisto.length - diasParaMedia(diasComRegisto, dados, true).length;
+  const stMedia = estatisticasPeriodo(diasParaMedia(diasAno, dados, estado.soCompletos), dados);
   const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
     <h2>Ano de ${ano}<small>${pl(nDias, 'dia de registo', 'dias de registo')}</small></h2>
@@ -293,8 +335,10 @@ function vistaTotaisAno() {
   return `${cab}
     <section class="cartao heroi"><div class="rot">Total de altas do Serviço em ${ano}</div><div class="n">${totAlt}</div>
       <div class="ind-heroi"><span>Altas retidas <b>${totRet}</b></span><span>Fora de área <b>${totFda}</b></span></div>
-      <div class="sub">média de ${fmtMedia(nDias ? totAlt / nDias : null)} altas por dia com registo</div>
+      <div class="sub">${textoMedia(fmtMedia(stMedia.nAlt ? stMedia.totalAlt / stMedia.nAlt : null), nInc)}</div>
+      ${blocoHomologo(diasAno, diasHomologos(diasAno), String(ano - 1))}
       <div class="chips-areas">${areasVis.map(a => `<span>${esc(a.nome)}: ${somaA[a.id]}</span>`).join('')}</div></section>
+    ${opcaoCompletos()}
     ${blocoUteisFds(diasAno)}
     <h2 class="tit-seccao">Evolução mensal</h2>
     <section class="cartao">${graficoSvg(pontosMes, `Altas mensais em ${ano}`)}</section>
@@ -305,7 +349,8 @@ function vistaTotaisAno() {
       <tfoot><tr><td>Total</td>${areasVis.map(a => `<td>${somaA[a.id]}</td>`).join('')}<td>${totAlt}</td><td class="sep">${totRet}</td><td>${totFda}</td></tr></tfoot>
     </table></div><p class="info">Toque ou clique num mês para abrir o respetivo resumo mensal.</p></section>
     <h2 class="tit-seccao">Por enfermaria em ${ano}</h2>
-    <section class="cartao">${grelhaInd(enfsPeriodo.map(id => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || '#0b4f5c', ponto: true, alt: somaE.alt[id], ret: somaE.ret[id], fda: somaE.fda[id] })), maxE)}</section>`;
+    <section class="cartao">${grelhaInd(enfsPeriodo.map(id => ({ nome: ENF[id]?.nome || id, cor: ENF[id]?.area?.cor || '#0b4f5c', ponto: true, alt: somaE.alt[id], ret: somaE.ret[id], fda: somaE.fda[id] })), maxE)}</section>
+    ${blocoCamas(diasAno, enfsPeriodo, `em ${ano}`)}`;
 }
 
 export function vistaTotais() {

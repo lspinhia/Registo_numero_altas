@@ -17,6 +17,7 @@ export const estado = {
   manualAberto: new Set(),
   areasAbertas: new Set(),
   faltasAbertas: false,
+  soCompletos: localStorage.getItem('mediasCompletos') === '1', // médias dos Totais só com dias completos
   exp: {
     de: `${_hoje.slice(0, 8)}01`,
     ate: _hoje,
