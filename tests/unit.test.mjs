@@ -406,6 +406,41 @@ describe('funcionalidades v2.0 (estrutura dinâmica, PII, analytics e histórico
     assert.deepEqual(JSON.parse(r), [5, 5, true, 5, 31, 30, false, 1, 4, 0, 0]);
   });
 
+  it('período homólogo do ano anterior, com anos bissextos (v2.4)', () => {
+    const h = (de, ate) => JSON.parse(app.eval(`(() => { const l = []; for (let d = '${de}'; d <= '${ate}'; d = somaDias(d, 1)) l.push(d); const r = diasHomologos(l); return JSON.stringify([r[0], r[r.length - 1], r.length]); })()`));
+    assert.deepEqual(h('2026-12-01', '2026-12-31'), ['2025-12-01', '2025-12-31', 31]);
+    assert.deepEqual(h('2026-12-01', '2026-12-05'), ['2025-12-01', '2025-12-05', 5]);
+    assert.deepEqual(h('2028-02-01', '2028-02-29'), ['2027-02-01', '2027-02-28', 28]);
+    assert.deepEqual(h('2029-02-01', '2029-02-28'), ['2028-02-01', '2028-02-29', 29]);
+    assert.deepEqual(h('2028-01-01', '2028-03-10'), ['2027-01-01', '2027-03-10', 69]);
+    assert.deepEqual(h('2028-01-01', '2028-12-31'), ['2027-01-01', '2027-12-31', 365]);
+    assert.equal(app.eval('diasHomologos([]).length'), 0);
+  });
+
+  it('médias só com dias completos e altas por cama (v2.4)', () => {
+    const r = JSON.parse(app.eval(`(() => {
+      const rec = (data, enf) => ({ data, enf, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, obs: {} });
+      dados.clear();
+      dados.set('2026-12-01', rec('2026-12-01', Object.fromEntries(ORDEM_ENF.map(i => [i, 2]))));
+      dados.set('2026-12-02', rec('2026-12-02', { '3B': 3 }));
+      const dias = ['2026-12-01', '2026-12-02', '2026-12-03'];
+      const enf = ENF_LISTA.map(e => (e.id === '3B' ? { ...e, lotacao: 20 } : { ...e }));
+      aplicarEstrutura({ areas: AREAS.map(a => ({ ...a })), enfermarias: enf });
+      const camas = altasPorCama(dias, dados, ['3B', '3C']);
+      const f = { de: dias[0], ate: dias[2], areas: new Set(AREAS.map(a => a.id)), enf: new Set(ORDEM_ENF), ind: new Set(['alt', 'ret']) };
+      const ts = construirTabelas(f), l = linhasResumo(ts), so = construirTabelas({ ...f, ind: new Set(['ret']) });
+      const out = [diasParaMedia(dias, dados, false).length, diasParaMedia(dias, dados, true), camas, cabResumo(ts).slice(-2), l[0].camas, l[0].porCama, l[1].porCama, l[2].camas, cabResumo(so).length];
+      aplicarEstrutura(null); dados.clear();
+      return JSON.stringify(out.concat(cabResumo(ts).length));
+    })()`));
+    assert.equal(r[0], 3);
+    assert.deepEqual(r[1], ['2026-12-01']);
+    assert.deepEqual(r[2], [{ id: '3B', camas: 20, altas: 5, dias: 2, racio: 0.25 }, { id: '3C', camas: null, altas: 2, dias: 1, racio: null }]);
+    assert.deepEqual(r[3], ['Lotação (camas)', 'Altas por cama']);
+    assert.deepEqual(r.slice(4, 9), [20, 0.25, null, null, 4]);
+    assert.equal(r[9], 6, 'sem lotação indicada, o resumo mantém as colunas anteriores');
+  });
+
   it('gera CSV de histórico com BOM UTF-8 e escape', async () => {
     const blob = app.eval(`gerarHistoricoCSV('2026-12-29', [{ campo: 'obs_A', v: 'Nota "1"; ok', ts: 1735490000000, por: 'ana@exemplo.pt' }])`);
     const bytes = new Uint8Array(await blob.arrayBuffer());

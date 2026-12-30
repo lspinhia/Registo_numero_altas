@@ -16,7 +16,7 @@ import {
   limparNome, valorCampo, definirValorCampo, sanear, somaArea, manualArea,
   totalArea, divergeArea, divergeReal, temManual, totalServico, areaCompleta,
   estadoRegisto, textoArFa, rotuloCampo, estatisticasPeriodo, comparacaoPeriodo,
-  diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, semAcentos,
+  diasComparaveis, diasHomologos, diasParaMedia, altasPorCama, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, semAcentos,
 } from './calculos.js';
 import {
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
@@ -33,7 +33,7 @@ import { Sync, configurarSync, nomeDe } from './sync.js';
 import {
   configurarExportar, construirTabela, construirTabelas, gerarCSV,
   gerarHistoricoCSV, gerarXLSX, gerarPDF, entregar, exportar, exportarCopia,
-  importarCopia, textoPdf,
+  importarCopia, textoPdf, linhasResumo, cabResumo,
 } from './exportar.js';
 import { vistaRegisto, atualizarResumo, atualizarDataFixa, areaTemValores } from './ui/registo.js';
 import { vistaTotais, graficoSvg } from './ui/totais.js';
@@ -227,13 +227,21 @@ async function podeEditar(data = estado.data) {
 function garantirMes({ ano, mes }) {
   const de = `${ano}-${pad(mes + 1)}-01`, ate = `${ano}-${pad(mes + 1)}-${pad(ultimoDiaMes(ano, mes))}`;
   Sync.garantirPeriodo(de, ate).then(mudou => { if (mudou) renderRemoto(); });
+  // A vista mensal compara com o mês anterior e com o mesmo mês do ano anterior.
+  if (estado.tab === 'totais' && estado.vistaTotais === 'mes') {
+    for (const d of [new Date(ano, mes - 1, 1), new Date(ano - 1, mes, 1)]) {
+      const m = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+      Sync.garantirPeriodo(`${m}-01`, `${m}-${pad(ultimoDiaMes(d.getFullYear(), d.getMonth()))}`).then(mudou => { if (mudou) renderRemoto(); });
+    }
+  }
 }
 function garantirSemana(data) {
   const de = inicioSemana(data);
   Sync.garantirPeriodo(de, somaDias(de, 6)).then(mudou => { if (mudou) renderRemoto(); });
 }
 function garantirAno(ano) {
-  Sync.garantirPeriodo(`${ano}-01-01`, `${ano}-12-31`).then(mudou => { if (mudou) renderRemoto(); });
+  // Inclui o ano anterior, para a comparação homóloga.
+  for (const a of [ano, ano - 1]) Sync.garantirPeriodo(`${a}-01-01`, `${a}-12-31`).then(mudou => { if (mudou) renderRemoto(); });
 }
 
 function irPara(data) {
@@ -426,7 +434,7 @@ async function editarEnfermaria(id) {
       <label class="campo" style="margin:0 0 12px">Área<select id="enfAreaNovo">${optsArea}</select></label>
       <label class="interruptor" style="margin:0 0 12px"><input type="checkbox" id="enfOpcionalNovo" ${enf.opcional ? 'checked' : ''}><span class="pista"></span><span>Enfermaria facultativa (não afeta a completude)</span></label>
       <label class="campo" style="margin:0 0 6px">Lotação (camas)<input type="number" id="enfLotacao" inputmode="numeric" min="1" max="${MAX_LOTACAO}" step="1" value="${enf.lotacao || ''}"></label>
-      <p class="info" style="margin:0 0 14px">Opcional. Se um valor registado a exceder, a app pede que o confirme, sem impedir o registo.</p>
+      <p class="info" style="margin:0 0 14px">Opcional. Permite calcular as altas por cama (Totais). Se um valor registado a exceder, a app pede que o confirme, sem impedir o registo.</p>
       ${campoData('enfDesde', 'Mudança de área ou de caráter facultativo a partir de', getHoje(), NOTA_VIGENCIA)}`,
     ok: 'Guardar',
   });
@@ -887,6 +895,10 @@ document.addEventListener('change', e => {
     estado.exp.vazios = el.checked; render();
   } else if (el.matches('[data-exp="excluirIncompletos"]')) {
     estado.exp.excluirIncompletos = el.checked; render();
+  } else if (el.id === 'soCompletos') {
+    estado.soCompletos = el.checked;
+    localStorage.setItem('mediasCompletos', el.checked ? '1' : '0');
+    render();
   } else if (el.matches('[data-notif="app"]')) {
     localStorage.setItem('notifApp', el.checked ? '1' : '0');
   } else if (el.matches('[data-notif="sistema"]')) {
@@ -1029,7 +1041,7 @@ Object.assign(globalThis, {
   lerDataTexto, inicioSemana, semanaIso, somaDias, hojeIso, periodoValido,
   somaArea, totalArea, divergeArea, divergeReal, areaCompleta, estadoRegisto,
   semContagens, registoVazio, textoArFa, limparObs, limparNome, sanear, textoPdf,
-  estatisticasPeriodo, comparacaoPeriodo, diasComparaveis, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, feriado, pascoa,
+  estatisticasPeriodo, comparacaoPeriodo, diasComparaveis, diasHomologos, diasParaMedia, altasPorCama, linhasResumo, cabResumo, mediasSemanaFds, diasEmFalta, avisosPlausibilidade, feriado, pascoa,
   construirTabela, construirTabelas, gerarCSV, gerarHistoricoCSV, gerarXLSX, gerarPDF,
   BD, dados, meta, pendentesLocais, marcarPendente, limparPendentes,
   estado, diaFechado, confirmar, toast, toastDesfazer, obsPendentes,

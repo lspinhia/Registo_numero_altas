@@ -104,7 +104,7 @@
       <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
       <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
     </table>
-    <div class="nota"><p><b>Novidades das versões 2.0 a 2.3.</b> <b>Dias em falta</b> e avisos de valores a confirmar (secção 4); Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
+    <div class="nota"><p><b>Novidades das versões 2.0 a 2.4.</b> <b>Altas por cama</b>, <b>comparação homóloga</b> e médias só com dias completos (secção 6); <b>Dias em falta</b> e avisos de valores a confirmar (secção 4); Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
   </div>
 </section>
 
@@ -221,13 +221,15 @@
       <p>O separador <b>Totais</b> tem quatro vistas: <b>Dia</b>, <b>Semana</b>, <b>Mês</b> e <b>Ano</b>.</p>
       <h3>Dia</h3>
       <p>Total do Serviço no dia, com altas retidas e fora de área; o total e a origem de cada área (soma das enfermarias ou total manual), com a discriminação por enfermaria e a observação da área, se existir; e a lista das enfermarias ordenada pelo número de altas.</p>
-      <h3>Semana <span class="novo">NOVO</span></h3>
+      <h3>Semana</h3>
       <p>Semana civil de <b>segunda-feira a domingo</b>, numerada segundo a norma ISO 8601 (a semana 1 é a que contém a primeira quinta-feira do ano; por isso, os primeiros dias de janeiro podem pertencer à última semana do ano anterior). A semana mostrada é a que contém a data selecionada; as setas ‹ › passam à semana anterior ou seguinte. O conteúdo é o mesmo da vista mensal, limitado aos sete dias.</p>
       <h3>Mês e Ano</h3>
-      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias); médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b> (nacionais e 13 de junho, em Lisboa); gráfico de evolução (um traço na base indica 0 altas; sem barra, dia sem registo); tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
+      <p>Totais e comparação da média diária com a do período anterior (num mês ou semana em curso, com igual número de dias) e, no mês e no ano, com o <b>mesmo período do ano anterior</b>, se tiver registos <span class="novo">NOVO</span>; médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b> (nacionais e 13 de junho, em Lisboa); gráfico de evolução (um traço na base indica 0 altas; sem barra, dia sem registo); tabela por dia (ou mês) e somas por área e enfermaria. Toque numa linha para abrir o dia.</p>
+      <h3>Altas por cama <span class="novo">NOVO</span></h3>
+      <p>Nas vistas de semana, mês e ano: altas de cada enfermaria a dividir pela lotação indicada em Definições. Compare só enfermarias com um número de dias semelhante.</p>
       <h3>Observações do período</h3>
       <p>Nas vistas de semana, mês e ano, os dias com observações estão marcados com ✎, com <b>pesquisa por texto</b> (sem distinguir acentos) no fim da página. Toque numa observação para abrir o dia.</p>
-      <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
+      <div class="nota"><p><b>Médias.</b> A média diária de cada coluna é a soma dessa coluna a dividir pelo número de dias com valor nessa coluna. A opção <b>Médias só com dias completos</b> exclui os dias incompletos das médias, sem alterar os totais. O símbolo ◐ assinala dias com registo incompleto e o asterisco (*) totais de área introduzidos manualmente.</p></div>
     </div>
     <figure><img src="img/totais-semana.png" alt=""><figcaption>Totais: vista semanal</figcaption></figure>
   </div>
@@ -308,7 +310,7 @@
       <thead><tr><th>Operação</th><th>Efeito</th></tr></thead>
       <tbody>
         <tr><td><b>Mudar de área</b> ou tornar facultativa</td><td>Vale a partir da data indicada; os dias anteriores mantêm os totais por área e a completude. Se deixar a data vazia, corrige todo o histórico.</td></tr>
-        <tr><td><b>Lotação (camas)</b></td><td>Opcional. A app assinala, sem bloquear, os valores que a excedam.</td></tr>
+        <tr><td><b>Lotação (camas)</b></td><td>Opcional. Permite calcular as altas por cama; a app assinala, sem bloquear, os valores que a excedam. Uma alteração aplica-se a todas as datas.</td></tr>
         <tr><td><b>Em funcionamento desde</b></td><td>Antes desta data, a enfermaria ou a área não conta para a completude.</td></tr>
         <tr><td><b>Arquivar</b> / <b>Reativar</b></td><td>A partir da data indicada. Os valores já registados nunca se perdem.</td></tr>
         <tr><td><b>↑ ↓</b></td><td>Alteram a ordem de apresentação no registo, nos totais e na exportação.</td></tr>

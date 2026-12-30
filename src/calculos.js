@@ -1,6 +1,6 @@
-import { lerDataTexto, ehFimSemana, feriado, somaDias } from './datas.js';
+import { lerDataTexto, ehFimSemana, feriado, somaDias, pad, ultimoDiaMes } from './datas.js';
 import {
-  AREAS, AREA_POR_ID, ENF, ORDEM_ENF, areasEm, areaEm, enfermariasDoDia,
+  AREAS, AREA_POR_ID, ENF, ENF_LISTA, ORDEM_ENF, areasEm, areaEm, enfermariasDoDia,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, MAX_OBS, MAX_NOME,
 } from './estrutura.js';
 
@@ -10,6 +10,7 @@ export const fmtNum = v => (v === null || v === undefined) ? '—' : String(v);
 export const fmtMedia = v => (v === null || v === undefined) ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 // Texto para pesquisa: sem acentos nem distinção de maiúsculas («reuniao» encontra «Reunião»).
 export const semAcentos = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const fmtRacio = v => (v === null || v === undefined) ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const ehInteiro = v => Number.isInteger(v) && v >= 0;
 // Concordância em número: pl(1, 'dia', 'dias') → «1 dia»; pl(3, …) → «3 dias».
 export const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
@@ -194,6 +195,36 @@ export function diasComparaveis(dias, diasAnterior, hoje, dadosMap) {
   if (!dias.length || dias[dias.length - 1] < hoje) return { atual: dias, anterior: diasAnterior, parcial: false };
   const atual = dias.filter(d => d < hoje || (d === hoje && estadoRegisto(dadosMap.get(d)).completo));
   return { atual, anterior: diasAnterior.slice(0, atual.length), parcial: atual.length < dias.length };
+}
+
+// Período homólogo: do mesmo mês e dia do ano anterior ao último dia correspondente. O fim de fevereiro
+// corresponde sempre ao fim de fevereiro (28 ou 29).
+export function diasHomologos(dias) {
+  if (!dias.length) return [];
+  const passar = (s, fim) => {
+    const [a, m, d] = s.split('-').map(Number);
+    const ult = ultimoDiaMes(a - 1, m - 1);
+    const dia = fim && d === ultimoDiaMes(a, m - 1) ? ult : Math.min(d, ult);
+    return `${a - 1}-${pad(m)}-${pad(dia)}`;
+  };
+  const ate = passar(dias[dias.length - 1], true);
+  const res = [];
+  for (let d = passar(dias[0], false); d <= ate; d = somaDias(d, 1)) res.push(d);
+  return res;
+}
+
+// Dias a usar nas médias: todos ou, por opção, só os de registo completo.
+export const diasParaMedia = (dias, dadosMap, soCompletos) => (soCompletos ? dias.filter(d => estadoRegisto(dadosMap.get(d)).completo) : dias);
+
+// Altas por cama no período, por enfermaria com lotação indicada: soma das altas registadas ÷ lotação atual.
+export const lotacaoEnf = id => ENF_LISTA.find(e => e.id === id)?.lotacao || null;
+export function altasPorCama(dias, dadosMap, ids) {
+  return ids.map(id => {
+    const camas = lotacaoEnf(id);
+    let altas = 0, n = 0;
+    for (const s of dias) { const v = valorEnf(dadosMap.get(s), id); if (v !== null) { altas += v; n++; } }
+    return { id, camas, altas, dias: n, racio: camas && n ? altas / camas : null };
+  });
 }
 
 // Dias úteis face a fins de semana e feriados (nacionais e municipal de Lisboa).

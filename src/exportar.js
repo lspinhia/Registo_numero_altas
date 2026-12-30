@@ -8,7 +8,7 @@ import {
 } from './datas.js';
 import {
   fmtNum, obsArea, estadoRegisto, valorEnfNaArea, manualArea, somaArea, totalArea, totalServico,
-  sanear, valorCampo, definirValorCampo, novoRec, rotuloCampo, limparNome, campoValido, pl,
+  sanear, valorCampo, definirValorCampo, novoRec, rotuloCampo, limparNome, campoValido, pl, lotacaoEnf, fmtRacio,
 } from './calculos.js';
 import {
   dados, meta, obterMeta, guardarMeta, gravarLocal, marcarPendente, verTs, tsNum,
@@ -112,19 +112,24 @@ async function aceitarPorConfirmar() {
 
 export const nomeFicheiro = (f, ext) => `altas_medicina_interna_${f.de}_a_${f.ate}.${ext}`;
 
+// Altas por cama no resumo: só com o indicador Altas e alguma enfermaria exportada com lotação.
+export const resumoComCamas = ts => ts.some(t => t.ind === 'alt') && ts[0].colunas.some(c => c.tipo === 'enf' && lotacaoEnf(c.id));
 export function linhasResumo(ts) {
   const base = ts[0];
   const tAlt = ts.find(t => t.ind === 'alt');
+  const comCamas = resumoComCamas(ts);
   return base.colunas.map((c, i) => ({
     rot: c.tipo === 'enf' ? [c.area.nome, c.rot] : c.tipo === 'area' ? [c.area.nome, 'Total da área'] : [base.rotTotal, ''],
     totais: ts.map(t => t.somas[i]),
     dias: base.linhas.filter((l, j) => ts.some(t => t.linhas[j].valores[i] !== null)).length,
     mediaAlt: tAlt ? tAlt.medias[i] : null,
+    camas: comCamas && c.tipo === 'enf' ? lotacaoEnf(c.id) : null,
+    porCama: comCamas && c.tipo === 'enf' && lotacaoEnf(c.id) && tAlt.somas[i] !== null ? tAlt.somas[i] / lotacaoEnf(c.id) : null,
     tipo: c.tipo, cor: c.area?.cor,
   }));
 }
 
-export const cabResumo = ts => ['Área', 'Enfermaria / total', ...ts.map(t => `Total — ${t.nomeInd}`), 'Dias com registo', ...(ts.some(t => t.ind === 'alt') ? ['Média diária de altas'] : [])];
+export const cabResumo = ts => ['Área', 'Enfermaria / total', ...ts.map(t => `Total — ${t.nomeInd}`), 'Dias com registo', ...(ts.some(t => t.ind === 'alt') ? ['Média diária de altas'] : []), ...(resumoComCamas(ts) ? ['Lotação (camas)', 'Altas por cama'] : [])];
 export const notasCombinadas = (ts, j) => ts.map(t => t.linhas[j].notas).filter(Boolean).join('; ');
 
 const csvEsc = v => {
@@ -220,6 +225,7 @@ export async function gerarXLSX(f, ts) {
   ts.forEach(t => X.utils.book_append_sheet(wb, folhaDiaria(X, t), t.nomeInd));
 
   const cabR = cabResumo(ts);
+  const comMedia = ts.some(t => t.ind === 'alt'), comCamas = resumoComCamas(ts);
   const res = [
     ['Registo de Altas — Serviço de Medicina Interna'],
     ...(f.aviso ? [['Aviso', f.aviso]] : []),
@@ -233,13 +239,14 @@ export async function gerarXLSX(f, ts) {
     ['Gerado em', new Date().toLocaleString('pt-PT')],
     [],
     cabR,
-    ...linhasResumo(ts).map(r => [r.rot[0], r.rot[1], ...r.totais, r.dias, ...(cabR.length > ts.length + 3 ? [r.mediaAlt] : [])]),
+    ...linhasResumo(ts).map(r => [r.rot[0], r.rot[1], ...r.totais, r.dias, ...(comMedia ? [r.mediaAlt] : []), ...(comCamas ? [r.camas, r.porCama === null ? null : Math.round(r.porCama * 100) / 100] : [])]),
   ];
   const r0 = res.findIndex(l => l === cabR) + 1;
   const ws2 = X.utils.aoa_to_sheet(res);
-  ws2['!cols'] = [{ wch: 30 }, { wch: 22 }, ...ts.map(() => ({ wch: 22 })), { wch: 16 }, { wch: 20 }];
-  const cMed = cabR.length - 1;
-  if (cabR.length > ts.length + 3) for (let r = r0; r < res.length; r++) { const ref = X.utils.encode_cell({ r, c: cMed }); if (ws2[ref] && ws2[ref].t === 'n') ws2[ref].z = '0.0'; }
+  ws2['!cols'] = [{ wch: 30 }, { wch: 22 }, ...ts.map(() => ({ wch: 22 })), { wch: 16 }, { wch: 20 }, ...(comCamas ? [{ wch: 16 }, { wch: 16 }] : [])];
+  const formatar = (c, z) => { for (let r = r0; r < res.length; r++) { const ref = X.utils.encode_cell({ r, c }); if (ws2[ref] && ws2[ref].t === 'n') ws2[ref].z = z; } };
+  if (comMedia) formatar(ts.length + 3, '0.0');
+  if (comCamas) formatar(cabR.length - 1, '0.00');
   X.utils.book_append_sheet(wb, ws2, 'Resumo');
 
   const buf = X.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
@@ -383,7 +390,7 @@ export async function gerarPDF(f, ts, copyright = '') {
 
   const resumo = linhasResumo(ts);
   const cabR = cabResumo(ts);
-  const comMedia = cabR.length > ts.length + 3;
+  const comMedia = ts.some(t => t.ind === 'alt'), comCamas = resumoComCamas(ts);
   if (y > H - 50) { doc.addPage(); y = 16; }
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(...PRIM);
   doc.text('Resumo do período', 10, y);
@@ -392,7 +399,7 @@ export async function gerarPDF(f, ts, copyright = '') {
   autoTable(doc, {
     startY: y + 3,
     head: [cabR.map(h => h.replace('Total — ', ''))],
-    body: resumo.map(r => [r.rot[0], r.rot[1], ...r.totais.map(fmtNum), String(r.dias), ...(comMedia ? [fmtM(r.mediaAlt)] : [])]),
+    body: resumo.map(r => [r.rot[0], r.rot[1], ...r.totais.map(fmtNum), String(r.dias), ...(comMedia ? [fmtM(r.mediaAlt)] : []), ...(comCamas ? [fmtNum(r.camas), fmtRacio(r.porCama)] : [])]),
     theme: 'striped',
     margin: { left: 10, right: 10, bottom: 14 },
     tableWidth: Math.min(W - 20, 220),
