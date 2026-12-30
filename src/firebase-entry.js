@@ -9,4 +9,4 @@ export {
   query, where, writeBatch, runTransaction, onSnapshot, connectFirestoreEmulator, arrayUnion, arrayRemove, deleteField,
   terminate, clearIndexedDbPersistence, serverTimestamp, orderBy, limit,
 } from 'firebase/firestore';
-export { initializeAppCheck, ReCaptchaV3Provider } from 'firebase/app-check';
+export { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken as getAppCheckToken } from 'firebase/app-check';

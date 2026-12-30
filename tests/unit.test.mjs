@@ -441,6 +441,19 @@ describe('funcionalidades v2.0 (estrutura dinâmica, PII, analytics e histórico
     assert.equal(r[9], 6, 'sem lotação indicada, o resumo mantém as colunas anteriores');
   });
 
+  it('arrumação das cópias automáticas: 30 mais recentes e a primeira de cada mês (v2.5)', () => {
+    const r = JSON.parse(app.eval(`(() => {
+      const nomes = ['copia_registo_altas_2026-01-02.json', 'relatorio.pdf', 'copia_auto_registo_altas_2026-01-02.json.bak'];
+      for (let d = '2026-09-10'; d <= '2026-12-30'; d = somaDias(d, 1)) nomes.push('copia_auto_registo_altas_' + d + '.json');
+      const apagar = new Set(copiasAApagar(nomes));
+      return JSON.stringify([nomes.filter(n => !apagar.has(n)), copiasAApagar(nomes.slice(0, 20)).length]);
+    })()`));
+    const datas = r[0].slice(3).map(n => n.slice(25, 35));
+    assert.equal(r[0].length, 3 + 30 + 3, 'os ficheiros alheios nunca são apagados');
+    assert.deepEqual(datas.slice(0, 4), ['2026-09-10', '2026-10-01', '2026-11-01', '2026-12-01']);
+    assert.equal(r[1], 0);
+  });
+
   it('gera CSV de histórico com BOM UTF-8 e escape', async () => {
     const blob = app.eval(`gerarHistoricoCSV('2026-12-29', [{ campo: 'obs_A', v: 'Nota "1"; ok', ts: 1735490000000, por: 'ana@exemplo.pt' }])`);
     const bytes = new Uint8Array(await blob.arrayBuffer());

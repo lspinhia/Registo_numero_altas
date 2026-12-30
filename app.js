@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.4.0";
+  var VERSAO = "2.5.0";
   var DATA_VERSAO = "2026-12-30";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -1146,6 +1146,10 @@
     },
     descarregarObsPendentes: () => {
     },
+    aposSincronizar: () => {
+    },
+    aoLimpar: async () => {
+    },
     plataforma: () => ({ so: "outro", nav: "outro" }),
     instalada: () => false
   };
@@ -1166,6 +1170,8 @@
     acesso: "desconhecido",
     config: null,
     avisoRecusa: "",
+    appCheck: "",
+    // '' (por configurar), 'a-verificar', 'ok' ou 'erro'
     estado: "desligado",
     erro: "",
     cancelarDias: null,
@@ -1200,6 +1206,13 @@
     get admin() {
       return this.acesso === "autorizado" && !!this.config?.admins?.includes(this.email);
     },
+    // Conta só de consulta: vê e exporta, mas não altera o registo.
+    get leitor() {
+      return this.acesso === "autorizado" && this.temPapel("leitores") && !this.temPapel("admins") && !this.temPapel("emails");
+    },
+    temPapel(lista, email = this.email) {
+      return (this.config?.[lista] || []).some((x) => String(x).toLowerCase() === email);
+    },
     get ativo() {
       return !!this.user && this.acesso === "autorizado";
     },
@@ -1210,6 +1223,9 @@
     pendentesProprios() {
       return [...pendentesLocais.values()].filter((p) => !p.por || p.por === this.email);
     },
+    porEnviar() {
+      return this.leitor ? 0 : this.pendentesProprios().length;
+    },
     async iniciar() {
       if (!window.FIREBASE_CONFIG) return;
       this.disponivel = true;
@@ -1219,7 +1235,14 @@
         const F = this.fb = window.FB;
         const appFb = F.initializeApp(window.FIREBASE_CONFIG);
         if (window.FIREBASE_APPCHECK_SITE_KEY) {
-          F.initializeAppCheck(appFb, { provider: new F.ReCaptchaV3Provider(window.FIREBASE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+          this.appCheck = "a-verificar";
+          const ac = F.initializeAppCheck(appFb, { provider: new F.ReCaptchaEnterpriseProvider(window.FIREBASE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+          F.getAppCheckToken(ac).then(() => {
+            this.appCheck = "ok";
+          }, (e) => {
+            console.warn("App Check", e);
+            this.appCheck = "erro";
+          }).then(() => this.atualizarUI());
         }
         this.auth = F.getAuth(appFb);
         this.auth.languageCode = "pt-PT";
@@ -1271,14 +1294,15 @@
           this.pararDias();
           this.desligarEstrutura();
         } else {
+          const eraLeitor = this.acesso === "autorizado" ? this.leitor : null;
           this.config = snap.data();
-          const lista = [...this.config.admins || [], ...this.config.emails || []].map((x) => String(x).toLowerCase());
+          const lista = [...this.config.admins || [], ...this.config.emails || [], ...this.config.leitores || []].map((x) => String(x).toLowerCase());
           if (lista.includes(this.email)) {
             if (this.acesso !== "autorizado") {
               this.acesso = "autorizado";
               this.ligarEstrutura();
               this.ligarDias();
-            }
+            } else if (eraLeitor !== this.leitor) this.mudouPapel();
           } else {
             this.acesso = "sem-acesso";
             this.pararDias();
@@ -1298,6 +1322,15 @@
           this.atualizarUI();
         } else this.falha(e);
       });
+    },
+    // O administrador mudou o papel desta conta com a app aberta.
+    mudouPapel() {
+      if (this.leitor) {
+        clearTimeout(this.temporizadorEnvio);
+        this.filaEnvio.clear();
+      } else if (!this.primeiraSincronizacao) this.reconciliarTudo();
+      toast(this.leitor ? "A sua conta passou a ser s\xF3 de consulta." : "A sua conta j\xE1 pode registar valores.", 6e3);
+      hooks2.render();
     },
     ligarEstrutura() {
       this.desligarEstrutura();
@@ -1449,6 +1482,10 @@
         toast("Esse e-mail j\xE1 consta da lista");
         return;
       }
+      if (adicionar && lista === "leitores" && this.temPapel("admins", email)) {
+        toast("Essa conta \xE9 de administrador: retire-a primeiro dessa lista", 5e3);
+        return;
+      }
       if (!adicionar && lista === "admins" && atual.filter((x) => x !== email).length === 0) {
         toast("Tem de existir pelo menos um administrador");
         return;
@@ -1457,10 +1494,13 @@
       const corpo = { [lista]: adicionar ? F.arrayUnion(email) : F.arrayRemove(email) };
       nome = limparNome(nome);
       if (adicionar && nome) corpo.nomes = { [email]: nome };
-      const outra = lista === "admins" ? "emails" : "admins";
-      if (!adicionar && !(this.config?.[outra] || []).map((x) => String(x).toLowerCase()).includes(email) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
+      const trocas = !adicionar ? [] : (lista === "leitores" ? ["emails"] : ["leitores"]).filter((l) => this.temPapel(l, email));
+      trocas.forEach((l) => {
+        corpo[l] = F.arrayRemove(email);
+      });
+      if (!adicionar && !["admins", "emails", "leitores"].some((l) => l !== lista && this.temPapel(l, email)) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
       try {
-        const papel = lista === "admins" ? "administrador" : "utilizador";
+        const papel = { admins: "administrador", emails: "utilizador", leitores: "consulta" }[lista];
         await this.gravarAcesso(corpo, "acesso", adicionar ? `Acesso de ${papel} concedido a ${email}${nome ? ` (${nome})` : ""}` : `Acesso de ${papel} retirado a ${email}`);
         toast(adicionar ? "Acesso concedido" : "Acesso retirado");
       } catch (e) {
@@ -1518,8 +1558,9 @@
         if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
           this.primeiraSincronizacao = false;
           this.reconciliarTudo();
+          setTimeout(() => hooks2.aposSincronizar(), 1500);
         }
-        this.estado = !navigator.onLine ? "sem-rede" : snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.pendentesProprios().length > 0 ? "pendente" : snap.metadata.fromCache ? "sem-rede" : "sincronizado";
+        this.estado = !navigator.onLine ? "sem-rede" : snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.porEnviar() > 0 ? "pendente" : snap.metadata.fromCache ? "sem-rede" : "sincronizado";
         if (this.estado === "sincronizado") this.ultimaSinc = /* @__PURE__ */ new Date();
         if (this.avisoRecusa) {
           this.estado = "erro";
@@ -1695,6 +1736,11 @@
         if (!p.por && !semAutorMap.has(p.chave)) semAutorMap.set(p.chave, p);
       }
       const listaSemAutor = [...semAutorMap.values()];
+      if (this.leitor) {
+        listaSemAutor.forEach((p) => marcarPendente(p.data, p.c, p.v, p.ts, ""));
+        if (this.pendentesProprios().length) hooks2.renderRemoto();
+        return;
+      }
       for (const p of propriosMap.values()) this.agendar(p.data, p.c, p.v, p.ts, true);
       if (listaSemAutor.length) {
         const dias = [...new Set(listaSemAutor.map((p) => p.data))].sort();
@@ -1738,7 +1784,7 @@
       this.enviarAgora();
     },
     agendar(data, c, v, ts, imediato = false) {
-      if (!this.ativo) return;
+      if (!this.ativo || this.leitor) return;
       if (!this.filaEnvio.has(data)) this.filaEnvio.set(data, {});
       this.filaEnvio.get(data)[c] = { v, ts, por: this.email };
       clearTimeout(this.temporizadorEnvio);
@@ -1748,7 +1794,7 @@
     },
     enviarAgora() {
       clearTimeout(this.temporizadorEnvio);
-      if (!this.ativo) return Promise.resolve();
+      if (!this.ativo || this.leitor) return Promise.resolve();
       if (this._envioAtual) {
         if (this.filaEnvio.size) this._reenviar = true;
         return this._envioAtual;
@@ -1766,7 +1812,7 @@
             let diaOk = true;
             for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
               if (this._geracao !== geracao) return;
-              if (!this.ativo) {
+              if (!this.ativo || this.leitor) {
                 diaOk = false;
                 break;
               }
@@ -1806,7 +1852,7 @@
             this.estado = "erro";
             this.erro = this.avisoRecusa;
           } else if (!navigator.onLine) this.estado = "sem-rede";
-          else if (this.pendentesProprios().length) this.estado = "pendente";
+          else if (this.porEnviar()) this.estado = "pendente";
           else {
             this.estado = "sincronizado";
             this.ultimaSinc = /* @__PURE__ */ new Date();
@@ -1912,7 +1958,7 @@
       }
     },
     sincronizarAgora() {
-      if (!this.ativo) return;
+      if (!this.ativo || this.leitor) return;
       for (const p of pendentesLocais.values()) {
         if (!p.por || p.por === this.email) this.agendar(p.data, p.c, p.v, p.ts, true);
       }
@@ -1973,6 +2019,7 @@
         dados.clear();
         meta.clear();
         pendentesLocais.clear();
+        await hooks2.aoLimpar();
         localStorage.removeItem("sincTotal");
         if (emailAntigo) localStorage.removeItem(`sincTotal:${emailAntigo}`);
         canal?.postMessage({ tipo: "limpar" });
@@ -1995,7 +2042,7 @@
         "auth/operation-not-allowed": "O in\xEDcio de sess\xE3o com Google n\xE3o est\xE1 ativado no projeto Firebase.",
         "auth/too-many-requests": "Demasiadas tentativas. Tente mais tarde.",
         "unavailable": "Sem liga\xE7\xE3o ao servidor. Tente de novo quando houver rede.",
-        "permission-denied": `Acesso recusado pelas regras de seguran\xE7a do Firestore.${this.admin ? " Confirme na consola do Firebase que est\xE3o publicadas as regras da vers\xE3o 2.2." : ""}`
+        "permission-denied": `Acesso recusado pelas regras de seguran\xE7a do Firestore.${this.admin ? " Confirme na consola do Firebase que est\xE3o publicadas as regras da vers\xE3o 2.5." : ""}`
       };
       this.erro = msgs[e && e.code] || `Erro de sincroniza\xE7\xE3o${e && e.code ? ` (${e.code})` : ""}.`;
       if (e && e.code === "permission-denied") this.estado = "erro";
@@ -2502,18 +2549,21 @@
       toast("N\xE3o foi poss\xEDvel gerar o ficheiro");
     }
   }
-  async function exportarCopia() {
+  async function construirCopia() {
     onDescarregarObs();
     if (Sync.ativo) {
-      toast("A obter o hist\xF3rico completo do registo partilhado\u2026");
       Sync.buscados.clear();
       await Sync.garantirPeriodo("2000-01-01", somaDias(hojeIso(), 365));
     }
     const aviso = Sync.periodoPorConfirmar("2000-01-01", somaDias(hojeIso(), 365)) ? AVISO_POR_CONFIRMAR : "";
-    if (aviso && !await aceitarPorConfirmar()) return;
     const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data)).map((r) => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
     const { areas, enfermarias, fechadosAte } = payloadEstrutura();
-    const obj = { app: "registo-altas-mi", formato: 3, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), ...aviso ? { aviso } : {}, estrutura: { areas, enfermarias, fechadosAte }, dias };
+    return { app: "registo-altas-mi", formato: 3, versao: VERSAO, exportadoEm: (/* @__PURE__ */ new Date()).toISOString(), ...aviso ? { aviso } : {}, estrutura: { areas, enfermarias, fechadosAte }, dias };
+  }
+  async function exportarCopia() {
+    if (Sync.ativo) toast("A obter o hist\xF3rico completo do registo partilhado\u2026");
+    const obj = await construirCopia();
+    if (obj.aviso && !await aceitarPorConfirmar()) return;
     const blob = new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" });
     await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
   }
@@ -2639,6 +2689,157 @@
     toast(`${pl(alteracoes.length, "valor importado", "valores importados")}`);
     onRender();
   }
+
+  // src/copia-auto.js
+  var NOME_BD = "registo-altas-pasta";
+  var NOME_RE = /^copia_auto_registo_altas_(\d{4}-\d{2}-\d{2})\.json$/;
+  var MAX_COPIAS_DIARIAS = 30;
+  var onRender2 = () => {
+  };
+  function configurarCopiaAuto({ render: render2 }) {
+    onRender2 = render2;
+  }
+  function bd(modo, fn) {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(NOME_BD, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("pasta");
+      r.onerror = () => rej(r.error);
+      r.onsuccess = () => {
+        const tx = r.result.transaction("pasta", modo);
+        const out = fn(tx.objectStore("pasta"));
+        tx.oncomplete = () => {
+          r.result.close();
+          res(out?.result);
+        };
+        tx.onerror = tx.onabort = () => {
+          r.result.close();
+          rej(tx.error);
+        };
+      };
+    });
+  }
+  function copiasAApagar(nomes) {
+    const lista = nomes.filter((n) => NOME_RE.test(n)).sort();
+    const primeiraDoMes = /* @__PURE__ */ new Map();
+    lista.forEach((n) => {
+      const m = NOME_RE.exec(n)[1].slice(0, 7);
+      if (!primeiraDoMes.has(m)) primeiraDoMes.set(m, n);
+    });
+    const manter = /* @__PURE__ */ new Set([...lista.slice(-MAX_COPIAS_DIARIAS), ...primeiraDoMes.values()]);
+    return lista.filter((n) => !manter.has(n));
+  }
+  var CopiaAuto = {
+    pasta: null,
+    // { handle, conta }
+    permissao: "",
+    erro: "",
+    avisou: false,
+    aCorrer: false,
+    get suportada() {
+      return typeof window.showDirectoryPicker === "function";
+    },
+    // Quem pode configurar: administradores ou, sem registo partilhado, o próprio utilizador.
+    get disponivel() {
+      return Sync.user ? Sync.admin : !Sync.disponivel || Sync.pronto;
+    },
+    get daConta() {
+      return !!this.pasta && this.pasta.conta === (Sync.user ? Sync.email : "");
+    },
+    get ultima() {
+      return Number(localStorage.getItem("copiaAutoUltima")) || 0;
+    },
+    async iniciar() {
+      if (!this.suportada) return;
+      try {
+        this.pasta = await bd("readonly", (st) => st.get("pasta")) || null;
+      } catch (e) {
+        console.warn(e);
+        return;
+      }
+      await this.verificar();
+    },
+    async escolher() {
+      let handle;
+      try {
+        handle = await window.showDirectoryPicker({ id: "copias-altas", mode: "readwrite", startIn: "documents" });
+      } catch (e) {
+        if (e.name !== "AbortError") toast("N\xE3o foi poss\xEDvel usar essa pasta");
+        return;
+      }
+      this.pasta = { handle, conta: Sync.user ? Sync.email : "" };
+      this.erro = "";
+      try {
+        await bd("readwrite", (st) => st.put(this.pasta, "pasta"));
+      } catch (e) {
+        console.warn(e);
+      }
+      await this.verificar(true);
+    },
+    async autorizar() {
+      if (!this.pasta) return;
+      this.permissao = await this.pasta.handle.requestPermission({ mode: "readwrite" }).catch(() => "denied");
+      await this.verificar(true);
+    },
+    async parar() {
+      this.pasta = null;
+      this.permissao = "";
+      this.erro = "";
+      localStorage.removeItem("copiaAutoUltima");
+      try {
+        await bd("readwrite", (st) => st.delete("pasta"));
+      } catch (e) {
+        console.warn(e);
+      }
+      onRender2();
+    },
+    // Faz a cópia do dia, se ainda não existir. «forcar» repete-a.
+    async verificar(forcar = false) {
+      if (!this.pasta || this.aCorrer || !this.disponivel || !this.daConta) return false;
+      this.aCorrer = true;
+      try {
+        this.permissao = await this.pasta.handle.queryPermission({ mode: "readwrite" }).catch(() => "prompt");
+        if (this.permissao !== "granted") {
+          if (!this.avisou) toast("As c\xF3pias autom\xE1ticas est\xE3o paradas: autorize de novo a pasta em Defini\xE7\xF5es.", 7e3);
+          this.avisou = true;
+          return false;
+        }
+        const hoje = hojeIso();
+        if (!forcar && this.ultima && iso(new Date(this.ultima)) === hoje) return false;
+        if (Sync.user && Sync.primeiraSincronizacao) return false;
+        const copia = await construirCopia();
+        if (copia.aviso || !dados.size) {
+          if (forcar) toast(copia.aviso ? "Sem liga\xE7\xE3o ao registo partilhado: a c\xF3pia ser\xE1 feita quando houver rede." : "Ainda n\xE3o h\xE1 registos para copiar.", 5e3);
+          return false;
+        }
+        const texto = JSON.stringify(copia, null, 1);
+        const ficheiro = await this.pasta.handle.getFileHandle(`copia_auto_registo_altas_${hoje}.json`, { create: true });
+        const w = await ficheiro.createWritable();
+        await w.write(texto);
+        await w.close();
+        if (await (await ficheiro.getFile()).text() !== texto) throw new Error("A c\xF3pia gravada n\xE3o coincide");
+        localStorage.setItem("copiaAutoUltima", String(Date.now()));
+        this.erro = "";
+        if (forcar) toast("C\xF3pia de seguran\xE7a guardada na pasta escolhida");
+        try {
+          const nomes = [];
+          for await (const [nome, h] of this.pasta.handle.entries()) if (h.kind === "file") nomes.push(nome);
+          for (const nome of copiasAApagar(nomes)) await this.pasta.handle.removeEntry(nome);
+        } catch (e) {
+          console.warn("C\xF3pias antigas n\xE3o arrumadas", e);
+        }
+        return true;
+      } catch (e) {
+        console.warn("C\xF3pia autom\xE1tica", e);
+        this.erro = e.name === "NotFoundError" ? "A pasta escolhida j\xE1 n\xE3o existe ou n\xE3o est\xE1 acess\xEDvel." : "N\xE3o foi poss\xEDvel gravar a \xFAltima c\xF3pia autom\xE1tica.";
+        if (!this.avisou || forcar) toast(`${this.erro} Veja Defini\xE7\xF5es.`, 6e3);
+        this.avisou = true;
+        return false;
+      } finally {
+        this.aCorrer = false;
+        onRender2();
+      }
+    }
+  };
 
   // src/ui/registo.js
   var SVG = {
@@ -2781,10 +2982,12 @@
     const rec = dados.get(estado.data);
     const areasVis = areasDoDia(rec, estado.data);
     const fechado = diaFechado(estado.data);
-    const bloqueado = fechado && Sync.ativo && !Sync.admin;
-    const bannerFechado = fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
+    const leitor = Sync.leitor;
+    const bloqueado = leitor || fechado && Sync.ativo && !Sync.admin;
+    const nLocais = leitor ? Sync.pendentesProprios().length : 0;
+    const bannerFechado = leitor ? `<div class="aviso aviso-fechado" data-so-consulta>\u{1F441} Conta s\xF3 de consulta: pode ver e exportar, mas n\xE3o alterar o registo.${nLocais ? ` \u26A0 Este dispositivo tem ${pl(nLocais, "valor", "valores")} que n\xE3o ${nLocais === 1 ? "est\xE1" : "est\xE3o"} no registo partilhado: veja Defini\xE7\xF5es.` : ""}</div>` : fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
     const todasAbertas = areasVis.length > 0 && areasVis.every((a) => estado.areasAbertas.has(a.id));
-    return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}<div id="diasFalta">${conteudoFaltas()}</div>${bannerFechado}
+    return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${leitor ? "" : `<div id="diasFalta">${conteudoFaltas()}</div>`}${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Servi\xE7o neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">\u2014</div>
@@ -2796,7 +2999,7 @@
       ${Sync.ativo ? '<button class="btn sec" data-acao="historico-dia">Hist\xF3rico de altera\xE7\xF5es do dia</button>' : ""}
       ${bloqueado ? "" : '<button class="btn perigo" data-acao="limpar-dia">Apagar registo do dia</button>'}
     </div>
-    <p class="info" style="text-align:center">Os valores s\xE3o guardados automaticamente. Um campo vazio (\xAB\u2014\xBB) significa \xABn\xE3o registado\xBB; para indicar zero, introduza 0. Toque ou clique no t\xEDtulo de uma \xE1rea para mostrar ou ocultar as enfermarias.</p>`;
+    <p class="info" style="text-align:center">${bloqueado ? "" : "Os valores s\xE3o guardados automaticamente. "}Um campo vazio (\xAB\u2014\xBB) significa \xABn\xE3o registado\xBB${bloqueado ? "" : "; para indicar zero, introduza 0"}. Toque ou clique no t\xEDtulo de uma \xE1rea para mostrar ou ocultar as enfermarias.</p>`;
   }
   function atualizarResumo() {
     if (estado.tab !== "registo") return;
@@ -3397,18 +3600,21 @@
       corpo = `${quem}<div class="aviso">Esta conta n\xE3o est\xE1 autorizada a aceder ao registo partilhado. Pe\xE7a ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
       <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
     } else {
-      const nPend = Sync.pendentesProprios().length;
-      const nOutros = pendentesLocais.size - nPend;
-      const botoesDiag = nPend || Sync.falhasDia.size ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ""}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ""}</div>` : "";
-      const notaPend = (nPend ? `<p class="info">${pl(nPend, "altera\xE7\xE3o pendente", "altera\xE7\xF5es pendentes")} de envio neste dispositivo.</p>` : "") + (nOutros ? `<p class="info" data-pend-outros>\u26A0 Neste dispositivo h\xE1 ${pl(nOutros, "altera\xE7\xE3o", "altera\xE7\xF5es")} de outra conta por enviar, ainda n\xE3o ${nOutros === 1 ? "partilhada" : "partilhadas"}. ${nOutros === 1 ? "Ser\xE1 enviada" : "Ser\xE3o enviadas"} quando essa conta voltar a iniciar sess\xE3o aqui.</p>` : "");
-      corpo = `${quem}<p class="info">O registo \xE9 partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de \xE1rea prevalece a edi\xE7\xE3o mais recente.</p>
+      const nProprios = Sync.pendentesProprios().length;
+      const nPend = Sync.porEnviar();
+      const nOutros = pendentesLocais.size - nProprios;
+      const botoesDiag = Sync.leitor ? nProprios ? '<div class="botoes-linha"><button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button></div>' : "" : nPend || Sync.falhasDia.size ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ""}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ""}</div>` : "";
+      const notaPend = (Sync.leitor && nProprios ? `<p class="info" data-leitor-locais>\u26A0 Este dispositivo tem ${pl(nProprios, "valor introduzido", "valores introduzidos")} que n\xE3o ${nProprios === 1 ? "est\xE1" : "est\xE3o"} no registo partilhado. Uma conta de consulta n\xE3o ${nProprios === 1 ? "o" : "os"} pode enviar.</p>` : "") + (nPend ? `<p class="info">${pl(nPend, "altera\xE7\xE3o pendente", "altera\xE7\xF5es pendentes")} de envio neste dispositivo.</p>` : "") + (nOutros ? `<p class="info" data-pend-outros>\u26A0 Neste dispositivo h\xE1 ${pl(nOutros, "altera\xE7\xE3o", "altera\xE7\xF5es")} de outra conta por enviar, ainda n\xE3o ${nOutros === 1 ? "partilhada" : "partilhadas"}. ${nOutros === 1 ? "Ser\xE1 enviada" : "Ser\xE3o enviadas"} quando essa conta voltar a iniciar sess\xE3o aqui.</p>` : "");
+      corpo = `${quem}${Sync.leitor ? '<p class="info" data-papel><b>Conta s\xF3 de consulta:</b> pode ver e exportar, mas n\xE3o alterar o registo.</p>' : ""}<p class="info">O registo \xE9 partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de \xE1rea prevalece a edi\xE7\xE3o mais recente.</p>
       <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>\xB7 ${Sync.ultimaSinc.toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}</small>` : ""}</p>
       ${notaPend}${erro}${botoesDiag}${sair}`;
       if (Sync.admin) {
         corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gest\xE3o de acessos</h3>
-        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem tamb\xE9m gerir as listas e os nomes. Cada utilizador pode alterar o pr\xF3prio nome.</p>
+        <p class="info" style="margin-top:0">Apenas as contas destas listas t\xEAm acesso ao registo. As de consulta podem ver e exportar, mas n\xE3o alterar; para mudar o papel de uma conta, adicione-a \xE0 outra lista. Os administradores podem tamb\xE9m gerir as listas e os nomes. Cada utilizador pode alterar o pr\xF3prio nome.</p>
         ${listaEmails("emails", "Utilizadores autorizados")}
-        ${listaEmails("admins", "Administradores")}</div>`;
+        ${listaEmails("leitores", "S\xF3 consulta")}
+        ${listaEmails("admins", "Administradores")}
+        <p class="info" data-appcheck>Firebase App Check: ${{ ok: "ativo neste dispositivo", erro: "\u26A0 configurado, mas a verifica\xE7\xE3o falhou neste dispositivo", "a-verificar": "a verificar\u2026" }[Sync.appCheck] || "por configurar"}.</p></div>`;
       }
     }
     return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincroniza\xE7\xE3o</h2><section class="cartao">${corpo}</section>`;
@@ -3496,6 +3702,22 @@
       <button type="button" class="btn sec pequeno" data-acao="auditoria">Ver hist\xF3rico</button>
     </section>`;
   }
+  function blocoCopiaAuto() {
+    if (!CopiaAuto.disponivel) return "";
+    const tit = '<h2 class="tit" style="margin-top:16px">C\xF3pia autom\xE1tica</h2>';
+    if (!CopiaAuto.suportada) return `${tit}<p class="info" style="margin-top:0" data-copia-auto="indisponivel">Dispon\xEDvel no Chrome e no Edge, em computador. Neste navegador, exporte a c\xF3pia manualmente.</p>`;
+    if (!CopiaAuto.daConta) {
+      return `${tit}<p class="info" style="margin-top:0" data-copia-auto="inativa">Escolha uma pasta deste computador e a app guarda a\xED uma c\xF3pia por dia, quando estiver aberta e com rede. Ficam as ${MAX_COPIAS_DIARIAS} c\xF3pias mais recentes e a primeira de cada m\xEAs. A c\xF3pia inclui os e-mails de quem registou: escolha uma pasta de acesso reservado.</p>
+      <div class="botoes-linha"><button class="btn sec" data-acao="copia-auto-pasta">Escolher pasta</button></div>`;
+    }
+    const parada = CopiaAuto.permissao !== "granted";
+    const quando = CopiaAuto.ultima ? new Date(CopiaAuto.ultima).toLocaleString("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "ainda nenhuma";
+    return `${tit}<p class="info" style="margin-top:0" data-copia-auto="${parada ? "parada" : "ativa"}">Uma c\xF3pia por dia na pasta <b>${esc(CopiaAuto.pasta.handle.name || "escolhida")}</b>. \xDAltima: ${quando}.</p>
+    ${parada ? '<div class="aviso">O navegador deixou de autorizar o acesso \xE0 pasta. Autorize-o de novo e, se surgir a op\xE7\xE3o, escolha \xABPermitir em todas as visitas\xBB.</div>' : ""}
+    ${CopiaAuto.erro ? `<div class="aviso">${esc(CopiaAuto.erro)}</div>` : ""}
+    <div class="botoes-linha">${parada ? '<button class="btn" data-acao="copia-auto-autorizar">Autorizar</button>' : '<button class="btn sec" data-acao="copia-auto-agora">Copiar agora</button>'}
+      <button class="btn sec" data-acao="copia-auto-pasta">Mudar de pasta</button><button class="btn sec" data-acao="copia-auto-parar">Desativar</button></div>`;
+  }
   function blocoInstalar() {
     if (instalada()) return "";
     const p = passosInstalacao();
@@ -3531,6 +3753,7 @@
         <button class="btn sec" data-acao="backup-exp">Exportar c\xF3pia</button>
         <label class="btn sec">Importar c\xF3pia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>
       </div>
+      ${blocoCopiaAuto()}
       <p class="info">${pl(dados.size, "dia de registo", "dias de registo")} no total.</p>
     </section>
     <section class="cartao" ${Sync.user ? "hidden" : ""}>
@@ -3546,6 +3769,7 @@
           <li>No dispositivo: os registos, as prefer\xEAncias de aspeto e, com sess\xE3o iniciada, uma c\xF3pia local da sess\xE3o Google (IndexedDB e armazenamento local do navegador).</li>
           <li>Com o registo partilhado: os registos, o endere\xE7o de e-mail de quem fez cada altera\xE7\xE3o (hist\xF3rico de altera\xE7\xF5es) e as listas de contas autorizadas ficam no Google Firebase (Cloud Firestore), num projeto gerido pelo respons\xE1vel do registo. A autentica\xE7\xE3o \xE9 feita pela Google.</li>
           <li>O endere\xE7o de e-mail de cada utilizador \xE9 vis\xEDvel aos restantes utilizadores autorizados (autoria das altera\xE7\xF5es e, para administradores, listas de acesso).</li>
+          ${window.FIREBASE_APPCHECK_SITE_KEY ? '<li>Para impedir acessos por programas estranhos \xE0 app, \xE9 usado o Google reCAPTCHA, sujeito \xE0 <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Pol\xEDtica de Privacidade</a> e aos <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Termos de Servi\xE7o</a> da Google.</li>' : ""}
           <li>Num computador partilhado, termine a sess\xE3o e escolha \xABApagar tamb\xE9m os dados guardados neste dispositivo\xBB.</li>
         </ul>
       </details>
@@ -3570,6 +3794,10 @@
     toast("Erro ao guardar os dados");
   });
   function editar(data, fn, silencioso = false) {
+    if (Sync.leitor) {
+      toast(SO_CONSULTA);
+      return [];
+    }
     const atual = dados.get(data);
     const rec = novoRec(data, atual);
     fn(rec);
@@ -3594,6 +3822,10 @@
     return mudados;
   }
   function editarComDesfazer(data, fn, aviso) {
+    if (Sync.leitor) {
+      toast(SO_CONSULTA);
+      return;
+    }
     const antes = novoRec(data, dados.get(data));
     const mudados = editar(data, fn, true);
     render();
@@ -3672,7 +3904,11 @@
     const v = limparObs(p.texto, true);
     const mudou = v !== p.original;
     const inp = estado.tab === "registo" && estado.data === p.data ? document.querySelector(`input[data-campo="obs:${areaId}"]`) : null;
-    if (mudou) editarObsFinal(p.data, areaId, v);
+    if (mudou && Sync.leitor) {
+      const rec = novoRec(p.data, dados.get(p.data));
+      definirValorCampo(rec, `obs_${areaId}`, p.original);
+      gravarLocal(rec);
+    } else if (mudou) editarObsFinal(p.data, areaId, v);
     if (inp && document.activeElement !== inp) inp.value = valorCampo(dados.get(p.data), `obs_${areaId}`) ?? "";
     atualizarResumo();
     return mudou;
@@ -3681,6 +3917,7 @@
     for (const id of [...obsPendentes.keys()]) descarregarObs(id);
   }
   function editarObsFinal(data, areaId, v) {
+    if (Sync.leitor) return;
     const c = `obs_${areaId}`;
     const m = obterMeta(data);
     const rec = novoRec(data, dados.get(data));
@@ -3713,7 +3950,12 @@
     });
     atualizarResumo();
   }
+  var SO_CONSULTA = "A sua conta \xE9 s\xF3 de consulta: pode ver e exportar, mas n\xE3o alterar o registo";
   async function podeEditar(data = estado.data) {
+    if (Sync.leitor) {
+      toast(SO_CONSULTA);
+      return false;
+    }
     if (diaFechado(data)) {
       if (Sync.ativo && !Sync.admin) {
         toast("Este per\xEDodo est\xE1 fechado pelo administrador");
@@ -4108,7 +4350,9 @@
     atualizarResumo,
     descarregarObsPendentes,
     plataforma,
-    instalada
+    instalada,
+    aposSincronizar: () => CopiaAuto.verificar(),
+    aoLimpar: () => CopiaAuto.parar()
   });
   configurarExportar({ descarregarObsPendentes, render });
   configurarVistaExportar(renderRemoto);
@@ -4438,6 +4682,18 @@
       case "backup-exp":
         exportarCopia();
         break;
+      case "copia-auto-pasta":
+        await CopiaAuto.escolher();
+        break;
+      case "copia-auto-autorizar":
+        await CopiaAuto.autorizar();
+        break;
+      case "copia-auto-agora":
+        await CopiaAuto.verificar(true);
+        break;
+      case "copia-auto-parar":
+        if (await confirmar({ titulo: "Desativar c\xF3pias autom\xE1ticas", texto: "Deixam de ser feitas c\xF3pias autom\xE1ticas neste computador. As c\xF3pias j\xE1 guardadas na pasta mant\xEAm-se.", ok: "Desativar" })) await CopiaAuto.parar();
+        break;
       case "instalar":
         instalar();
         break;
@@ -4500,7 +4756,7 @@
       if (!isNaN(n) && n > 999) el.value = "999";
     }
     const hoje = getHoje();
-    if (diaFechado(estado.data) && (!Sync.ativo || !Sync.admin || !estado.fechadoOk.has(estado.data)) || estado.data > hoje && !estado.futuroOk.has(estado.data) || ehDataAntiga(estado.data) && !estado.passadoOk.has(estado.data)) {
+    if (Sync.leitor || diaFechado(estado.data) && (!Sync.ativo || !Sync.admin || !estado.fechadoOk.has(estado.data)) || estado.data > hoje && !estado.futuroOk.has(estado.data) || ehDataAntiga(estado.data) && !estado.passadoOk.has(estado.data)) {
       const tentado = el.value;
       el.value = valorCampo(dados.get(estado.data), `${tipo}_${id}`) ?? "";
       podeEditar().then((ok) => {
@@ -4583,7 +4839,7 @@
   });
   document.addEventListener("submit", (e) => {
     const form = e.target.dataset.form || "";
-    const add = /^add-(emails|admins)$/.exec(form);
+    const add = /^add-(emails|leitores|admins)$/.exec(form);
     if (add) {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -4749,6 +5005,9 @@
   });
   document.getElementById("btnInstalar")?.addEventListener("click", instalar);
   Object.assign(globalThis, {
+    CopiaAuto,
+    copiasAApagar,
+    construirCopia,
     VERSAO,
     DATA_VERSAO,
     COPYRIGHT,
@@ -4864,6 +5123,10 @@
   aplicarTema();
   atualizarBotaoInstalar();
   setInterval(verificarMudancaDia, 6e4);
+  configurarCopiaAuto({ render: () => {
+    if (estado.tab === "definicoes") renderRemoto();
+  } });
+  setInterval(() => CopiaAuto.verificar(), 30 * 6e4);
   (async function iniciar() {
     try {
       await BD.abrir();
@@ -4913,6 +5176,10 @@
     }
     render(false);
     Sync.iniciar();
+    CopiaAuto.iniciar().then(() => {
+      if (estado.tab === "definicoes") renderRemoto();
+      setTimeout(() => CopiaAuto.verificar(), 1e4);
+    });
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       const tinhaControlador = !!navigator.serviceWorker.controller;
       let recarregado = false;

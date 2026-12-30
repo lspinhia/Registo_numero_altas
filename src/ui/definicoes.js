@@ -8,6 +8,7 @@ import { dados, pendentesLocais } from '../bd.js';
 import { getHoje } from '../estado.js';
 import { Sync } from '../sync.js';
 import { blocoNotificacoes } from '../notificacoes.js';
+import { CopiaAuto, MAX_COPIAS_DIARIAS } from '../copia-auto.js';
 
 export const ROTULOS_SYNC = {
   'desligado': ['Sem sessão iniciada', 'off'],
@@ -108,21 +109,26 @@ function blocoSincronizacao() {
     corpo = `${quem}<div class="aviso">Esta conta não está autorizada a aceder ao registo partilhado. Peça ao administrador que adicione o e-mail ${esc(Sync.email)}.</div>
       <div class="botoes-linha"><button class="btn" data-acao="sync-verificar">Verificar novamente</button></div>${sair}`;
   } else {
-    const nPend = Sync.pendentesProprios().length;
-    const nOutros = pendentesLocais.size - nPend;
-    const botoesDiag = (nPend || Sync.falhasDia.size)
+    const nProprios = Sync.pendentesProprios().length;
+    const nPend = Sync.porEnviar();
+    const nOutros = pendentesLocais.size - nProprios;
+    const botoesDiag = Sync.leitor
+      ? (nProprios ? '<div class="botoes-linha"><button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button></div>' : '')
+      : (nPend || Sync.falhasDia.size)
       ? `<div class="botoes-linha">${nPend ? `<button class="btn sec pequeno" data-acao="sync-agora">Sincronizar agora (${nPend})</button>` : ''}${Sync.falhasDia.size ? '<button class="btn perigo pequeno" data-acao="sync-repor-servidor">Repor valores do servidor</button>' : ''}</div>`
       : '';
-    const notaPend = (nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '')
+    const notaPend = (Sync.leitor && nProprios ? `<p class="info" data-leitor-locais>⚠ Este dispositivo tem ${pl(nProprios, 'valor introduzido', 'valores introduzidos')} que não ${nProprios === 1 ? 'está' : 'estão'} no registo partilhado. Uma conta de consulta não ${nProprios === 1 ? 'o' : 'os'} pode enviar.</p>` : '') + (nPend ? `<p class="info">${pl(nPend, 'alteração pendente', 'alterações pendentes')} de envio neste dispositivo.</p>` : '')
       + (nOutros ? `<p class="info" data-pend-outros>⚠ Neste dispositivo há ${pl(nOutros, 'alteração', 'alterações')} de outra conta por enviar, ainda não ${nOutros === 1 ? 'partilhada' : 'partilhadas'}. ${nOutros === 1 ? 'Será enviada' : 'Serão enviadas'} quando essa conta voltar a iniciar sessão aqui.</p>` : '');
-    corpo = `${quem}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
+    corpo = `${quem}${Sync.leitor ? '<p class="info" data-papel><b>Conta só de consulta:</b> pode ver e exportar, mas não alterar o registo.</p>' : ''}<p class="info">O registo é partilhado pelas contas autorizadas. Em cada enfermaria e em cada total de área prevalece a edição mais recente.</p>
       <p class="estado-sync ${cls}"><i></i><span id="estadoSync">${rot}</span>${Sync.ultimaSinc ? ` <small>· ${Sync.ultimaSinc.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</small>` : ''}</p>
       ${notaPend}${erro}${botoesDiag}${sair}`;
     if (Sync.admin) {
       corpo += `<div class="admin-acesso"><h3 class="tit" style="margin-top:14px">Gestão de acessos</h3>
-        <p class="info" style="margin-top:0">Apenas as contas destas listas podem ver e preencher o registo. Os administradores podem também gerir as listas e os nomes. Cada utilizador pode alterar o próprio nome.</p>
+        <p class="info" style="margin-top:0">Apenas as contas destas listas têm acesso ao registo. As de consulta podem ver e exportar, mas não alterar; para mudar o papel de uma conta, adicione-a à outra lista. Os administradores podem também gerir as listas e os nomes. Cada utilizador pode alterar o próprio nome.</p>
         ${listaEmails('emails', 'Utilizadores autorizados')}
-        ${listaEmails('admins', 'Administradores')}</div>`;
+        ${listaEmails('leitores', 'Só consulta')}
+        ${listaEmails('admins', 'Administradores')}
+        <p class="info" data-appcheck>Firebase App Check: ${{ ok: 'ativo neste dispositivo', erro: '⚠ configurado, mas a verificação falhou neste dispositivo', 'a-verificar': 'a verificar…' }[Sync.appCheck] || 'por configurar'}.</p></div>`;
     }
   }
   return `<h2 class="tit-seccao" id="seccaoSync">Conta e sincronização</h2><section class="cartao">${corpo}</section>`;
@@ -213,6 +219,23 @@ function blocoEstrutura() {
     </section>`;
 }
 
+function blocoCopiaAuto() {
+  if (!CopiaAuto.disponivel) return '';
+  const tit = '<h2 class="tit" style="margin-top:16px">Cópia automática</h2>';
+  if (!CopiaAuto.suportada) return `${tit}<p class="info" style="margin-top:0" data-copia-auto="indisponivel">Disponível no Chrome e no Edge, em computador. Neste navegador, exporte a cópia manualmente.</p>`;
+  if (!CopiaAuto.daConta) {
+    return `${tit}<p class="info" style="margin-top:0" data-copia-auto="inativa">Escolha uma pasta deste computador e a app guarda aí uma cópia por dia, quando estiver aberta e com rede. Ficam as ${MAX_COPIAS_DIARIAS} cópias mais recentes e a primeira de cada mês. A cópia inclui os e-mails de quem registou: escolha uma pasta de acesso reservado.</p>
+      <div class="botoes-linha"><button class="btn sec" data-acao="copia-auto-pasta">Escolher pasta</button></div>`;
+  }
+  const parada = CopiaAuto.permissao !== 'granted';
+  const quando = CopiaAuto.ultima ? new Date(CopiaAuto.ultima).toLocaleString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'ainda nenhuma';
+  return `${tit}<p class="info" style="margin-top:0" data-copia-auto="${parada ? 'parada' : 'ativa'}">Uma cópia por dia na pasta <b>${esc(CopiaAuto.pasta.handle.name || 'escolhida')}</b>. Última: ${quando}.</p>
+    ${parada ? '<div class="aviso">O navegador deixou de autorizar o acesso à pasta. Autorize-o de novo e, se surgir a opção, escolha «Permitir em todas as visitas».</div>' : ''}
+    ${CopiaAuto.erro ? `<div class="aviso">${esc(CopiaAuto.erro)}</div>` : ''}
+    <div class="botoes-linha">${parada ? '<button class="btn" data-acao="copia-auto-autorizar">Autorizar</button>' : '<button class="btn sec" data-acao="copia-auto-agora">Copiar agora</button>'}
+      <button class="btn sec" data-acao="copia-auto-pasta">Mudar de pasta</button><button class="btn sec" data-acao="copia-auto-parar">Desativar</button></div>`;
+}
+
 function blocoInstalar() {
   if (instalada()) return '';
   const p = passosInstalacao();
@@ -249,6 +272,7 @@ export function vistaDefinicoes() {
         <button class="btn sec" data-acao="backup-exp">Exportar cópia</button>
         <label class="btn sec">Importar cópia<input type="file" accept="application/json,.json" data-ficheiro="backup" hidden></label>
       </div>
+      ${blocoCopiaAuto()}
       <p class="info">${pl(dados.size, 'dia de registo', 'dias de registo')} no total.</p>
     </section>
     <section class="cartao" ${Sync.user ? 'hidden' : ''}>
@@ -264,6 +288,7 @@ export function vistaDefinicoes() {
           <li>No dispositivo: os registos, as preferências de aspeto e, com sessão iniciada, uma cópia local da sessão Google (IndexedDB e armazenamento local do navegador).</li>
           <li>Com o registo partilhado: os registos, o endereço de e-mail de quem fez cada alteração (histórico de alterações) e as listas de contas autorizadas ficam no Google Firebase (Cloud Firestore), num projeto gerido pelo responsável do registo. A autenticação é feita pela Google.</li>
           <li>O endereço de e-mail de cada utilizador é visível aos restantes utilizadores autorizados (autoria das alterações e, para administradores, listas de acesso).</li>
+          ${window.FIREBASE_APPCHECK_SITE_KEY ? '<li>Para impedir acessos por programas estranhos à app, é usado o Google reCAPTCHA, sujeito à <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Política de Privacidade</a> e aos <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Termos de Serviço</a> da Google.</li>' : ''}
           <li>Num computador partilhado, termine a sessão e escolha «Apagar também os dados guardados neste dispositivo».</li>
         </ul>
       </details>

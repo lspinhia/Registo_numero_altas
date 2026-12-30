@@ -470,19 +470,24 @@ export async function exportar(fmt, copyright = '') {
   }
 }
 
-export async function exportarCopia() {
+// Conteúdo da cópia de segurança, depois de obter o histórico completo. Com «aviso», pode estar incompleta.
+export async function construirCopia() {
   onDescarregarObs();
   if (Sync.ativo) {
-    toast('A obter o histórico completo do registo partilhado…');
     Sync.buscados.clear();
     await Sync.garantirPeriodo('2000-01-01', somaDias(hojeIso(), 365));
   }
   const aviso = Sync.periodoPorConfirmar('2000-01-01', somaDias(hojeIso(), 365)) ? AVISO_POR_CONFIRMAR : '';
-  if (aviso && !await aceitarPorConfirmar()) return;
   const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data))
     .map(r => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
   const { areas, enfermarias, fechadosAte } = payloadEstrutura();
-  const obj = { app: 'registo-altas-mi', formato: 3, versao: VERSAO, exportadoEm: new Date().toISOString(), ...(aviso ? { aviso } : {}), estrutura: { areas, enfermarias, fechadosAte }, dias };
+  return { app: 'registo-altas-mi', formato: 3, versao: VERSAO, exportadoEm: new Date().toISOString(), ...(aviso ? { aviso } : {}), estrutura: { areas, enfermarias, fechadosAte }, dias };
+}
+
+export async function exportarCopia() {
+  if (Sync.ativo) toast('A obter o histórico completo do registo partilhado…');
+  const obj = await construirCopia();
+  if (obj.aviso && !await aceitarPorConfirmar()) return;
   const blob = new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' });
   await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
 }

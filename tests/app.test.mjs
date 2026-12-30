@@ -41,9 +41,10 @@ function verifica(nome, cond, info = '') {
   console.log(`${cond ? 'OK ' : 'FALHOU'} ${nome}${info !== '' ? ` — ${info}` : ''}`);
 }
 const erros = [];
-async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogio = 0 } = {}) {
+async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogio = 0, appCheck = '' } = {}) {
   const ctx = await browser.newContext({ ...dev, locale: 'pt-PT', acceptDownloads: true, serviceWorkers: 'block' });
-  const corpo = cfg ? `window.FIREBASE_CONFIG=${JSON.stringify(cfg)};` : 'window.FIREBASE_CONFIG=null;';
+  if (appCheck) await ctx.route(/(google|gstatic|recaptcha)\.(com|net)\//, r => r.abort()); // rede que bloqueia o reCAPTCHA
+  const corpo = cfg ? `window.FIREBASE_CONFIG=${JSON.stringify(cfg)};${appCheck ? `window.FIREBASE_APPCHECK_SITE_KEY='${appCheck}';` : ''}` : 'window.FIREBASE_CONFIG=null;';
   await ctx.route('**/firebase-config.js', r => r.fulfill({ body: corpo, contentType: 'application/javascript' }));
   if (desvioRelogio) await ctx.addInitScript(d => { const n = Date.now; Date.now = () => n() + d; }, desvioRelogio);
   const p = await ctx.newPage();
@@ -649,6 +650,68 @@ if (PARTE === 'local') {
   verifica('a primeira conta, ao regressar, envia o que tinha pendente', (await valor(A, 'enf:1A')) === 4 && (await F.p.evaluate(() => pendentesLocais.size)) === 0);
   await F.ctx.close();
   await A.p.click('[data-tab="definicoes"]');
+  // Conta só de consulta (v2.5)
+  await A.p.fill('[data-form="add-leitores"] input[name="nome"]', 'Rita Leitora');
+  await A.p.fill('[data-form="add-leitores"] input[name="email"]', 'leitor@exemplo.pt');
+  await A.p.click('[data-form="add-leitores"] button[type="submit"]'); await espera(1500);
+  const R = await pagina('leitor', { cfg });
+  await R.p.evaluate(() => { editar(hojeIso(), r => { r.enf['2F'] = 77; }); }); // valor local, antes de iniciar sessão
+  await entrar(R, 'leitor@exemplo.pt'); await espera(3000);
+  await R.p.evaluate(() => { AREAS.forEach(a => estado.areasAbertas.add(a.id)); render(); });
+  verifica('leitor vê o registo partilhado e o aviso de consulta', (await valor(R, 'enf:1B')) === 6 && (await R.p.isVisible('[data-so-consulta]')) && (await acesso(R)) === 'autorizado');
+  verifica('leitor: campos e ações de edição indisponíveis', await R.p.evaluate(() => [...document.querySelectorAll('input[data-campo]')].every(i => i.disabled) && !document.querySelector('[data-acao="sem-altas"],[data-acao="limpar-dia"],[data-area-zero],#diasFalta')));
+  const lei = await R.p.evaluate(async () => {
+    const antes = JSON.stringify(dados.get(hojeIso()));
+    const mud = editar(hojeIso(), r => { r.enf['1B'] = 50; }).length;
+    await new Promise(r => setTimeout(r, 1500));
+    return [mud, antes === JSON.stringify(dados.get(hojeIso())), Sync.filaEnvio.size, Sync.estado].join();
+  });
+  verifica('leitor não altera nem envia', lei === '0,true,0,sincronizado' && (await valor(A, 'enf:1B')) === 6 && (await valor(A, 'enf:2F')) !== 77, lei);
+  await R.p.click('[data-tab="definicoes"]');
+  verifica('leitor: valor local antigo assinalado e não enviado', (await R.p.isVisible('[data-leitor-locais]')) && (await R.p.locator('[data-papel]').count()) === 1 && (await R.p.locator('.admin-acesso').count()) === 0);
+  await R.p.screenshot({ path: join(SAIDA, 'leitor-definicoes.png'), fullPage: true });
+  await R.p.click('[data-acao="sync-repor-servidor"]'); await esperarDialogo(R); await responder(R, true); await espera(1500);
+  verifica('leitor repõe os valores do servidor', (await valor(R, 'enf:2F')) !== 77 && (await R.p.evaluate(() => pendentesLocais.size)) === 0);
+  await R.p.click('[data-tab="exportar"]');
+  verifica('leitor exporta', (await readFile(await descarregar(R, '[data-exportar="csv"]', 'leitor.csv'), 'utf8')).includes('Total do período'));
+  await R.p.click('[data-tab="registo"]');
+  await A.p.fill('[data-form="add-emails"] input[name="email"]', 'leitor@exemplo.pt');
+  await A.p.click('[data-form="add-emails"] button[type="submit"]'); await espera(2000);
+  verifica('promoção a utilizador aplica-se com a app aberta', await R.p.evaluate(() => !Sync.leitor && ![...document.querySelectorAll('input[data-campo]')].some(i => i.disabled)) && (await A.p.evaluate(() => JSON.stringify(Sync.config.leitores))) === '[]');
+  await R.p.evaluate(() => { editar(hojeIso(), r => { r.enf['1B'] = 8; }); }); await espera(2500);
+  verifica('depois de promovido, regista', (await valor(A, 'enf:1B')) === 8);
+  await A.p.fill('[data-form="add-leitores"] input[name="email"]', 'leitor@exemplo.pt');
+  await A.p.click('[data-form="add-leitores"] button[type="submit"]'); await espera(2000);
+  verifica('regresso a consulta aplica-se de imediato', await R.p.evaluate(() => Sync.leitor && !!document.querySelector('[data-so-consulta]')) && (await A.p.evaluate(() => !Sync.config.emails.includes('leitor@exemplo.pt') && Sync.nomes['leitor@exemplo.pt'] === 'Rita Leitora')));
+  await R.ctx.close();
+  // Cópia automática (v2.5): pasta real do navegador (OPFS) em vez do seletor de pastas
+  await A.p.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('copias', { create: true }); render(); });
+  await A.p.click('[data-acao="copia-auto-pasta"]');
+  await A.p.waitForSelector('[data-copia-auto="ativa"]', { timeout: 15000 }).catch(() => {});
+  await A.p.waitForFunction(() => CopiaAuto.ultima > 0, null, { timeout: 15000 }).catch(() => {});
+  const lerCopias = () => A.p.evaluate(async () => {
+    const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('copias'); const res = {};
+    for await (const [n, h] of d.entries()) res[n] = await (await h.getFile()).text();
+    return res;
+  });
+  const cps = await lerCopias(); const nomeHoje = `copia_auto_registo_altas_${await A.p.evaluate(() => hojeIso())}.json`;
+  const cHoje = JSON.parse(cps[nomeHoje] || '{}');
+  verifica('cópia automática gravada e completa', Object.keys(cps).join() === nomeHoje && cHoje.formato === 3 && !cHoje.aviso && cHoje.dias.length === (await A.p.evaluate(() => dados.size)), Object.keys(cps).join());
+  verifica('uma só cópia por dia', (await A.p.evaluate(() => CopiaAuto.verificar())) === false);
+  await A.ctx.setOffline(true); await espera(300);
+  const offl = await A.p.evaluate(async () => { localStorage.setItem('copiaAutoUltima', String(Date.now() - 2 * 86400000)); return CopiaAuto.verificar(); });
+  await A.ctx.setOffline(false); await espera(1500);
+  verifica('sem rede não substitui a cópia por outra incompleta', offl === false && (await lerCopias())[nomeHoje] === cps[nomeHoje]);
+  verifica('com rede volta a copiar', (await A.p.evaluate(() => CopiaAuto.verificar())) === true);
+  await A.p.screenshot({ path: join(SAIDA, 'copia-auto.png'), fullPage: true });
+  await A.p.click('[data-acao="copia-auto-parar"]'); await esperarDialogo(A); await responder(A, true);
+  verifica('desativar a cópia automática mantém os ficheiros', (await A.p.isVisible('[data-copia-auto="inativa"]')) && Object.keys(await lerCopias()).length === 1);
+  // App Check configurado, numa rede que bloqueia o reCAPTCHA (v2.5)
+  const K = await pagina('app-check', { cfg, appCheck: 'chave-de-teste' }); await entrar(K, 'admin2@exemplo.pt');
+  await K.p.waitForFunction(() => Sync.estado === 'sincronizado', null, { timeout: 30000 }).catch(() => {});
+  const ac = await K.p.evaluate(() => [Sync.estado, Sync.appCheck].join());
+  verifica('com o reCAPTCHA bloqueado, a app sincroniza e assinala a falha', ac === 'sincronizado,erro', ac);
+  await K.ctx.close();
   // Revogação
   await A.p.click('[data-remover="emails"][data-email="colega@exemplo.pt"]'); await responder(A, true); await espera(3000);
   verifica('acesso retirado ao colega', (await acesso(B)) === 'sem-acesso');

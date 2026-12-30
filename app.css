@@ -455,6 +455,8 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .badge-arq, .badge-opt { display: inline-block; font-size: .66rem; font-weight: 700; border-radius: 999px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; background: var(--realce); color: var(--primaria); }
 .badge-arq { background: var(--aviso-fundo); color: var(--aviso); }
 .tab tr[data-mes] { cursor: pointer; }
+/* O aviso legal do reCAPTCHA (App Check) está em Definições, Privacidade. */
+.grecaptcha-badge { visibility: hidden; }
 .opcao-completos { margin: 0 4px 12px; }
 .tab-camas thead th { white-space: normal; vertical-align: bottom; }
 .comparacao { display: inline-block; margin-top: 8px; padding: 3px 10px; border-radius: 999px; font-size: .82rem; font-weight: 700; background: rgba(255, 255, 255, .18); color: #fff; }
