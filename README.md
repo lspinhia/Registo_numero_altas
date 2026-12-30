@@ -33,14 +33,15 @@ Para cada enfermaria e para o total de cada área registam-se três contagens in
 - **Novidades v2.3.1 (correções):** uma área em vigor **sem enfermarias** só fica completa com o total manual; a **exportação e a cópia de segurança sem rede** pedem confirmação e levam um aviso no ficheiro (`Sync.periodoPorConfirmar`); o cabeçalho do PDF quebra a lista de áreas; os gráficos distinguem **0 altas** de dia sem registo; a pesquisa de observações ignora os acentos; contraste mínimo de 4,5:1 nos botões selecionados; botões verdadeiros nas listas e tabelas (leitores de ecrã). `overrides` em `package.json` força o `tar` corrigido nas ferramentas de desenvolvimento; o `firebase-tools` 16 exige Java 25 (só para correr os testes com emuladores). Sem alterações às regras do Firestore.
 - **Novidades v2.4.0:** **altas por cama** por enfermaria (altas registadas ÷ lotação atual) nas vistas Semana, Mês e Ano e no resumo do XLSX e do PDF; opção **«Médias só com dias completos»** nos Totais (preferência de cada dispositivo; não altera os totais); **comparação homóloga** da média diária nas vistas Mês e Ano (`diasHomologos`; num período em curso, até ao mesmo dia do ano anterior). A lotação não tem vigência: a atual aplica-se a todas as datas. Sem alterações às regras do Firestore.
 - **Novidades v2.5.0:** **contas só de consulta** (lista `leitores`: veem e exportam, mas não alteram; verificado pelas regras); **cópia de segurança automática** diária para uma pasta escolhida por um administrador (`src/copia-auto.js`); preparação do **Firebase App Check** com reCAPTCHA Enterprise (inativo enquanto não houver chave). **Exige a publicação prévia das regras v2.5** na consola do Firebase; estas aceitam os clientes 2.4.
+- **Novidades v2.6.0:** as Definições dividem-se em quatro separadores (`ABAS_DEF` em `src/ui/definicoes.js`); reabrem no último usado. Sem alterações às regras do Firestore.
 - O registo em datas futuras pede confirmação; a exportação está limitada a períodos de cinco anos.
-- Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Aspeto**.
-- Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (conta e sincronização, notificações, instalação, aspeto, dados, privacidade e «Sobre», com o manual em `docs/Manual_Registo_Altas.pdf`).
+- Tema claro, escuro ou automático (segue o sistema), escolhido no cabeçalho ou em **Definições → Geral**.
+- Separadores: Registo, Totais, Exportar (apenas exportação) e Definições (subdivididas em **Conta e sincronização**, **Estrutura do Serviço**, só para administradores, **Geral**, com aspeto, notificações e dados, e **Acerca**, com a instalação, a privacidade e o manual em `docs/Manual_Registo_Altas.pdf`).
 - **Notificações (registo partilhado):** com a app aberta, aviso quando outro utilizador acrescenta, altera ou remove valores; opcionalmente, notificações do sistema com a app em segundo plano (o toque abre o dia alterado). Não há notificações com a app fechada (exigiria Cloud Functions e o plano Blaze).
 
 ## Instalação (Windows, macOS, Android, iPhone/iPad)
 
-A app é uma aplicação web instalável (PWA): instala-se a partir do navegador, sem loja de aplicações, e funciona sem rede. A própria app mostra, em **Definições → Instalar a aplicação** (e no botão **Instalar** do cabeçalho), os passos adequados ao dispositivo em uso.
+A app é uma aplicação web instalável (PWA): instala-se a partir do navegador, sem loja de aplicações, e funciona sem rede. A própria app mostra, em **Definições → Acerca** (e no botão **Instalar** do cabeçalho), os passos adequados ao dispositivo em uso.
 
 | Sistema | Navegador | Como instalar |
 |---|---|---|
@@ -66,7 +67,7 @@ As regras de segurança ([`firestore.rules`](firestore.rules)) são **geradas** 
 
 ### Cópia de segurança automática
 
-Em **Definições → Dados → Cópia automática**, um administrador escolhe uma pasta do computador (Chrome ou Edge em Windows, macOS ou Linux). Uma vez por dia, com a app aberta e com rede, é gravado `copia_auto_registo_altas_AAAA-MM-DD.json`, no formato da cópia manual, e o ficheiro é relido para confirmação. Ficam as 30 cópias mais recentes e a primeira de cada mês; a app só apaga ficheiros com este padrão de nome. Sem confirmação dos dados com o servidor não há cópia, para que uma versão incompleta não substitua outra. O ficheiro contém os e-mails dos autores das alterações: a pasta deve ser privada. Não há cópias com a app fechada (exigiria Cloud Functions e o plano Blaze).
+Em **Definições → Geral → Cópia automática**, um administrador escolhe uma pasta do computador (Chrome ou Edge em Windows, macOS ou Linux). Uma vez por dia, com a app aberta e com rede, é gravado `copia_auto_registo_altas_AAAA-MM-DD.json`, no formato da cópia manual, e o ficheiro é relido para confirmação. Ficam as 30 cópias mais recentes e a primeira de cada mês; a app só apaga ficheiros com este padrão de nome. Sem confirmação dos dados com o servidor não há cópia, para que uma versão incompleta não substitua outra. O ficheiro contém os e-mails dos autores das alterações: a pasta deve ser privada. Não há cópias com a app fechada (exigiria Cloud Functions e o plano Blaze).
 
 ### Configuração do projeto Firebase
 
@@ -82,7 +83,7 @@ A biblioteca Firebase está incluída em `lib/firebase-bundle.js`, gerada a part
 ### Proteções recomendadas na consola
 
 - **Google Cloud → APIs e serviços → Credenciais:** restringir a chave de API a referenciadores `https://lspinhia.github.io/*` e `https://registo-altas.firebaseapp.com/*` (janela de início de sessão da Google) e às APIs Identity Toolkit, Token Service, Cloud Firestore, Firebase App Check e Firebase Management. Testar a seguir o início de sessão numa janela privada.
-- **Firebase → App Check:** criar no Google Cloud (reCAPTCHA Enterprise) uma chave **Web** baseada em pontuação, sem caixa de verificação, para o domínio `lspinhia.github.io`; registar a app no App Check com essa chave; colocá-la (é pública) em `window.FIREBASE_APPCHECK_SITE_KEY`, em `firebase-config.js`, e publicar. Ativar a imposição no Firestore só depois de as métricas mostrarem praticamente todos os pedidos verificados: antes disso, bloquearia os dispositivos desatualizados ou em redes que bloqueiem o reCAPTCHA. O estado surge em **Definições → Gestão de acessos**.
+- **Firebase → App Check:** criar no Google Cloud (reCAPTCHA Enterprise) uma chave **Web** baseada em pontuação, sem caixa de verificação, para o domínio `lspinhia.github.io`; registar a app no App Check com essa chave; colocá-la (é pública) em `window.FIREBASE_APPCHECK_SITE_KEY`, em `firebase-config.js`, e publicar. Ativar a imposição no Firestore só depois de as métricas mostrarem praticamente todos os pedidos verificados: antes disso, bloquearia os dispositivos desatualizados ou em redes que bloqueiem o reCAPTCHA. O estado surge em **Definições → Conta e sincronização**.
 - **Google Cloud → Faturação → Orçamentos e alertas:** definir um alerta de baixo valor.
 
 ## Desenvolvimento e testes

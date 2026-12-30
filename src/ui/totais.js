@@ -104,7 +104,7 @@ function blocoCamas(dias, ids, titulo) {
   const linhas = altasPorCama(dias, dados, ids).filter(l => l.dias);
   const com = linhas.filter(l => l.camas), sem = linhas.filter(l => !l.camas);
   if (!com.length) {
-    return Sync.admin || !Sync.disponivel ? `<h2 class="tit-seccao">Altas por cama ${titulo}</h2><section class="cartao"><p class="info" data-sem-lotacao>Para ver as altas por cama, indique a lotação de cada enfermaria em Definições.</p></section>` : '';
+    return Sync.admin || !Sync.disponivel ? `<h2 class="tit-seccao">Altas por cama ${titulo}</h2><section class="cartao"><p class="info" data-sem-lotacao>Para ver as altas por cama, indique a lotação de cada enfermaria em Definições → Estrutura do Serviço.</p></section>` : '';
   }
   const nome = l => esc(ENF[l.id]?.nome || l.id);
   return `<h2 class="tit-seccao">Altas por cama ${titulo}</h2>

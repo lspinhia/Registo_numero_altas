@@ -169,7 +169,7 @@ export function vistaRegisto() {
   const bloqueado = leitor || (fechado && Sync.ativo && !Sync.admin);
   const nLocais = leitor ? Sync.pendentesProprios().length : 0;
   const bannerFechado = leitor
-    ? `<div class="aviso aviso-fechado" data-so-consulta>👁 Conta só de consulta: pode ver e exportar, mas não alterar o registo.${nLocais ? ` ⚠ Este dispositivo tem ${pl(nLocais, 'valor', 'valores')} que não ${nLocais === 1 ? 'está' : 'estão'} no registo partilhado: veja Definições.` : ''}</div>`
+    ? `<div class="aviso aviso-fechado" data-so-consulta>👁 Conta só de consulta: pode ver e exportar, mas não alterar o registo.${nLocais ? ` ⚠ Este dispositivo tem ${pl(nLocais, 'valor', 'valores')} que não ${nLocais === 1 ? 'está' : 'estão'} no registo partilhado: veja Definições → Conta e sincronização.` : ''}</div>`
     : fechado
     ? `<div class="aviso aviso-fechado">${bloqueado
       ? '🔒 Período fechado pelo administrador (apenas consulta).'

@@ -614,7 +614,7 @@ export const Sync = {
     const fechado = diaFechado(data) && !this.admin;
     if (fechado || n > 2) {
       this.falhasDia.add(data);
-      this.avisoRecusa = fechado ? `As alterações feitas neste dispositivo em ${fmtCurta(data)} não foram partilhadas, porque o período até ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Peça a um administrador que o reabra e toque em «Sincronizar agora», ou reponha os valores do servidor em Definições.` : 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores ou reponha os valores do servidor em Definições.';
+      this.avisoRecusa = fechado ? `As alterações feitas neste dispositivo em ${fmtCurta(data)} não foram partilhadas, porque o período até ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Peça a um administrador que o reabra e toque em «Sincronizar agora», ou reponha os valores do servidor em Definições → Conta e sincronização.` : 'Algumas alterações deste dispositivo foram recusadas pelo servidor e não estão partilhadas. Confirme que a data e a hora do dispositivo estão certas (acerto automático) e volte a editar os valores ou reponha os valores do servidor em Definições → Conta e sincronização.';
       this.erro = this.avisoRecusa; this.estado = 'erro';
       toast(this.erro, 8000); this.atualizarUI(); return;
     }
