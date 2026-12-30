@@ -14,7 +14,8 @@ export const estado = {
   mesCal: { ano: Number(_hoje.slice(0, 4)), mes: Number(_hoje.slice(5, 7)) - 1 },
   calAberto: true,
   vistaTotais: 'dia',
-  abaDef: 'conta', // separador das Definições
+  abaDef: 'geral', // separador das Definições
+  dobrasAbertas: new Set(), // secções abertas em Conta e Estrutura (recolhidas por defeito)
   manualAberto: new Set(),
   areasAbertas: new Set(),
   faltasAbertas: false,
