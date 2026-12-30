@@ -17,7 +17,7 @@ const lista = CAMPOS.map(c => `'${c}'`).join(', ');
 // cada posição da lista com uma chamada explícita.
 const chamadas = Array.from({ length: MAX_CAMPOS }, (_, i) => `(l.size() <= ${i} || campoOk(n, o, l[${i}], lim, em, enfExtras, areaExtras))`).join('\n        && ');
 const regras = `rules_version = '2';
-// Registo de Altas - regras v2.2 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
+// Registo de Altas - regras v2.5 (ficheiro gerado por scripts/gerar-regras.mjs; ver README).
 service cloud.firestore {
   match /databases/{database}/documents {
     function verificado() {
@@ -30,8 +30,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/servicos/mi/config/acesso).data;
     }
     function admin() { return verificado() && email() in acesso().admins; }
-    function autorizado() {
+    // Contas que registam e contas so de consulta (leitores: veem e exportam, mas nao alteram o registo).
+    function editor() {
       return verificado() && (email() in acesso().emails || email() in acesso().admins);
+    }
+    function autorizado() {
+      return editor() || (verificado() && email() in acesso().get('leitores', []));
     }
     function estruturaData() {
       let ref = /databases/$(database)/documents/servicos/mi/config/estrutura;
@@ -112,11 +116,12 @@ service cloud.firestore {
         && nomesDepois().keys().hasOnly([email()])
         && (nomesDepois().size() == 0 || nomeOk(nomesDepois()[email()]));
       allow update: if admin()
-        && request.resource.data.keys().hasOnly(['admins', 'emails', 'nomes'])
+        && request.resource.data.keys().hasOnly(['admins', 'emails', 'leitores', 'nomes'])
+        && request.resource.data.get('leitores', []) is list && request.resource.data.get('leitores', []).size() <= 300
         && request.resource.data.admins is list
         && request.resource.data.admins.size() > 0 && request.resource.data.admins.size() <= 20
         && request.resource.data.emails is list && request.resource.data.emails.size() <= 300
-        && nomesDepois() is map && nomesDepois().size() <= 320;
+        && nomesDepois() is map && nomesDepois().size() <= 620;
       allow update: if autorizado()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nomes'])
         && nomesDepois() is map
@@ -155,7 +160,7 @@ service cloud.firestore {
 
     match /servicos/mi/dias/{dia} {
       allow read: if autorizado();
-      allow create, update: if autorizado()
+      allow create, update: if editor()
         && diaOk(dia, request.resource.data, resource == null ? {} : resource.data.get('campos', {}));
       allow delete: if false;
     }
@@ -174,7 +179,7 @@ service cloud.firestore {
 
     match /servicos/mi/historico/{id} {
       allow read: if autorizado();
-      allow create: if autorizado() && histOk(request.resource.data);
+      allow create: if editor() && histOk(request.resource.data);
       allow update, delete: if false;
     }
   }

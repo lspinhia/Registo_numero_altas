@@ -35,6 +35,8 @@ let hooks = {
   atualizarIndicadorNuvem: () => {},
   atualizarResumo: () => {},
   descarregarObsPendentes: () => {},
+  aposSincronizar: () => {},
+  aoLimpar: async () => {},
   plataforma: () => ({ so: 'outro', nav: 'outro' }),
   instalada: () => false,
 };
@@ -53,6 +55,7 @@ export const Sync = {
   acesso: 'desconhecido',
   config: null,
   avisoRecusa: '',
+  appCheck: '', // '' (por configurar), 'a-verificar', 'ok' ou 'erro'
   estado: 'desligado',
   erro: '',
   cancelarDias: null,
@@ -76,11 +79,15 @@ export const Sync = {
   get nomes() { const n = this.config?.nomes; return n && typeof n === 'object' ? n : {}; },
   get nomeProprio() { return limparNome(this.nomes[this.email]) || limparNome(this.user?.displayName || '') || this.email; },
   get admin() { return this.acesso === 'autorizado' && !!this.config?.admins?.includes(this.email); },
+  // Conta só de consulta: vê e exporta, mas não altera o registo.
+  get leitor() { return this.acesso === 'autorizado' && this.temPapel('leitores') && !this.temPapel('admins') && !this.temPapel('emails'); },
+  temPapel(lista, email = this.email) { return (this.config?.[lista] || []).some(x => String(x).toLowerCase() === email); },
   get ativo() { return !!this.user && this.acesso === 'autorizado'; },
   get corte() { return somaDias(hojeIso(), -JANELA_DIAS); },
 
   // Alterações por enviar da conta atual (as de outras contas esperam que estas voltem a iniciar sessão).
   pendentesProprios() { return [...pendentesLocais.values()].filter(p => !p.por || p.por === this.email); },
+  porEnviar() { return this.leitor ? 0 : this.pendentesProprios().length; },
 
   async iniciar() {
     if (!window.FIREBASE_CONFIG) return;
@@ -91,7 +98,9 @@ export const Sync = {
       const F = this.fb = window.FB;
       const appFb = F.initializeApp(window.FIREBASE_CONFIG);
       if (window.FIREBASE_APPCHECK_SITE_KEY) {
-        F.initializeAppCheck(appFb, { provider: new F.ReCaptchaV3Provider(window.FIREBASE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+        this.appCheck = 'a-verificar';
+        const ac = F.initializeAppCheck(appFb, { provider: new F.ReCaptchaEnterpriseProvider(window.FIREBASE_APPCHECK_SITE_KEY), isTokenAutoRefreshEnabled: true });
+        F.getAppCheckToken(ac).then(() => { this.appCheck = 'ok'; }, e => { console.warn('App Check', e); this.appCheck = 'erro'; }).then(() => this.atualizarUI());
       }
       this.auth = F.getAuth(appFb);
       this.auth.languageCode = 'pt-PT';
@@ -128,14 +137,15 @@ export const Sync = {
         if (snap.metadata.fromCache) return;
         this.config = null; this.acesso = 'sem-config'; this.pararDias(); this.desligarEstrutura();
       } else {
+        const eraLeitor = this.acesso === 'autorizado' ? this.leitor : null;
         this.config = snap.data();
-        const lista = [...(this.config.admins || []), ...(this.config.emails || [])].map(x => String(x).toLowerCase());
+        const lista = [...(this.config.admins || []), ...(this.config.emails || []), ...(this.config.leitores || [])].map(x => String(x).toLowerCase());
         if (lista.includes(this.email)) {
           if (this.acesso !== 'autorizado') {
             this.acesso = 'autorizado';
             this.ligarEstrutura();
             this.ligarDias();
-          }
+          } else if (eraLeitor !== this.leitor) this.mudouPapel();
         } else { this.acesso = 'sem-acesso'; this.pararDias(); this.desligarEstrutura(); }
       }
       this.erro = this.avisoRecusa || '';
@@ -144,6 +154,14 @@ export const Sync = {
       if (e.code === 'permission-denied') { this.acesso = 'sem-acesso'; this.config = null; this.pararDias(); this.desligarEstrutura(); this.erro = ''; this.estado = 'desligado'; this.atualizarUI(); }
       else this.falha(e);
     });
+  },
+
+  // O administrador mudou o papel desta conta com a app aberta.
+  mudouPapel() {
+    if (this.leitor) { clearTimeout(this.temporizadorEnvio); this.filaEnvio.clear(); }
+    else if (!this.primeiraSincronizacao) this.reconciliarTudo();
+    toast(this.leitor ? 'A sua conta passou a ser só de consulta.' : 'A sua conta já pode registar valores.', 6000);
+    hooks.render();
   },
 
   ligarEstrutura() {
@@ -260,15 +278,18 @@ export const Sync = {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast('E-mail inválido'); return; }
     const atual = (this.config?.[lista] || []).map(x => String(x).toLowerCase());
     if (adicionar && atual.includes(email)) { toast('Esse e-mail já consta da lista'); return; }
+    if (adicionar && lista === 'leitores' && this.temPapel('admins', email)) { toast('Essa conta é de administrador: retire-a primeiro dessa lista', 5000); return; }
     if (!adicionar && lista === 'admins' && atual.filter(x => x !== email).length === 0) { toast('Tem de existir pelo menos um administrador'); return; }
     const F = this.fb;
     const corpo = { [lista]: adicionar ? F.arrayUnion(email) : F.arrayRemove(email) };
     nome = limparNome(nome);
     if (adicionar && nome) corpo.nomes = { [email]: nome };
-    const outra = lista === 'admins' ? 'emails' : 'admins';
-    if (!adicionar && !(this.config?.[outra] || []).map(x => String(x).toLowerCase()).includes(email) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
+    // Uma conta não pode ser de consulta e de registo ao mesmo tempo: a atribuição mais recente substitui a anterior.
+    const trocas = !adicionar ? [] : (lista === 'leitores' ? ['emails'] : ['leitores']).filter(l => this.temPapel(l, email));
+    trocas.forEach(l => { corpo[l] = F.arrayRemove(email); });
+    if (!adicionar && !['admins', 'emails', 'leitores'].some(l => l !== lista && this.temPapel(l, email)) && this.nomes[email]) corpo.nomes = { [email]: F.deleteField() };
     try {
-      const papel = lista === 'admins' ? 'administrador' : 'utilizador';
+      const papel = { admins: 'administrador', emails: 'utilizador', leitores: 'consulta' }[lista];
       await this.gravarAcesso(corpo, 'acesso', adicionar ? `Acesso de ${papel} concedido a ${email}${nome ? ` (${nome})` : ''}` : `Acesso de ${papel} retirado a ${email}`);
       toast(adicionar ? 'Acesso concedido' : 'Acesso retirado');
     } catch (e) { this.falha(e); }
@@ -320,8 +341,9 @@ export const Sync = {
       if (this.primeiraSincronizacao && !snap.metadata.fromCache) {
         this.primeiraSincronizacao = false;
         this.reconciliarTudo();
+        setTimeout(() => hooks.aposSincronizar(), 1500);
       }
-      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.pendentesProprios().length > 0) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
+      this.estado = !navigator.onLine ? 'sem-rede' : (snap.metadata.hasPendingWrites || this.filaEnvio.size || this.enviosEmCurso > 0 || this.porEnviar() > 0) ? 'pendente' : snap.metadata.fromCache ? 'sem-rede' : 'sincronizado';
       if (this.estado === 'sincronizado') this.ultimaSinc = new Date();
       if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
       else if (this.estado !== 'erro') this.erro = '';
@@ -473,6 +495,12 @@ export const Sync = {
       if (!p.por && !semAutorMap.has(p.chave)) semAutorMap.set(p.chave, p);
     }
     const listaSemAutor = [...semAutorMap.values()];
+    if (this.leitor) {
+      // Nada se envia: ficam assinaladas em Definições, onde se podem repor os valores do servidor.
+      listaSemAutor.forEach(p => marcarPendente(p.data, p.c, p.v, p.ts, ''));
+      if (this.pendentesProprios().length) hooks.renderRemoto();
+      return;
+    }
     for (const p of propriosMap.values()) this.agendar(p.data, p.c, p.v, p.ts, true);
     if (listaSemAutor.length) {
       const dias = [...new Set(listaSemAutor.map(p => p.data))].sort();
@@ -506,7 +534,7 @@ export const Sync = {
   },
 
   agendar(data, c, v, ts, imediato = false) {
-    if (!this.ativo) return;
+    if (!this.ativo || this.leitor) return;
     if (!this.filaEnvio.has(data)) this.filaEnvio.set(data, {});
     this.filaEnvio.get(data)[c] = { v, ts, por: this.email };
     clearTimeout(this.temporizadorEnvio);
@@ -517,7 +545,7 @@ export const Sync = {
 
   enviarAgora() {
     clearTimeout(this.temporizadorEnvio);
-    if (!this.ativo) return Promise.resolve();
+    if (!this.ativo || this.leitor) return Promise.resolve();
     if (this._envioAtual) {
       if (this.filaEnvio.size) this._reenviar = true;
       return this._envioAtual;
@@ -535,7 +563,7 @@ export const Sync = {
           let diaOk = true;
           for (let i = 0; i < entradas.length; i += MAX_CAMPOS_ENVIO) {
             if (this._geracao !== geracao) return;
-            if (!this.ativo) { diaOk = false; break; }
+            if (!this.ativo || this.leitor) { diaOk = false; break; }
             const parte = entradas.slice(i, i + MAX_CAMPOS_ENVIO);
             const campos = Object.fromEntries(parte);
             const lote = F.writeBatch(this.db);
@@ -569,7 +597,7 @@ export const Sync = {
       if (this.ativo) {
         if (this.avisoRecusa) { this.estado = 'erro'; this.erro = this.avisoRecusa; }
         else if (!navigator.onLine) this.estado = 'sem-rede';
-        else if (this.pendentesProprios().length) this.estado = 'pendente';
+        else if (this.porEnviar()) this.estado = 'pendente';
         else { this.estado = 'sincronizado'; this.ultimaSinc = new Date(); }
         this.atualizarUI();
       }
@@ -653,7 +681,7 @@ export const Sync = {
   },
 
   sincronizarAgora() {
-    if (!this.ativo) return;
+    if (!this.ativo || this.leitor) return;
     for (const p of pendentesLocais.values()) {
       if (!p.por || p.por === this.email) this.agendar(p.data, p.c, p.v, p.ts, true);
     }
@@ -700,6 +728,7 @@ export const Sync = {
       try { await this.fb.terminate(this.db); await this.fb.clearIndexedDbPersistence(this.db); } catch (e) { console.warn(e); }
       await BD.limpar(); await BD.limpar('meta'); await BD.limpar('pendentes');
       dados.clear(); meta.clear(); pendentesLocais.clear();
+      await hooks.aoLimpar();
       localStorage.removeItem('sincTotal');
       if (emailAntigo) localStorage.removeItem(`sincTotal:${emailAntigo}`);
       canal?.postMessage({ tipo: 'limpar' });
@@ -721,7 +750,7 @@ export const Sync = {
       'auth/operation-not-allowed': 'O início de sessão com Google não está ativado no projeto Firebase.',
       'auth/too-many-requests': 'Demasiadas tentativas. Tente mais tarde.',
       'unavailable': 'Sem ligação ao servidor. Tente de novo quando houver rede.',
-      'permission-denied': `Acesso recusado pelas regras de segurança do Firestore.${this.admin ? ' Confirme na consola do Firebase que estão publicadas as regras da versão 2.2.' : ''}`,
+      'permission-denied': `Acesso recusado pelas regras de segurança do Firestore.${this.admin ? ' Confirme na consola do Firebase que estão publicadas as regras da versão 2.5.' : ''}`,
     };
     this.erro = msgs[e && e.code] || `Erro de sincronização${e && e.code ? ` (${e.code})` : ''}.`;
     if (e && e.code === 'permission-denied') this.estado = 'erro';

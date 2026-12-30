@@ -30,10 +30,11 @@ import {
 } from './estado.js';
 import { Notificacoes, configurarNotificacoes } from './notificacoes.js';
 import { Sync, configurarSync, nomeDe } from './sync.js';
+import { CopiaAuto, configurarCopiaAuto, copiasAApagar } from './copia-auto.js';
 import {
   configurarExportar, construirTabela, construirTabelas, gerarCSV,
   gerarHistoricoCSV, gerarXLSX, gerarPDF, entregar, exportar, exportarCopia,
-  importarCopia, textoPdf, linhasResumo, cabResumo,
+  importarCopia, textoPdf, linhasResumo, cabResumo, construirCopia,
 } from './exportar.js';
 import { vistaRegisto, atualizarResumo, atualizarDataFixa, areaTemValores } from './ui/registo.js';
 import { vistaTotais, graficoSvg } from './ui/totais.js';
@@ -52,6 +53,7 @@ setErroGravacaoHandler(e => { console.error(e); toast('Erro ao guardar os dados'
 
 /* ---------- Edição & Undo ---------- */
 function editar(data, fn, silencioso = false) {
+  if (Sync.leitor) { toast(SO_CONSULTA); return []; }
   const atual = dados.get(data);
   const rec = novoRec(data, atual);
   fn(rec);
@@ -76,6 +78,7 @@ function editar(data, fn, silencioso = false) {
 // «Desfazer» de uma ação sobre um dia: fica ligado a esse dia (e não ao que estiver a ser mostrado) e repõe
 // só os campos que a ação alterou, exceto os que tenham entretanto sido editados de novo por alguém.
 function editarComDesfazer(data, fn, aviso) {
+  if (Sync.leitor) { toast(SO_CONSULTA); return; }
   const antes = novoRec(data, dados.get(data));
   const mudados = editar(data, fn, true);
   render();
@@ -141,7 +144,11 @@ function descarregarObs(areaId) {
   const v = limparObs(p.texto, true);
   const mudou = v !== p.original;
   const inp = estado.tab === 'registo' && estado.data === p.data ? document.querySelector(`input[data-campo="obs:${areaId}"]`) : null;
-  if (mudou) editarObsFinal(p.data, areaId, v);
+  if (mudou && Sync.leitor) {
+    const rec = novoRec(p.data, dados.get(p.data));
+    definirValorCampo(rec, `obs_${areaId}`, p.original);
+    gravarLocal(rec);
+  } else if (mudou) editarObsFinal(p.data, areaId, v);
   if (inp && document.activeElement !== inp) inp.value = valorCampo(dados.get(p.data), `obs_${areaId}`) ?? '';
   atualizarResumo();
   return mudou;
@@ -152,6 +159,7 @@ function descarregarObsPendentes() {
 }
 
 function editarObsFinal(data, areaId, v) {
+  if (Sync.leitor) return;
   const c = `obs_${areaId}`;
   const m = obterMeta(data);
   const rec = novoRec(data, dados.get(data));
@@ -184,7 +192,9 @@ function definirCampo(campo, texto) {
 }
 
 /* ---------- Proteção de edição (futuro, >14 dias passado, período fechado) ---------- */
+const SO_CONSULTA = 'A sua conta é só de consulta: pode ver e exportar, mas não alterar o registo';
 async function podeEditar(data = estado.data) {
+  if (Sync.leitor) { toast(SO_CONSULTA); return false; }
   if (diaFechado(data)) {
     if (Sync.ativo && !Sync.admin) {
       toast('Este período está fechado pelo administrador');
@@ -570,6 +580,8 @@ configurarSync({
   descarregarObsPendentes,
   plataforma,
   instalada,
+  aposSincronizar: () => CopiaAuto.verificar(),
+  aoLimpar: () => CopiaAuto.parar(),
 });
 configurarExportar({ descarregarObsPendentes, render });
 configurarVistaExportar(renderRemoto);
@@ -802,6 +814,12 @@ document.addEventListener('click', async e => {
     case 'enf-todas': ENF_LISTA.filter(en => [...areasDaEnf(en)].some(x => estado.exp.areas.has(x))).forEach(en => estado.exp.enf.add(en.id)); render(); break;
     case 'enf-nenhuma': estado.exp.enf.clear(); render(); break;
     case 'backup-exp': exportarCopia(); break;
+    case 'copia-auto-pasta': await CopiaAuto.escolher(); break;
+    case 'copia-auto-autorizar': await CopiaAuto.autorizar(); break;
+    case 'copia-auto-agora': await CopiaAuto.verificar(true); break;
+    case 'copia-auto-parar':
+      if (await confirmar({ titulo: 'Desativar cópias automáticas', texto: 'Deixam de ser feitas cópias automáticas neste computador. As cópias já guardadas na pasta mantêm-se.', ok: 'Desativar' })) await CopiaAuto.parar();
+      break;
     case 'instalar': instalar(); break;
     case 'sync-google': Sync.entrarGoogle(); break;
     case 'sync-agora': Sync.sincronizarAgora(); break;
@@ -848,7 +866,7 @@ document.addEventListener('input', e => {
     if (!isNaN(n) && n > 999) el.value = '999';
   }
   const hoje = getHoje();
-  if ((diaFechado(estado.data) && (!Sync.ativo || !Sync.admin || !estado.fechadoOk.has(estado.data)))
+  if (Sync.leitor || (diaFechado(estado.data) && (!Sync.ativo || !Sync.admin || !estado.fechadoOk.has(estado.data)))
     || (estado.data > hoje && !estado.futuroOk.has(estado.data))
     || (ehDataAntiga(estado.data) && !estado.passadoOk.has(estado.data))) {
     const tentado = el.value;
@@ -920,7 +938,7 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('submit', e => {
   const form = e.target.dataset.form || '';
-  const add = /^add-(emails|admins)$/.exec(form);
+  const add = /^add-(emails|leitores|admins)$/.exec(form);
   if (add) {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -1030,6 +1048,7 @@ document.getElementById('btnInstalar')?.addEventListener('click', instalar);
 
 /* ---------- Exposição global (compatibilidade com testes E2E / unitários / scripts) ---------- */
 Object.assign(globalThis, {
+  CopiaAuto, copiasAApagar, construirCopia,
   VERSAO, DATA_VERSAO, COPYRIGHT,
   AREAS, AREA_POR_ID, AREA_BASE_IDS, CORES_AREA, ENF, ORDEM_ENF, ENF_OPCIONAIS, ENF_LISTA,
   INDICADORES, IND, PROPS_ENF, PROPS_AREA, PROPS, PROPS_REC, TODOS_CAMPOS,
@@ -1061,6 +1080,8 @@ ORDEM_ENF.forEach(id => estado.exp.enf.add(id));
 aplicarTema();
 atualizarBotaoInstalar();
 setInterval(verificarMudancaDia, 60000);
+configurarCopiaAuto({ render: () => { if (estado.tab === 'definicoes') renderRemoto(); } });
+setInterval(() => CopiaAuto.verificar(), 30 * 60000);
 
 (async function iniciar() {
   try {
@@ -1094,6 +1115,7 @@ setInterval(verificarMudancaDia, 60000);
   }
   render(false);
   Sync.iniciar();
+  CopiaAuto.iniciar().then(() => { if (estado.tab === 'definicoes') renderRemoto(); setTimeout(() => CopiaAuto.verificar(), 10000); });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     const tinhaControlador = !!navigator.serviceWorker.controller;
     let recarregado = false;

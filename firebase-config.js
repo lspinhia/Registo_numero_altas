@@ -13,6 +13,6 @@ window.FIREBASE_CONFIG = {
   appId: '1:535988445390:web:f24a1989c2cf33f164b09f',
 };
 
-// Opcional (Firebase App Check com reCAPTCHA v3): após registar a app em Firebase Console -> App Check,
-// preencher a chave pública do site abaixo (manter em modo de monitorização antes de ativar imposição).
+// Opcional (Firebase App Check com reCAPTCHA Enterprise): após registar a app em Firebase Console -> App Check,
+// preencher a chave pública do site abaixo (manter em modo de monitorização antes de ativar a imposição).
 // window.FIREBASE_APPCHECK_SITE_KEY = '';

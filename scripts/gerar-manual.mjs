@@ -125,7 +125,7 @@ async function capturas() {
   await A.p.click('#modal [data-r="1"]');
   // Definições: conta e gestão de acessos (administrador)
   await A.p.evaluate(() => { estado.tab = 'definicoes'; render(false); });
-  await corte('.admin-acesso', 'acessos.png');
+  await corte('.admin-acesso', 'acessos.png', { style: '.topo, .topo ~ nav, nav { visibility: hidden !important; } .admin-acesso { padding: 0 10px; }' });
   await B.p.evaluate(() => { estado.tab = 'definicoes'; render(false); });
   await B.p.locator('#seccaoSync + .cartao').screenshot({ path: join(IMG, 'conta.png') });
   // Capa: ecrã do registo para a moldura de telemóvel

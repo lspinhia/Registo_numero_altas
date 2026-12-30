@@ -165,14 +165,18 @@ export function vistaRegisto() {
   const rec = dados.get(estado.data);
   const areasVis = areasDoDia(rec, estado.data);
   const fechado = diaFechado(estado.data);
-  const bloqueado = fechado && Sync.ativo && !Sync.admin;
-  const bannerFechado = fechado
+  const leitor = Sync.leitor;
+  const bloqueado = leitor || (fechado && Sync.ativo && !Sync.admin);
+  const nLocais = leitor ? Sync.pendentesProprios().length : 0;
+  const bannerFechado = leitor
+    ? `<div class="aviso aviso-fechado" data-so-consulta>👁 Conta só de consulta: pode ver e exportar, mas não alterar o registo.${nLocais ? ` ⚠ Este dispositivo tem ${pl(nLocais, 'valor', 'valores')} que não ${nLocais === 1 ? 'está' : 'estão'} no registo partilhado: veja Definições.` : ''}</div>`
+    : fechado
     ? `<div class="aviso aviso-fechado">${bloqueado
       ? '🔒 Período fechado pelo administrador (apenas consulta).'
       : '🔒 Período fechado: como administrador, pode efetuar correções mediante confirmação.'}</div>`
     : '';
   const todasAbertas = areasVis.length > 0 && areasVis.every(a => estado.areasAbertas.has(a.id));
-  return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}<div id="diasFalta">${conteudoFaltas()}</div>${bannerFechado}
+  return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${leitor ? '' : `<div id="diasFalta">${conteudoFaltas()}</div>`}${bannerFechado}
     <section class="cartao resumo-dia">
       <div><div class="rot">Altas do Serviço neste dia</div><div class="sub3" id="resumoInd"></div><div class="sub" id="resumoSub"></div></div>
       <div class="n" id="resumoTotal">—</div>
@@ -184,7 +188,7 @@ export function vistaRegisto() {
       ${Sync.ativo ? '<button class="btn sec" data-acao="historico-dia">Histórico de alterações do dia</button>' : ''}
       ${bloqueado ? '' : '<button class="btn perigo" data-acao="limpar-dia">Apagar registo do dia</button>'}
     </div>
-    <p class="info" style="text-align:center">Os valores são guardados automaticamente. Um campo vazio («—») significa «não registado»; para indicar zero, introduza 0. Toque ou clique no título de uma área para mostrar ou ocultar as enfermarias.</p>`;
+    <p class="info" style="text-align:center">${bloqueado ? '' : 'Os valores são guardados automaticamente. '}Um campo vazio («—») significa «não registado»${bloqueado ? '' : '; para indicar zero, introduza 0'}. Toque ou clique no título de uma área para mostrar ou ocultar as enfermarias.</p>`;
 }
 
 export function atualizarResumo() {

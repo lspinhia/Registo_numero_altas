@@ -239,10 +239,35 @@ await caso('entrada com tipo desconhecido', false, () => addDoc(audCol(adm.db), 
 await caso('entrada demasiado longa', false, () => addDoc(audCol(adm.db), entrada('admin@exemplo.pt', 'acesso', { txt: 'x'.repeat(1501) })));
 await caso('administrador altera entrada existente', false, () => updateDoc(doc(audCol(adm.db), id1), { txt: 'outra' }));
 await caso('administrador apaga entrada existente', false, () => deleteDoc(doc(audCol(adm.db), id1)));
+// Contas só de consulta (v2.5)
+const lei = await cliente('leitor@exemplo.pt');
+await caso('leitor ainda sem acesso lê dia', false, () => getDoc(dia(lei.db, D)));
+await caso('colega acrescenta conta de consulta', false, () => setDoc(acesso(col.db), { leitores: ['leitor@exemplo.pt'] }, { merge: true }));
+await caso('lista de consulta que não é lista', false, () => setDoc(acesso(adm.db), { leitores: 'leitor@exemplo.pt' }, { merge: true }));
+await caso('administrador acrescenta conta de consulta', true, () => setDoc(acesso(adm.db), { leitores: ['leitor@exemplo.pt'] }, { merge: true }));
+await caso('leitor lê configuração', true, () => getDoc(acesso(lei.db)));
+await caso('leitor lê estrutura', true, () => getDoc(estruturaRef(lei.db)));
+await caso('leitor lê dia', true, () => getDoc(dia(lei.db, D)));
+await caso('leitor lista dias', true, () => getDocs(query(collection(lei.db, 'servicos', 'mi', 'dias'), where('data', '>=', '2026-01-01'))));
+await caso('leitor lê histórico do dia', true, () => getDocs(query(collection(lei.db, 'servicos', 'mi', 'historico'), where('data', '==', D))));
+await caso('leitor cria dia', false, () => escrever(dia(lei.db, '2026-12-14'), { data: '2026-12-14', campos: { enf_3B: C(1, agora(), 'leitor@exemplo.pt') } }, { merge: true }));
+await caso('leitor altera dia existente', false, () => escrever(dia(lei.db, D), { campos: { enf_2F: C(1, agora() + 5000, 'leitor@exemplo.pt') } }, { merge: true }));
+await caso('leitor escreve no histórico', false, () => addDoc(collection(lei.db, 'servicos', 'mi', 'historico'), { data: D, campo: 'enf_3B', v: 1, ts: agora(), por: 'leitor@exemplo.pt' }));
+await caso('leitor promove-se a utilizador', false, () => setDoc(acesso(lei.db), { emails: ['colega@exemplo.pt', 'leitor@exemplo.pt'] }, { merge: true }));
+await caso('leitor grava estrutura', false, () => gravarE2(lei, audId()));
+await caso('leitor lê o histórico da administração', false, () => getDocs(audCol(lei.db)));
+await caso('leitor define o próprio nome', true, () => setDoc(acesso(lei.db), { nomes: { 'leitor@exemplo.pt': 'Rita' } }, { merge: true }));
+await caso('leitor define o nome de outro', false, () => setDoc(acesso(lei.db), { nomes: { 'colega@exemplo.pt': 'X' } }, { merge: true }));
+await caso('administrador (v2.4, sem «leitores») altera utilizadores', true, () => setDoc(acesso(adm.db), { emails: ['colega@exemplo.pt', 'outro@exemplo.pt'] }, { merge: true }));
+await caso('leitor promovido a utilizador escreve dia', true, async () => {
+  await setDoc(acesso(adm.db), { emails: ['colega@exemplo.pt', 'leitor@exemplo.pt'], leitores: [] }, { merge: true });
+  await escrever(dia(lei.db, '2026-12-14'), { data: '2026-12-14', campos: { enf_3B: C(1, agora(), 'leitor@exemplo.pt') } }, { merge: true });
+});
+
 await caso('administrador retira colega', true, () => updateDoc(acesso(adm.db), { emails: [] }));
 await caso('colega revogado lê dia', false, () => getDoc(dia(col.db, D)));
 
-for (const c of [adm, col, intr, anon, naoVer]) { await terminate(c.db); await deleteApp(c.app); }
+for (const c of [adm, col, intr, anon, naoVer, lei]) { await terminate(c.db); await deleteApp(c.app); }
 const falhas = resultados.filter(r => !r[1]);
 console.log(`\n${resultados.length - falhas.length}/${resultados.length} casos conforme esperado.`);
 process.exit(falhas.length ? 1 : 0);

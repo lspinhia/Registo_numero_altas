@@ -104,7 +104,7 @@
       <tr><td style="color:#c2410c"><b>Área C</b></td><td>Med. 1-D · Med. 2-A · Med. 2-C · UCIMI</td></tr>
       <tr><td style="color:#be185d"><b>Área D</b></td><td>Med. 2-B · Med. 2-D · Med. 2-F</td></tr>
     </table>
-    <div class="nota"><p><b>Novidades das versões 2.0 a 2.4.</b> <b>Altas por cama</b>, <b>comparação homóloga</b> e médias só com dias completos (secção 6); <b>Dias em falta</b> e avisos de valores a confirmar (secção 4); Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
+    <div class="nota"><p><b>Novidades das versões 2.0 a 2.5.</b> <b>Contas só de consulta</b> (secção 9) e <b>cópia de segurança automática</b> (secção 10); <b>Altas por cama</b>, <b>comparação homóloga</b> e médias só com dias completos (secção 6); <b>Dias em falta</b> e avisos de valores a confirmar (secção 4); Gestão de <b>Áreas</b> e <b>Enfermarias</b>, com datas de vigência, e fecho de período (secção 9); <b>Área sem altas (0)</b> e <b>Desfazer (10 s)</b> (secção 4); aviso suave para dias com mais de 14 dias e possíveis identificadores nas <b>Obs.</b>; vista <b>Ano</b>, comparações, médias de <b>dias úteis</b> e de <b>fins de semana e feriados</b>, gráficos e pesquisa de observações (secção 6); exportação CSV do histórico (secção 8).</p></div>
   </div>
 </section>
 
@@ -294,15 +294,16 @@
       <p>Os administradores gerem quem pode aceder ao registo, em <b>Definições → Conta e sincronização → Gestão de acessos</b>:</p>
       <ul>
         <li><b>Utilizadores autorizados</b>: podem ver e preencher o registo. Para acrescentar, escreva o <b>nome</b> e o <b>e-mail</b> da conta Google e toque em <b>Adicionar</b>. O nome é opcional.</li>
+        <li><b>Só consulta</b> <span class="novo">NOVO</span>: podem ver e exportar, mas não alterar o registo. Para mudar o papel de uma conta, adicione-a à outra lista.</li>
         <li><b>Administradores</b>: podem, além disso, gerir as listas e os nomes e importar cópias de segurança.</li>
         <li><b>Nome</b> <span class="novo">NOVO</span>: altera o nome de um utilizador (o nome surge no cabeçalho desse utilizador, nas notificações e no histórico). Um nome vazio passa a mostrar o e-mail. Cada utilizador pode também alterar o próprio nome.</li>
-        <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar de ambas as listas). Tem de existir sempre pelo menos um administrador.</li>
+        <li><b>Retirar</b> remove o acesso de imediato (e o nome, se a conta deixar de constar das listas). Tem de existir sempre pelo menos um administrador.</li>
         <li><b>Áreas, enfermarias e fecho de período</b>: em <b>Definições → Estrutura do Serviço</b> (ver o quadro abaixo). Exigem ligação à rede.</li>
         <li><b>Histórico da administração</b> <span class="novo">NOVO</span>: quem alterou a estrutura, o fecho, os acessos e os nomes, e quando.</li>
       </ul>
       <div class="nota"><p><b>Importar cópias.</b> No registo partilhado, só administradores podem importar uma cópia de segurança. A importação compara campo a campo e só aplica valores mais recentes do que os atuais; nunca apaga valores que não constem da cópia.</p></div>
     </div>
-    <figure><img src="img/acessos.png" alt=""><figcaption>Gestão de acessos, com nome e e-mail (vista de administrador)</figcaption></figure>
+    <figure><img src="img/acessos.png" alt="" style="width:62mm"><figcaption>Gestão de acessos, com nome e e-mail (vista de administrador)</figcaption></figure>
   </div>
   <div class="seccao">
     <h3>Alterar a estrutura do Serviço <span class="novo">NOVO</span></h3>
@@ -319,15 +320,16 @@
       </tbody>
     </table>
   </div>
+</section>
+
+<!-- ============ 10 a 12 ============ -->
+<section class="pagina">
   <div class="seccao">
     <h2><span class="n">10</span>Aspeto e cópias de segurança</h2>
     <p><b>Tema:</b> o botão com a lua ou o sol, no cabeçalho, alterna entre claro e escuro. Em <b>Definições → Aspeto</b> pode escolher <b>Automático</b> (segue o dispositivo), <b>Claro</b> ou <b>Escuro</b>, e a cor <b>Azul petróleo</b> ou <b>Cinzento</b>.</p>
     <p><b>Cópia de segurança:</b> em <b>Definições → Dados → Cópia de segurança</b>, <b>Exportar cópia</b> cria um ficheiro .json com todos os registos e observações, as áreas e enfermarias (com as datas de vigência) e o fecho de período; não inclui as contas autorizadas. A importação mostra antes o que vai acrescentar.</p>
+    <p><b>Cópia automática</b> <span class="novo">NOVO</span>: num computador com Chrome ou Edge, um administrador pode escolher uma pasta em <b>Definições → Dados → Cópia automática</b>. A aplicação guarda aí uma cópia por dia, quando está aberta e com rede, e conserva as 30 mais recentes e a primeira de cada mês. Se o navegador voltar a pedir autorização, escolha <b>Permitir em todas as visitas</b>. Prefira uma pasta privada: a cópia inclui os e-mails de quem fez as alterações.</p>
   </div>
-</section>
-
-<!-- ============ 11 e 12 ============ -->
-<section class="pagina">
   <div class="seccao">
     <h2><span class="n">11</span>Privacidade e boas práticas</h2>
     <div class="nota aviso"><p><b>Não introduza dados de doentes.</b> A aplicação destina-se apenas a contagens diárias agregadas e a observações de natureza organizativa. Nunca escreva nomes, números de processo ou quaisquer outros elementos que identifiquem doentes, nem nas observações.</p></div>
@@ -339,6 +341,9 @@
       <li>Antes de exportar para reuniões ou relatórios, confirme que o período não tem dias incompletos, ou use a opção que os exclui.</li>
     </ul>
   </div>
+</section>
+
+<section class="pagina">
   <div class="seccao faq">
     <h2><span class="n">12</span>Perguntas frequentes</h2>
     <h3>Escrevi um valor errado. Como corrijo?</h3>
