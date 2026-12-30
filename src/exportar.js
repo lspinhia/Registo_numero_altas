@@ -100,6 +100,16 @@ export function descricaoFiltros(f, t) {
   return { periodo: `${fmtCurta(f.de)} a ${fmtCurta(f.ate)}`, areas, enf: enfTxt, ind };
 }
 
+// Exportação feita sem confirmação do registo partilhado (sem rede): o aviso acompanha o ficheiro.
+export const AVISO_POR_CONFIRMAR = 'Ficheiro gerado sem ligação ao registo partilhado: podem faltar dias ou alterações de outros utilizadores.';
+async function aceitarPorConfirmar() {
+  return confirmar({
+    titulo: 'Dados por confirmar',
+    texto: 'Não foi possível confirmar todos os dias deste período com o registo partilhado. O ficheiro terá apenas o que existe neste dispositivo e levará um aviso: podem faltar dias ou alterações de outros utilizadores. Pretende gerá-lo mesmo assim?',
+    ok: 'Gerar com aviso',
+  });
+}
+
 export const nomeFicheiro = (f, ext) => `altas_medicina_interna_${f.de}_a_${f.ate}.${ext}`;
 
 export function linhasResumo(ts) {
@@ -143,6 +153,7 @@ export function gerarCSV(f, ts) {
   });
   L.push(['Total do período', '', '', ...inter((t, i) => num(t.somas[i]))].map(csvEsc).join(sep));
   L.push(['Média diária (dias com valor)', '', '', ...inter((t, i) => dec(t.medias[i]))].map(csvEsc).join(sep));
+  if (f.aviso) L.push(csvEsc(`Aviso: ${f.aviso}`));
   return new Blob(['\uFEFF' + L.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
 }
 
@@ -211,6 +222,7 @@ export async function gerarXLSX(f, ts) {
   const cabR = cabResumo(ts);
   const res = [
     ['Registo de Altas — Serviço de Medicina Interna'],
+    ...(f.aviso ? [['Aviso', f.aviso]] : []),
     ['Período', filt.periodo],
     ['Indicadores', filt.ind],
     ['Áreas', filt.areas],
@@ -261,18 +273,29 @@ export async function gerarPDF(f, ts, copyright = '') {
   const PRIM = [11, 79, 92];
   const fmtM = v => v === null ? '—' : v.toLocaleString('pt-PT', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+  const cabLinhas = doc.splitTextToSize(textoPdf(`Período: ${filt.periodo}   ·   Áreas: ${filt.areas}`), W - 24);
+  const hCab = 24 + (cabLinhas.length - 1) * 4.2;
   doc.setFillColor(...PRIM);
-  doc.rect(0, 0, W, 24, 'F');
+  doc.rect(0, 0, W, hCab, 'F');
   doc.setTextColor(255);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
   doc.text('Registo de Altas — Serviço de Medicina Interna', 12, 11);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
-  doc.text(`Período: ${filt.periodo}   ·   Áreas: ${filt.areas}`, 12, 18);
-  doc.setTextColor(40);
+  doc.text(cabLinhas, 12, 18, { lineHeightFactor: 1.25 });
   doc.setFontSize(8.5);
+  let y = hCab + 6;
+  if (f.aviso) {
+    const l = doc.splitTextToSize(`Aviso: ${f.aviso}`, W - 24);
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(180, 83, 9);
+    doc.text(l, 12, y);
+    doc.setFont('helvetica', 'normal');
+    y += l.length * 4;
+  }
+  doc.setTextColor(40);
   const enfLinhas = doc.splitTextToSize(`Enfermarias: ${filt.enf}   ·   Indicadores: ${filt.ind}`, W - 24);
-  doc.text(enfLinhas, 12, 30);
-  let y = 30 + enfLinhas.length * 4;
+  doc.text(enfLinhas, 12, y);
+  y += enfLinhas.length * 4;
   doc.text(`Dias com registo: ${base.nComRegisto}${base.nExcluidos ? ` (${base.nExcluidos} com registo incompleto excluídos)` : ''}   ·   ${ts.map(t => `${t.nomeInd}: ${t.somas[t.somas.length - 1] ?? 0}`).join('   ·   ')}`, 12, y);
   y += 6;
 
@@ -415,12 +438,16 @@ export async function entregar(blob, nome) {
 
 export async function exportar(fmt, copyright = '') {
   onDescarregarObs();
-  const f = estado.exp;
+  let f = estado.exp;
   if (f.de > f.ate) { toast('A data inicial é posterior à data final'); return; }
   if (!f.areas.size) { toast('Selecione pelo menos uma área'); return; }
   if (!f.ind.size) { toast('Selecione pelo menos um indicador'); return; }
   if (!periodoValido(f)) { toast('O período não pode exceder cinco anos'); return; }
   if (Sync.ativo && f.de < Sync.corte) { toast('A obter do registo partilhado os dias mais antigos…'); await Sync.garantirPeriodo(f.de, f.ate); }
+  if (Sync.periodoPorConfirmar(f.de, f.ate)) {
+    if (!await aceitarPorConfirmar()) return;
+    f = { ...f, aviso: AVISO_POR_CONFIRMAR };
+  }
   const t = construirTabelas(f);
   if (!t[0].linhas.length) {
     const ok = await confirmar({ titulo: 'Sem registos', texto: 'Não há registos no período e filtros selecionados. Pretende gerar o ficheiro mesmo assim?', ok: 'Gerar' });
@@ -443,10 +470,12 @@ export async function exportarCopia() {
     Sync.buscados.clear();
     await Sync.garantirPeriodo('2000-01-01', somaDias(hojeIso(), 365));
   }
+  const aviso = Sync.periodoPorConfirmar('2000-01-01', somaDias(hojeIso(), 365)) ? AVISO_POR_CONFIRMAR : '';
+  if (aviso && !await aceitarPorConfirmar()) return;
   const dias = [...dados.values()].sort((a, b) => a.data.localeCompare(b.data))
     .map(r => ({ ...r, meta: meta.get(r.data) || { ts: {}, por: {} } }));
   const { areas, enfermarias, fechadosAte } = payloadEstrutura();
-  const obj = { app: 'registo-altas-mi', formato: 3, versao: VERSAO, exportadoEm: new Date().toISOString(), estrutura: { areas, enfermarias, fechadosAte }, dias };
+  const obj = { app: 'registo-altas-mi', formato: 3, versao: VERSAO, exportadoEm: new Date().toISOString(), ...(aviso ? { aviso } : {}), estrutura: { areas, enfermarias, fechadosAte }, dias };
   const blob = new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' });
   await entregar(blob, `copia_registo_altas_${hojeIso()}.json`);
 }

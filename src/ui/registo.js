@@ -148,7 +148,7 @@ export function cartaoArea(a, rec, somenteLeitura = false) {
     <div class="area-corpo" id="corpo-${esc(a.id)}" ${desenrolada ? '' : 'hidden'}>
       <div class="aviso" data-aviso-area="${esc(a.id)}" hidden></div>
       ${listaEnf.length ? `<div class="linha3 cab3"><button type="button" class="link ajuda-ind" data-acao="definicoes-ind">O que contar?</button><span>Altas</span><span>Retidas</span><span>Fora de área</span></div>
-      ${listaEnf.map(([id, nome, meta]) => linha(nome, 'enf', 'ret', 'fda', id, nome, meta && meta.ativa === false)).join('')}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta área. Pode adicionar enfermarias em Definições ou usar o total manual.</p>'}
+      ${listaEnf.map(([id, nome, meta]) => linha(nome, 'enf', 'ret', 'fda', id, nome, meta && meta.ativa === false)).join('')}` : '<p class="info" style="margin:6px 0">Sem enfermarias nesta área. O registo desta área só fica completo com o total manual.</p>'}
       <div class="obs-aviso" data-plaus="${esc(a.id)}" role="status" hidden></div>
       <div class="manual">
         <label class="interruptor"><input type="checkbox" data-manual-toggle="${esc(a.id)}" ${aberto ? 'checked' : ''} ${dis}><span class="pista"></span><span>Introduzir os totais da área manualmente</span></label>

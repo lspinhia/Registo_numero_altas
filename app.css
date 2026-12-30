@@ -385,7 +385,7 @@ a.btn { text-decoration: none; }
 .marca-inc { color: var(--aviso); font-weight: 700; }
 .aviso.suave { background: var(--realce); color: var(--texto); }
 .stepper input, .num, .data-manual input, .campo input { border-color: color-mix(in srgb, var(--suave) 55%, var(--linha)); }
-:root[data-tema="escuro"] .chip.ativo:not([style]) { color: var(--sobre-primaria); }
+:root[data-tema="escuro"] .chip.ativo:not([style]):not(.grupo-enf .chip) { color: var(--sobre-primaria); }
 .area-h { flex: 1; min-width: 0; margin: 0; font-size: inherit; }
 .area-botao { all: unset; display: block; width: 100%; cursor: pointer; }
 .area-botao:focus-visible { outline: none; }
@@ -412,7 +412,9 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .obs-tot { margin: 8px 0 0; font-size: .86rem; overflow-wrap: anywhere; }
 .marca-obs { color: var(--primaria-2); font-weight: 700; }
 .lista-obs { list-style: none; margin: 0; padding: 0; font-size: .88rem; }
-.lista-obs li { padding: 7px 0; border-bottom: 1px solid var(--linha); cursor: pointer; overflow-wrap: anywhere; }
+.lista-obs li { border-bottom: 1px solid var(--linha); }
+.obs-botao { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 7px 0; cursor: pointer; overflow-wrap: anywhere; }
+.linha-botao { all: unset; cursor: pointer; }
 .lista-obs li:last-child { border-bottom: 0; }
 .obs-quando { color: var(--suave); font-variant-numeric: tabular-nums; }
 .obs-area { color: var(--cor-txt, var(--cor)); }
@@ -427,7 +429,7 @@ html { scroll-padding-top: 84px; scroll-padding-bottom: calc(var(--nav-alt) + en
 .ua-acoes { display: flex; gap: 10px; flex: none; }
 
 /* Foco visível por teclado e redução de movimento */
-.btn:focus-visible, .icone:focus-visible, .chip:focus-visible, .nav button:focus-visible, .cal-dia:focus-visible, .stepper button:focus-visible, .link:focus-visible, .tab tr[data-dia]:focus-visible, .tab tr[data-mes]:focus-visible, .lista-obs li[data-dia]:focus-visible { outline: 2px solid var(--primaria-2); outline-offset: 2px; }
+.btn:focus-visible, .icone:focus-visible, .chip:focus-visible, .nav button:focus-visible, .cal-dia:focus-visible, .stepper button:focus-visible, .link:focus-visible, .linha-botao:focus-visible, .obs-botao:focus-visible { outline: 2px solid var(--primaria-2); outline-offset: 2px; }
 .btn-tema:focus-visible, .btn-nuvem:focus-visible, .btn-instalar:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
 

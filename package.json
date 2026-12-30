@@ -1,6 +1,6 @@
 {
   "name": "registo-altas-mi",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": true,
   "description": "Registo diário de altas do Serviço de Medicina Interna (PWA).",
   "license": "SEE LICENSE IN LICENSE",
@@ -28,5 +28,8 @@
     "jspdf-autotable": "^5.0.9",
     "pdf-lib": "^1.17.1",
     "playwright": "1.66.0"
+  },
+  "overrides": {
+    "tar": "^8.2.3"
   }
 }

@@ -10,7 +10,7 @@ import {
   esc, fmtNum, fmtMedia, pl, valorEnf, totalArea, manualArea,
   somaArea, totalServico, divergeArea, divergeReal, origemArea, obsArea,
   enfRegistadas, estadoRegisto, semContagens, estatisticasPeriodo,
-  comparacaoPeriodo, diasComparaveis, mediasSemanaFds,
+  comparacaoPeriodo, diasComparaveis, mediasSemanaFds, semAcentos,
 } from '../calculos.js';
 import { dados } from '../bd.js';
 import { estado, getHoje } from '../estado.js';
@@ -50,11 +50,11 @@ export function graficoSvg(pontos, titulo = 'Evolução das altas') {
   const barras = pontos.map((p, i) => {
     const cx = pL + i * step + step / 2;
     const val = p.v;
-    const bh = val !== null && val !== undefined ? Math.max(val > 0 ? 2 : 0, (val / max) * gH) : 0;
+    const bh = val !== null && val !== undefined ? Math.max(2, (val / max) * gH) : 0; // o zero fica com um traço na base
     const by = pT + gH - bh;
     const rot = p.rotulo || '';
     const mostraRot = pontos.length <= 12 || i === 0 || i === pontos.length - 1 || i % 5 === 0;
-    return `${val !== null && val !== undefined ? `<rect class="graf-barra${p.parcial ? ' parcial' : ''}" x="${(cx - bW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"><title>${esc(p.tip || rot)}: ${val}</title></rect>` : ''}
+    return `${val !== null && val !== undefined ? `<rect class="graf-barra${val === 0 ? ' zero' : ''}${p.parcial ? ' parcial' : ''}" x="${(cx - bW / 2).toFixed(1)}" y="${by.toFixed(1)}" width="${bW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"><title>${esc(p.tip || rot)}: ${val}</title></rect>` : ''}
       ${mostraRot ? `<text class="graf-lbl" x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(rot)}</text>` : ''}`;
   }).join('');
   const linhaMedia = media !== null
@@ -67,7 +67,7 @@ export function graficoSvg(pontos, titulo = 'Evolução das altas') {
       <text class="graf-lbl" x="${pL - 4}" y="${pT + gH}" text-anchor="end">0</text>
       ${linhaMedia}${barras}
     </svg>
-    ${media !== null ? `<figcaption>Linha tracejada: média (${fmtMedia(media)}/ponto com valor).</figcaption>` : ''}
+    ${media !== null ? `<figcaption>Linha tracejada: média (${fmtMedia(media)}/ponto com valor).${pontos.some(p => p.v === 0) ? ' Traço na base: 0 altas.' : ''}</figcaption>` : ''}
   </figure>`;
 }
 
@@ -89,8 +89,10 @@ function blocoUteisFds(dias) {
   </section>`;
 }
 
+const itemObs = (data, area, txt) => `<li><button type="button" class="obs-botao" data-dia="${data}"><span class="obs-quando">${fmtCurta(data)}</span> <b class="obs-area" style="${estiloCorArea(area)}">${esc(area.nome)}</b> · ${esc(txt)}</button></li>`;
+
 export function blocoPesquisaObs() {
-  const q = (estado.obsBusca || '').trim().toLowerCase();
+  const q = semAcentos(estado.obsBusca).trim();
   const areaF = estado.obsAreaFiltro || '';
   const todas = [];
   for (const [s, rec] of dados.entries()) {
@@ -98,7 +100,7 @@ export function blocoPesquisaObs() {
       if (areaF && a.id !== areaF) continue;
       const txt = obsArea(rec, a);
       if (!txt) continue;
-      if (q && !txt.toLowerCase().includes(q) && !fmtCurta(s).includes(q) && !a.nome.toLowerCase().includes(q)) continue;
+      if (q && !semAcentos(txt).includes(q) && !fmtCurta(s).includes(q) && !semAcentos(a.nome).includes(q)) continue;
       todas.push({ data: s, area: a, txt });
     }
   }
@@ -115,7 +117,7 @@ export function blocoPesquisaObs() {
       </div>
       <div id="obsResultados" class="obs-resultados">
         ${visiveis.length
-          ? `<ul class="lista-obs">${visiveis.map(o => `<li data-dia="${o.data}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(o.data)}</span> <b class="obs-area" style="${estiloCorArea(o.area)}">${esc(o.area.nome)}</b> · ${esc(o.txt)}</li>`).join('')}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ''}`
+          ? `<ul class="lista-obs">${visiveis.map(o => itemObs(o.data, o.area, o.txt)).join('')}</ul>${todas.length > 30 ? `<p class="info">A mostrar as 30 mais recentes de ${todas.length}.</p>` : ''}`
           : '<p class="info" style="margin:8px 0 0">Sem observações correspondentes.</p>'}
       </div>
     </section>`;
@@ -190,10 +192,10 @@ function vistaTotaisPeriodo(dias, cabecalho, txt, diasAnterior = null) {
       areasVis.forEach(a => junta(somaA[i.k][a.id], totalArea(rec, a, i.k)));
       enfsPeriodo.forEach(id => junta(somaE[i.k][id], valorEnf(rec, id, i.k)));
     });
-    linhas.push(`<tr data-dia="${s}" tabindex="0" role="button"><td>${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${areasVis.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
+    linhas.push(`<tr data-dia="${s}"><td><button type="button" class="linha-botao" aria-label="Abrir ${fmtLonga(s)}">${txt.rotDia(s)} <small style="color:var(--suave)">${diaAbrev(s)}</small></button>${obsDia.length ? ` <span class="marca-obs" title="Com observações" aria-label="Com observações">✎</span>` : ''}${er.completo ? '' : ` <span class="marca-inc" title="${er.txt}" aria-label="${er.txt}">◐</span>`}</td>${areasVis.map(a => `<td class="${manualArea(rec, a) !== null ? 'man' : ''}">${fmtNum(totalArea(rec, a))}</td>`).join('')}<td class="tot">${fmtNum(t.alt)}</td><td class="sep">${fmtNum(t.ret)}</td><td>${fmtNum(t.fda)}</td></tr>`);
   }
   const cab = cabecalho(`${pl(nDias, 'dia de registo', 'dias de registo')}${nInc ? ` (${nInc} ${nInc === 1 ? 'incompleto' : 'incompletos'})` : ''}`);
-  const obs = dias.flatMap(s => areasVis.filter(a => obsArea(dados.get(s), a)).map(a => `<li data-dia="${s}" tabindex="0" role="button"><span class="obs-quando">${fmtCurta(s)}</span> <b class="obs-area" style="${estiloCorArea(a)}">${esc(a.nome)}</b> · ${esc(obsArea(dados.get(s), a))}</li>`));
+  const obs = dias.flatMap(s => areasVis.filter(a => obsArea(dados.get(s), a)).map(a => itemObs(s, a, obsArea(dados.get(s), a))));
   const blocoObs = obs.length ? `<h2 class="tit-seccao">Observações ${txt.doPeriodo}</h2><section class="cartao"><ul class="lista-obs">${obs.join('')}</ul></section>` : '';
   if (!nDias) return `${cab}<section class="cartao vazio"><div class="grande">🗓️</div><p>Sem registos ${txt.nestePeriodo}.</p></section>${blocoObs}`;
   const media = o => o.n ? fmtMedia(o.s / o.n) : '—';
@@ -273,7 +275,7 @@ function vistaTotaisAno() {
       if (semContagens(r)) continue;
       areasVis.forEach(a => { const t = totalArea(r, a); if (t !== null) { porA[a.id] += t; somaA[a.id] += t; } });
     }
-    linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}" tabindex="0" role="button"><td>${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></td>${areasVis.map(a => `<td>${porA[a.id]}</td>`).join('')}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
+    linhasMes.push(`<tr data-mes="${ano}-${pad(m + 1)}"><td><button type="button" class="linha-botao" aria-label="Abrir ${MESES[m]} de ${ano}">${MESES[m].slice(0, 3)}. <small style="color:var(--suave)">(${st.nAlt}d)</small></button></td>${areasVis.map(a => `<td>${porA[a.id]}</td>`).join('')}<td class="tot">${st.totalAlt}</td><td class="sep">${st.totalRet}</td><td>${st.totalFda}</td></tr>`);
   }
   const cab = `<div class="cal-cab cartao" style="margin-bottom:12px">
     <button class="icone" data-acao="ano-ant" aria-label="Ano anterior">${SVG.esq}</button>
