@@ -1,6 +1,6 @@
 (() => {
   // src/versao.js
-  var VERSAO = "2.5.0";
+  var VERSAO = "2.6.0";
   var DATA_VERSAO = "2026-12-30";
   var COPYRIGHT = `\xA9 ${DATA_VERSAO.slice(0, 4)} Lu\xEDs Santos Pinheiro \xB7 vers\xE3o ${VERSAO} \xB7 desenvolvido com Claude Code`;
 
@@ -885,6 +885,8 @@
     mesCal: { ano: Number(_hoje.slice(0, 4)), mes: Number(_hoje.slice(5, 7)) - 1 },
     calAberto: true,
     vistaTotais: "dia",
+    abaDef: "conta",
+    // separador das Definições
     manualAberto: /* @__PURE__ */ new Set(),
     areasAbertas: /* @__PURE__ */ new Set(),
     faltasAbertas: false,
@@ -1876,7 +1878,7 @@
       const fechado = diaFechado(data) && !this.admin;
       if (fechado || n > 2) {
         this.falhasDia.add(data);
-        this.avisoRecusa = fechado ? `As altera\xE7\xF5es feitas neste dispositivo em ${fmtCurta(data)} n\xE3o foram partilhadas, porque o per\xEDodo at\xE9 ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Pe\xE7a a um administrador que o reabra e toque em \xABSincronizar agora\xBB, ou reponha os valores do servidor em Defini\xE7\xF5es.` : "Algumas altera\xE7\xF5es deste dispositivo foram recusadas pelo servidor e n\xE3o est\xE3o partilhadas. Confirme que a data e a hora do dispositivo est\xE3o certas (acerto autom\xE1tico) e volte a editar os valores ou reponha os valores do servidor em Defini\xE7\xF5es.";
+        this.avisoRecusa = fechado ? `As altera\xE7\xF5es feitas neste dispositivo em ${fmtCurta(data)} n\xE3o foram partilhadas, porque o per\xEDodo at\xE9 ${fmtCurta(estadoEstrutura.fechadosAte)} foi entretanto fechado. Pe\xE7a a um administrador que o reabra e toque em \xABSincronizar agora\xBB, ou reponha os valores do servidor em Defini\xE7\xF5es \u2192 Conta e sincroniza\xE7\xE3o.` : "Algumas altera\xE7\xF5es deste dispositivo foram recusadas pelo servidor e n\xE3o est\xE3o partilhadas. Confirme que a data e a hora do dispositivo est\xE3o certas (acerto autom\xE1tico) e volte a editar os valores ou reponha os valores do servidor em Defini\xE7\xF5es \u2192 Conta e sincroniza\xE7\xE3o.";
         this.erro = this.avisoRecusa;
         this.estado = "erro";
         toast(this.erro, 8e3);
@@ -2799,7 +2801,7 @@
       try {
         this.permissao = await this.pasta.handle.queryPermission({ mode: "readwrite" }).catch(() => "prompt");
         if (this.permissao !== "granted") {
-          if (!this.avisou) toast("As c\xF3pias autom\xE1ticas est\xE3o paradas: autorize de novo a pasta em Defini\xE7\xF5es.", 7e3);
+          if (!this.avisou) toast("As c\xF3pias autom\xE1ticas est\xE3o paradas: autorize de novo a pasta em Defini\xE7\xF5es \u2192 Geral.", 7e3);
           this.avisou = true;
           return false;
         }
@@ -2831,7 +2833,7 @@
       } catch (e) {
         console.warn("C\xF3pia autom\xE1tica", e);
         this.erro = e.name === "NotFoundError" ? "A pasta escolhida j\xE1 n\xE3o existe ou n\xE3o est\xE1 acess\xEDvel." : "N\xE3o foi poss\xEDvel gravar a \xFAltima c\xF3pia autom\xE1tica.";
-        if (!this.avisou || forcar) toast(`${this.erro} Veja Defini\xE7\xF5es.`, 6e3);
+        if (!this.avisou || forcar) toast(`${this.erro} Veja Defini\xE7\xF5es \u2192 Geral.`, 6e3);
         this.avisou = true;
         return false;
       } finally {
@@ -2985,7 +2987,7 @@
     const leitor = Sync.leitor;
     const bloqueado = leitor || fechado && Sync.ativo && !Sync.admin;
     const nLocais = leitor ? Sync.pendentesProprios().length : 0;
-    const bannerFechado = leitor ? `<div class="aviso aviso-fechado" data-so-consulta>\u{1F441} Conta s\xF3 de consulta: pode ver e exportar, mas n\xE3o alterar o registo.${nLocais ? ` \u26A0 Este dispositivo tem ${pl(nLocais, "valor", "valores")} que n\xE3o ${nLocais === 1 ? "est\xE1" : "est\xE3o"} no registo partilhado: veja Defini\xE7\xF5es.` : ""}</div>` : fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
+    const bannerFechado = leitor ? `<div class="aviso aviso-fechado" data-so-consulta>\u{1F441} Conta s\xF3 de consulta: pode ver e exportar, mas n\xE3o alterar o registo.${nLocais ? ` \u26A0 Este dispositivo tem ${pl(nLocais, "valor", "valores")} que n\xE3o ${nLocais === 1 ? "est\xE1" : "est\xE3o"} no registo partilhado: veja Defini\xE7\xF5es \u2192 Conta e sincroniza\xE7\xE3o.` : ""}</div>` : fechado ? `<div class="aviso aviso-fechado">${bloqueado ? "\u{1F512} Per\xEDodo fechado pelo administrador (apenas consulta)." : "\u{1F512} Per\xEDodo fechado: como administrador, pode efetuar corre\xE7\xF5es mediante confirma\xE7\xE3o."}</div>` : "";
     const todasAbertas = areasVis.length > 0 && areasVis.every((a) => estado.areasAbertas.has(a.id));
     return `${blocoDataFixa()}${blocoData()}${blocoCalendario()}${leitor ? "" : `<div id="diasFalta">${conteudoFaltas()}</div>`}${bannerFechado}
     <section class="cartao resumo-dia">
@@ -3151,7 +3153,7 @@
     const linhas = altasPorCama(dias, dados, ids).filter((l) => l.dias);
     const com = linhas.filter((l) => l.camas), sem = linhas.filter((l) => !l.camas);
     if (!com.length) {
-      return Sync.admin || !Sync.disponivel ? `<h2 class="tit-seccao">Altas por cama ${titulo}</h2><section class="cartao"><p class="info" data-sem-lotacao>Para ver as altas por cama, indique a lota\xE7\xE3o de cada enfermaria em Defini\xE7\xF5es.</p></section>` : "";
+      return Sync.admin || !Sync.disponivel ? `<h2 class="tit-seccao">Altas por cama ${titulo}</h2><section class="cartao"><p class="info" data-sem-lotacao>Para ver as altas por cama, indique a lota\xE7\xE3o de cada enfermaria em Defini\xE7\xF5es \u2192 Estrutura do Servi\xE7o.</p></section>` : "";
     }
     const nome = (l) => esc(ENF[l.id]?.nome || l.id);
     return `<h2 class="tit-seccao">Altas por cama ${titulo}</h2>
@@ -3662,7 +3664,7 @@
     </div>`;
     }).join("");
     const optsAreas = areasAtivas().map((a) => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join("");
-    return `<h2 class="tit-seccao">Estrutura do Servi\xE7o (administrador)</h2>
+    return `<h2 class="tit-seccao">Estrutura do Servi\xE7o</h2>
     <section class="cartao">
       <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova \xE1reas e enfermarias (por exemplo, conting\xEAncias). Mudar uma enfermaria de \xE1rea, arquiv\xE1-la ou torn\xE1-la facultativa vale a partir da data que indicar: os dias anteriores mant\xEAm os totais e a completude que tinham. S\xF3 pode remover o que foi criado por si e n\xE3o tem valores registados.</p>
       <h3 class="est-subtit">\xC1reas</h3>
@@ -3729,12 +3731,7 @@
       ${getPedidoInstalacao() ? '<button class="btn" data-acao="instalar">Instalar agora</button>' : ""}
     </section>`;
   }
-  function vistaDefinicoes() {
-    return `${blocoSincronizacao()}
-    ${blocoEstrutura()}
-    ${blocoNotificacoes()}
-    ${blocoInstalar()}
-    <h2 class="tit-seccao">Aspeto</h2>
+  var vistaGeral = () => `<h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
       <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
         ${[["auto", "Autom\xE1tico"], ["claro", "Claro"], ["escuro", "Escuro"]].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? "ativo" : ""}">${r}</button>`).join("")}
@@ -3745,6 +3742,7 @@
         ${[["petroleo", "Azul petr\xF3leo"], ["cinzento", "Cinzento"]].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? "ativo" : ""}">${r}</button>`).join("")}
       </div>
     </section>
+    ${blocoNotificacoes()}
     <h2 class="tit-seccao">Dados</h2>
     <section class="cartao">
       <h2 class="tit">C\xF3pia de seguran\xE7a</h2>
@@ -3760,7 +3758,17 @@
       <h2 class="tit">Apagar todos os dados</h2>
       <p class="info" style="margin-top:0">Elimina definitivamente todos os registos deste dispositivo.</p>
       <button class="btn perigo" data-acao="apagar-tudo">Apagar todos os dados</button>
+    </section>`;
+  var vistaAcerca = () => `<h2 class="tit-seccao">Acerca</h2>
+    <section class="cartao sobre">
+      <p style="margin-top:0"><b>Registo de Altas</b> \xB7 vers\xE3o ${VERSAO}</p>
+      <p class="info">Registo di\xE1rio de altas, altas retidas e altas fora de \xE1rea por enfermaria e por \xE1rea do Servi\xE7o de Medicina Interna. Sem dados de doentes: apenas contagens di\xE1rias${Sync.user ? ", partilhadas pelas contas autorizadas" : ", guardadas no dispositivo"}.</p>
+      <div class="botoes-linha">
+        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utiliza\xE7\xE3o (PDF)</a>
+      </div>
+      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
     </section>
+    ${blocoInstalar()}
     <h2 class="tit-seccao">Privacidade</h2>
     <section class="cartao privacidade">
       <p style="margin-top:0">A aplica\xE7\xE3o regista apenas contagens di\xE1rias agregadas por enfermaria e por \xE1rea. <b>N\xE3o introduza dados de doentes</b> (nomes, n\xFAmeros de processo ou outros elementos identificativos) em nenhum campo.</p>
@@ -3773,16 +3781,21 @@
           <li>Num computador partilhado, termine a sess\xE3o e escolha \xABApagar tamb\xE9m os dados guardados neste dispositivo\xBB.</li>
         </ul>
       </details>
-    </section>
-    <h2 class="tit-seccao">Sobre</h2>
-    <section class="cartao sobre">
-      <p style="margin-top:0"><b>Registo de Altas</b> \xB7 vers\xE3o ${VERSAO}</p>
-      <p class="info">Registo di\xE1rio de altas, altas retidas e altas fora de \xE1rea por enfermaria e por \xE1rea do Servi\xE7o de Medicina Interna. Sem dados de doentes: apenas contagens di\xE1rias${Sync.user ? ", partilhadas pelas contas autorizadas" : ", guardadas no dispositivo"}.</p>
-      <div class="botoes-linha">
-        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utiliza\xE7\xE3o (PDF)</a>
-      </div>
-      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
     </section>`;
+  var ABAS_DEF = [
+    ["conta", "Conta e sincroniza\xE7\xE3o", "Conta", blocoSincronizacao, () => Sync.disponivel],
+    ["estrutura", "Estrutura do Servi\xE7o", "Estrutura", blocoEstrutura, () => Sync.ativo && Sync.admin],
+    ["geral", "Geral", "Geral", vistaGeral, () => true],
+    ["acerca", "Acerca", "Acerca", vistaAcerca, () => true]
+  ];
+  var IDS_ABAS_DEF = ABAS_DEF.map(([id]) => id);
+  function vistaDefinicoes() {
+    const abas = ABAS_DEF.filter(([, , , , visivel]) => visivel());
+    const atual = abas.find(([id]) => id === estado.abaDef) || abas[0];
+    return `<div class="segmentado abas-def" role="group" aria-label="Sec\xE7\xF5es das defini\xE7\xF5es">
+      ${abas.map(([id, nome, curto]) => `<button data-aba-def="${id}" class="${id === atual[0] ? "ativo" : ""}" aria-label="${nome}"><span class="longo">${nome}</span><span class="curto">${curto}</span></button>`).join("")}
+    </div>
+    ${atual[3]()}`;
   }
 
   // src/main.js
@@ -4068,7 +4081,7 @@
   }
   function chaveFoco(el) {
     if (!el || el === document.body) return null;
-    for (const at of ["data-campo", "data-exp"]) if (el.hasAttribute(at)) return `${el.tagName.toLowerCase()}[${at}="${el.getAttribute(at)}"]`;
+    for (const at of ["data-campo", "data-exp", "data-aba-def"]) if (el.hasAttribute(at)) return `${el.tagName.toLowerCase()}[${at}="${el.getAttribute(at)}"]`;
     return el.id ? `#${CSS.escape(el.id)}` : null;
   }
   function render(manterScroll = true) {
@@ -4477,7 +4490,7 @@
       des.querySelector("[aria-expanded]").setAttribute("aria-expanded", abrir);
       return;
     }
-    const el = e.target.closest("[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-mes],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]");
+    const el = e.target.closest("[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-mes],[data-passo],[data-seg],[data-aba-def],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]");
     if (!el || el.closest("#modal")) return;
     if (el.dataset.tab) {
       estado.tab = el.dataset.tab;
@@ -4509,6 +4522,11 @@
       inp.value = novo;
       definirCampo(el.dataset.campo, String(novo));
       if (navigator.vibrate) navigator.vibrate(8);
+      return;
+    }
+    if (el.dataset.abaDef) {
+      estado.abaDef = el.dataset.abaDef;
+      render(false);
       return;
     }
     if (el.dataset.seg) {
@@ -4999,9 +5017,8 @@
   });
   document.getElementById("btnNuvem")?.addEventListener("click", () => {
     estado.tab = "definicoes";
+    estado.abaDef = "conta";
     render(false);
-    const el = document.getElementById("seccaoSync");
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   document.getElementById("btnInstalar")?.addEventListener("click", instalar);
   Object.assign(globalThis, {
@@ -5166,6 +5183,7 @@
       history.replaceState(null, "", location.pathname);
     } else if (uiSalva && typeof uiSalva === "object") {
       if (["registo", "totais", "exportar", "definicoes"].includes(uiSalva.tab)) estado.tab = uiSalva.tab;
+      if (IDS_ABAS_DEF.includes(uiSalva.abaDef)) estado.abaDef = uiSalva.abaDef;
       if (typeof uiSalva.data === "string" && lerDataTexto(uiSalva.data) === uiSalva.data) estado.data = uiSalva.data;
       if (["dia", "semana", "mes", "ano"].includes(uiSalva.vistaTotais)) estado.vistaTotais = uiSalva.vistaTotais;
       if (uiSalva.mesCal && Number.isInteger(uiSalva.mesCal.ano) && Number.isInteger(uiSalva.mesCal.mes)) estado.mesCal = uiSalva.mesCal;
@@ -5190,6 +5208,7 @@
             tab: estado.tab,
             data: estado.data,
             vistaTotais: estado.vistaTotais,
+            abaDef: estado.abaDef,
             mesCal: estado.mesCal,
             calAberto: estado.calAberto,
             areasAbertas: [...estado.areasAbertas]

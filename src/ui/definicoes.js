@@ -5,7 +5,7 @@ import {
 } from '../estrutura.js';
 import { esc, limparNome, pl } from '../calculos.js';
 import { dados, pendentesLocais } from '../bd.js';
-import { getHoje } from '../estado.js';
+import { estado, getHoje } from '../estado.js';
 import { Sync } from '../sync.js';
 import { blocoNotificacoes } from '../notificacoes.js';
 import { CopiaAuto, MAX_COPIAS_DIARIAS } from '../copia-auto.js';
@@ -178,7 +178,7 @@ function blocoEstrutura() {
     </div>`;
   }).join('');
   const optsAreas = areasAtivas().map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('');
-  return `<h2 class="tit-seccao">Estrutura do Serviço (administrador)</h2>
+  return `<h2 class="tit-seccao">Estrutura do Serviço</h2>
     <section class="cartao">
       <p class="info" style="margin-top:0">Crie, edite, ordene, arquive ou remova áreas e enfermarias (por exemplo, contingências). Mudar uma enfermaria de área, arquivá-la ou torná-la facultativa vale a partir da data que indicar: os dias anteriores mantêm os totais e a completude que tinham. Só pode remover o que foi criado por si e não tem valores registados.</p>
       <h3 class="est-subtit">Áreas</h3>
@@ -248,12 +248,7 @@ function blocoInstalar() {
     </section>`;
 }
 
-export function vistaDefinicoes() {
-  return `${blocoSincronizacao()}
-    ${blocoEstrutura()}
-    ${blocoNotificacoes()}
-    ${blocoInstalar()}
-    <h2 class="tit-seccao">Aspeto</h2>
+const vistaGeral = () => `<h2 class="tit-seccao">Aspeto</h2>
     <section class="cartao">
       <div class="segmentado" style="margin:0;box-shadow:none;background:var(--fundo)">
         ${[['auto', 'Automático'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([k, r]) => `<button data-tema-opcao="${k}" class="${preferenciaTema() === k ? 'ativo' : ''}">${r}</button>`).join('')}
@@ -264,6 +259,7 @@ export function vistaDefinicoes() {
         ${[['petroleo', 'Azul petróleo'], ['cinzento', 'Cinzento']].map(([k, r]) => `<button data-paleta-opcao="${k}" class="${preferenciaPaleta() === k ? 'ativo' : ''}">${r}</button>`).join('')}
       </div>
     </section>
+    ${blocoNotificacoes()}
     <h2 class="tit-seccao">Dados</h2>
     <section class="cartao">
       <h2 class="tit">Cópia de segurança</h2>
@@ -279,7 +275,18 @@ export function vistaDefinicoes() {
       <h2 class="tit">Apagar todos os dados</h2>
       <p class="info" style="margin-top:0">Elimina definitivamente todos os registos deste dispositivo.</p>
       <button class="btn perigo" data-acao="apagar-tudo">Apagar todos os dados</button>
+    </section>`;
+
+const vistaAcerca = () => `<h2 class="tit-seccao">Acerca</h2>
+    <section class="cartao sobre">
+      <p style="margin-top:0"><b>Registo de Altas</b> · versão ${VERSAO}</p>
+      <p class="info">Registo diário de altas, altas retidas e altas fora de área por enfermaria e por área do Serviço de Medicina Interna. Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no dispositivo'}.</p>
+      <div class="botoes-linha">
+        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utilização (PDF)</a>
+      </div>
+      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
     </section>
+    ${blocoInstalar()}
     <h2 class="tit-seccao">Privacidade</h2>
     <section class="cartao privacidade">
       <p style="margin-top:0">A aplicação regista apenas contagens diárias agregadas por enfermaria e por área. <b>Não introduza dados de doentes</b> (nomes, números de processo ou outros elementos identificativos) em nenhum campo.</p>
@@ -292,14 +299,23 @@ export function vistaDefinicoes() {
           <li>Num computador partilhado, termine a sessão e escolha «Apagar também os dados guardados neste dispositivo».</li>
         </ul>
       </details>
-    </section>
-    <h2 class="tit-seccao">Sobre</h2>
-    <section class="cartao sobre">
-      <p style="margin-top:0"><b>Registo de Altas</b> · versão ${VERSAO}</p>
-      <p class="info">Registo diário de altas, altas retidas e altas fora de área por enfermaria e por área do Serviço de Medicina Interna. Sem dados de doentes: apenas contagens diárias${Sync.user ? ', partilhadas pelas contas autorizadas' : ', guardadas no dispositivo'}.</p>
-      <div class="botoes-linha">
-        <a class="btn sec" href="docs/Manual_Registo_Altas.pdf" target="_blank" rel="noopener">Manual de utilização (PDF)</a>
-      </div>
-      <p class="info">${COPYRIGHT}. Todos os direitos reservados.</p>
     </section>`;
+
+/* Separadores das Definições: [id, nome completo, nome curto (ecrãs estreitos), vista]. A estrutura só surge aos administradores. */
+const ABAS_DEF = [
+  ['conta', 'Conta e sincronização', 'Conta', blocoSincronizacao, () => Sync.disponivel],
+  ['estrutura', 'Estrutura do Serviço', 'Estrutura', blocoEstrutura, () => Sync.ativo && Sync.admin],
+  ['geral', 'Geral', 'Geral', vistaGeral, () => true],
+  ['acerca', 'Acerca', 'Acerca', vistaAcerca, () => true],
+];
+export const IDS_ABAS_DEF = ABAS_DEF.map(([id]) => id);
+
+export function vistaDefinicoes() {
+  const abas = ABAS_DEF.filter(([, , , , visivel]) => visivel());
+  // Um separador que deixou de estar disponível (por exemplo, ao terminar a sessão) dá lugar ao primeiro.
+  const atual = abas.find(([id]) => id === estado.abaDef) || abas[0];
+  return `<div class="segmentado abas-def" role="group" aria-label="Secções das definições">
+      ${abas.map(([id, nome, curto]) => `<button data-aba-def="${id}" class="${id === atual[0] ? 'ativo' : ''}" aria-label="${nome}"><span class="longo">${nome}</span><span class="curto">${curto}</span></button>`).join('')}
+    </div>
+    ${atual[3]()}`;
 }

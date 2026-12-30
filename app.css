@@ -224,6 +224,9 @@ main { max-width: 600px; margin: 0 auto; padding: 14px 12px 8px; }
 .segmentado button { flex: 1; border: 0; background: none; border-radius: 10px; padding: 9px; font-weight: 700; color: var(--suave); }
 .segmentado button.ativo { background: var(--primaria); color: #fff; }
 :root[data-tema="escuro"] .segmentado button.ativo { color: var(--sobre-primaria); }
+.abas-def button { padding: 9px 4px; line-height: 1.2; }
+.abas-def .longo { display: none; }
+@media (min-width: 560px) { .abas-def .longo { display: inline; } .abas-def .curto { display: none; } }
 
 /* Totais */
 .heroi {

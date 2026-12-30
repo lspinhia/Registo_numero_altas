@@ -124,16 +124,16 @@ async function capturas() {
   await A.p.locator('#modal').screenshot({ path: join(IMG, 'historico.png') });
   await A.p.click('#modal [data-r="1"]');
   // Definições: conta e gestão de acessos (administrador)
-  await A.p.evaluate(() => { estado.tab = 'definicoes'; render(false); });
+  await A.p.evaluate(() => { estado.tab = 'definicoes'; estado.abaDef = 'conta'; render(false); });
   await corte('.admin-acesso', 'acessos.png', { style: '.topo, .topo ~ nav, nav { visibility: hidden !important; } .admin-acesso { padding: 0 10px; }' });
-  await B.p.evaluate(() => { estado.tab = 'definicoes'; render(false); });
+  await B.p.evaluate(() => { estado.tab = 'definicoes'; estado.abaDef = 'conta'; render(false); });
   await B.p.locator('#seccaoSync + .cartao').screenshot({ path: join(IMG, 'conta.png') });
   // Capa: ecrã do registo para a moldura de telemóvel
   await A.p.evaluate(() => { estado.tab = 'registo'; estado.areasAbertas.clear(); render(false); });
   await ecran('capa.png');
   // Antes de iniciar sessão
   const C = await pagina();
-  await C.p.evaluate(() => { estado.tab = 'definicoes'; render(false); });
+  await C.p.evaluate(() => { estado.tab = 'definicoes'; estado.abaDef = 'conta'; render(false); });
   await espera(1000);
   await C.p.locator('#seccaoSync + .cartao').screenshot({ path: join(IMG, 'entrar.png') });
   for (const X of [A, B, C]) await X.ctx.close();

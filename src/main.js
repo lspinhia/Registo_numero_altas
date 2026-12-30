@@ -42,7 +42,7 @@ import { vistaExportar, atalhosPeriodo, configurarVistaExportar } from './ui/exp
 import {
   vistaDefinicoes, ROTULOS_SYNC, chaveEstadoSync, preferenciaTema,
   preferenciaPaleta, instalada, plataforma, passosInstalacao,
-  configurarVistaDefinicoes,
+  configurarVistaDefinicoes, IDS_ABAS_DEF,
 } from './ui/definicoes.js';
 
 const app = document.getElementById('app');
@@ -308,7 +308,7 @@ function atualizarIndicadorNuvem() {
 /* ---------- Renderização ---------- */
 function chaveFoco(el) {
   if (!el || el === document.body) return null;
-  for (const at of ['data-campo', 'data-exp']) if (el.hasAttribute(at)) return `${el.tagName.toLowerCase()}[${at}="${el.getAttribute(at)}"]`;
+  for (const at of ['data-campo', 'data-exp', 'data-aba-def']) if (el.hasAttribute(at)) return `${el.tagName.toLowerCase()}[${at}="${el.getAttribute(at)}"]`;
   return el.id ? `#${CSS.escape(el.id)}` : null;
 }
 
@@ -689,7 +689,7 @@ document.addEventListener('click', async e => {
     des.querySelector('[aria-expanded]').setAttribute('aria-expanded', abrir);
     return;
   }
-  const el = e.target.closest('[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-mes],[data-passo],[data-seg],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
+  const el = e.target.closest('[data-paleta-opcao],[data-tema-opcao],[data-toggle-ind],[data-tab],[data-acao],[data-dia],[data-mes],[data-passo],[data-seg],[data-aba-def],[data-atalho],[data-toggle-area],[data-toggle-enf],[data-exportar],[data-acao-exp]');
   if (!el || el.closest('#modal')) return;
 
   if (el.dataset.tab) { estado.tab = el.dataset.tab; render(false); return; }
@@ -717,6 +717,7 @@ document.addEventListener('click', async e => {
     if (navigator.vibrate) navigator.vibrate(8);
     return;
   }
+  if (el.dataset.abaDef) { estado.abaDef = el.dataset.abaDef; render(false); return; }
   if (el.dataset.seg) {
     estado.vistaTotais = el.dataset.seg; render();
     if (el.dataset.seg === 'mes') garantirMes(estado.mesCal);
@@ -1040,9 +1041,7 @@ window.addEventListener('beforeinstallprompt', e => {
 });
 window.addEventListener('appinstalled', () => { pedidoInstalacao = null; atualizarBotaoInstalar(); toast('Aplicação instalada'); });
 document.getElementById('btnNuvem')?.addEventListener('click', () => {
-  estado.tab = 'definicoes'; render(false);
-  const el = document.getElementById('seccaoSync');
-  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  estado.tab = 'definicoes'; estado.abaDef = 'conta'; render(false);
 });
 document.getElementById('btnInstalar')?.addEventListener('click', instalar);
 
@@ -1107,6 +1106,7 @@ setInterval(() => CopiaAuto.verificar(), 30 * 60000);
     history.replaceState(null, '', location.pathname);
   } else if (uiSalva && typeof uiSalva === 'object') {
     if (['registo', 'totais', 'exportar', 'definicoes'].includes(uiSalva.tab)) estado.tab = uiSalva.tab;
+    if (IDS_ABAS_DEF.includes(uiSalva.abaDef)) estado.abaDef = uiSalva.abaDef;
     if (typeof uiSalva.data === 'string' && lerDataTexto(uiSalva.data) === uiSalva.data) estado.data = uiSalva.data;
     if (['dia', 'semana', 'mes', 'ano'].includes(uiSalva.vistaTotais)) estado.vistaTotais = uiSalva.vistaTotais;
     if (uiSalva.mesCal && Number.isInteger(uiSalva.mesCal.ano) && Number.isInteger(uiSalva.mesCal.mes)) estado.mesCal = uiSalva.mesCal;
@@ -1127,7 +1127,7 @@ setInterval(() => CopiaAuto.verificar(), 30 * 60000);
     const guardarUi = () => {
       try {
         sessionStorage.setItem('registo-altas-ui', JSON.stringify({
-          tab: estado.tab, data: estado.data, vistaTotais: estado.vistaTotais,
+          tab: estado.tab, data: estado.data, vistaTotais: estado.vistaTotais, abaDef: estado.abaDef,
           mesCal: estado.mesCal, calAberto: estado.calAberto, areasAbertas: [...estado.areasAbertas],
         }));
       } catch { /* ignora */ }

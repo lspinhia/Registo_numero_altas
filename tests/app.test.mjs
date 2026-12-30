@@ -56,6 +56,7 @@ async function pagina(nome, { cfg = null, dev = devices['Pixel 7'], desvioRelogi
 }
 const valor = (X, c, data) => X.p.evaluate(([c, data]) => { const [t, id] = c.split(':'); const r = dados.get(data || estado.data); return r?.[t]?.[id] ?? null; }, [c, data]);
 const preencher = async (X, c, v) => { await X.p.fill(`input[data-campo="${c}"]`, String(v)); await X.p.evaluate(() => document.activeElement.blur()); };
+const defs = async (X, aba) => { await X.p.click('.nav [data-tab="definicoes"]'); await X.p.click(`[data-aba-def="${aba}"]`); };
 const dialogo = X => X.p.evaluate(() => { const d = document.getElementById('modal'); return d.open ? d.innerText.replace(/\s+/g, ' ') : null; });
 const esperarDialogo = (X, ms = 10000) => X.p.waitForFunction(() => document.getElementById('modal').open, null, { timeout: ms }).catch(() => {});
 const semDialogo = async X => { if (await dialogo(X)) await responder(X, true); };
@@ -337,8 +338,15 @@ if (PARTE !== 'partilha') {
   await L.p.evaluate(() => { estado.exp.de = somaDias(hojeIso(), -19); render(); });
   verifica('separador Exportar só com exportação', (await L.p.locator('main [data-acao="backup-exp"], main .privacidade, main [data-tema-opcao]').count()) === 0);
   // Definições
-  await L.p.click('[data-tab="definicoes"]');
-  verifica('Definições: aspeto, dados, privacidade e sobre', (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3 && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1);
+  await defs(L, 'geral');
+  const titulos = X => X.p.evaluate(() => [...document.querySelectorAll('main h2.tit-seccao')].map(h => h.textContent).join());
+  verifica('Definições → Geral: aspeto e dados', (await titulos(L)) === 'Aspeto,Dados' && (await L.p.locator('[data-acao="backup-exp"]').count()) === 1 && (await L.p.locator('[data-tema-opcao]').count()) === 3, await titulos(L));
+  verifica('sem registo partilhado, só há Geral e Acerca', (await L.p.locator('[data-aba-def]').count()) === 2 && (await L.p.getAttribute('[data-aba-def="geral"]', 'aria-pressed')) === 'true');
+  await L.p.focus('[data-aba-def="acerca"]'); await L.p.keyboard.press('Enter');
+  verifica('Definições → Acerca: versão, manual, instalação e privacidade', (await titulos(L)) === 'Acerca,Instalar a aplicação,Privacidade' && (await L.p.locator('.sobre a[href$="Manual_Registo_Altas.pdf"]').count()) === 1, await titulos(L));
+  verifica('separador das Definições mantém o foco do teclado', (await L.p.evaluate(() => document.activeElement.dataset.abaDef)) === 'acerca');
+  await L.p.click('[data-tab="registo"]'); await L.p.click('[data-tab="definicoes"]');
+  verifica('Definições reabrem no último separador usado', await L.p.isVisible('.sobre'));
   const manual = await L.p.evaluate(async () => { const r = await fetch('docs/Manual_Registo_Altas.pdf'); const b = new Uint8Array(await r.arrayBuffer()); return r.ok && String.fromCharCode(...b.slice(0, 4)); });
   verifica('manual em PDF disponível na app', manual === '%PDF');
   // Dias em falta e plausibilidade (v2.3)
@@ -360,13 +368,15 @@ if (PARTE !== 'partilha') {
   await L.p.screenshot({ path: join(SAIDA, 'faltas.png'), fullPage: true });
   await preencher(L, 'enf:3B', 1);
   verifica('corrigido o valor, o aviso desaparece', await L.p.isHidden('[data-plaus="A"]'));
-  await L.p.click('[data-tab="definicoes"]');
+  await defs(L, 'geral');
   // Cópia de segurança (formato 3, com marcas temporais e estrutura)
   const copia = JSON.parse(await readFile(await descarregar(L, '[data-acao="backup-exp"]', 'copia.json'), 'utf8'));
   verifica('cópia de segurança no formato 3 com meta e estrutura', copia.formato === 3 && copia.estrutura.enfermarias.length === 12 && copia.dias.every(d => d.meta && d.meta.ts));
+  await defs(L, 'acerca');
   verifica('secção de privacidade presente', (await L.p.locator('.privacidade').count()) === 1);
   const rodape = await L.p.evaluate(() => [document.querySelector('footer.copyright').textContent, VERSAO, DATA_VERSAO]);
   verifica('rodapé de copyright com o ano e o número da versão', rodape[0] === `© ${rodape[2].slice(0, 4)} Luís Santos Pinheiro · versão ${rodape[1]} · desenvolvido com Claude Code`, rodape[0]);
+  await defs(L, 'geral');
   await L.p.click('[data-tema-opcao="escuro"]');
   await L.p.click('[data-tab="registo"]');
   await L.p.screenshot({ path: join(SAIDA, 'registo-escuro.png'), fullPage: true });
@@ -386,6 +396,7 @@ if (PARTE === 'local') {
   const cfg = { apiKey: 'demo-key', authDomain: `${PROJ}.firebaseapp.com`, projectId: PROJ, appId: '1:1:web:1' };
   const entrar = async (X, email) => { await X.p.waitForFunction(() => window.__entrarTeste); await X.p.evaluate(e => window.__entrarTeste(e), email); await espera(2500); };
   const acesso = X => X.p.evaluate(() => Sync.acesso);
+  const titulosDef = X => X.p.evaluate(() => [...document.querySelectorAll('main h2.tit-seccao')].map(h => h.textContent).join());
   const abrirAreas = X => X.p.evaluate(() => { AREAS.forEach(a => estado.areasAbertas.add(a.id)); render(); });
 
   const A = await pagina('admin', { cfg });
@@ -395,7 +406,7 @@ if (PARTE === 'local') {
   await preencher(A, 'enf:3B', 4);
   await entrar(A, 'admin@exemplo.pt');
   verifica('sem configuração de acesso', (await acesso(A)) === 'sem-config');
-  await A.p.click('[data-tab="definicoes"]'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
+  await defs(A, 'conta'); await A.p.click('[data-acao="sync-admin"]'); await esperarDialogo(A);
   verifica('alterações sem sessão: pergunta se envia (M2)', /sem sessão/.test(await dialogo(A) || ''));
   await responder(A, true); await espera(2000);
   verifica('primeira conta fica administradora', (await A.p.evaluate(() => Sync.admin)) === true);
@@ -407,7 +418,7 @@ if (PARTE === 'local') {
   // Submissão direta do formulário: a página pode ser redesenhada por atualizações remotas durante o clique.
   await A.p.evaluate(() => { const f = document.querySelector('[data-form="add-emails"]'); f.email.value = 'Colega@Exemplo.pt'; f.nome.value = 'Dra. Ana Colega'; f.requestSubmit(); });
   await A.p.waitForFunction(() => Sync.config?.emails?.includes('colega@exemplo.pt'), null, { timeout: 10000 }).catch(() => {});
-  await B.p.click('[data-tab="definicoes"]'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
+  await defs(B, 'conta'); await B.p.click('[data-acao="sync-verificar"]'); await espera(3000);
   await B.p.click('[data-tab="registo"]'); await A.p.click('[data-tab="registo"]');
   await abrirAreas(A); await abrirAreas(B);
   verifica('colega autorizado recebe os dados', (await acesso(B)) === 'autorizado' && (await valor(B, 'enf:3B')) === 4);
@@ -416,13 +427,13 @@ if (PARTE === 'local') {
     && await B.p.evaluate(() => document.getElementById('nomeUtilizador').nextElementSibling.id === 'btnTema'));
   verifica('sem nome definido: cabeçalho usa o nome da conta Google', (await A.p.textContent('#nomeUtilizador')) === 'admin@exemplo.pt' && !(await A.p.isHidden('#nomeUtilizador')));
   verifica('intruso (sem acesso) também vê o próprio nome', (await C.p.textContent('#nomeUtilizador')) === 'intruso@exemplo.pt');
-  await B.p.click('[data-tab="definicoes"]');
+  await defs(B, 'conta');
   await B.p.click('[data-editar-nome="colega@exemplo.pt"]'); await esperarDialogo(B);
   await B.p.fill('#nomeNovo', 'Ana Colega'); await responder(B, true); await espera(2500);
   verifica('utilizador altera o próprio nome', (await B.p.textContent('#nomeUtilizador')) === 'Ana Colega' && (await A.p.evaluate(() => Sync.nomes['colega@exemplo.pt'])) === 'Ana Colega');
   const tentaOutro = await B.p.evaluate(async () => { try { await Sync.fb.setDoc(Sync.refConfig(), { nomes: { 'admin@exemplo.pt': 'Outro' } }, { merge: true }); return 'gravou'; } catch (e) { return e.code; } });
   verifica('utilizador não altera o nome de outro', tentaOutro === 'permission-denied', tentaOutro);
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'conta');
   await A.p.click('[data-editar-nome="admin@exemplo.pt"]'); await esperarDialogo(A);
   await A.p.fill('#nomeNovo', 'Luís (admin)'); await responder(A, true); await espera(2500);
   verifica('lista de acessos mostra nome e e-mail', /Ana Colega/.test(await A.p.textContent('.admin-acesso')) && /colega@exemplo\.pt/.test(await A.p.textContent('.admin-acesso')) && (await A.p.textContent('#nomeUtilizador')) === 'Luís (admin)');
@@ -438,7 +449,7 @@ if (PARTE === 'local') {
   verifica('notificação de alteração de outro utilizador (acrescentou)', notifA.includes('colega@exemplo.pt|enf_2B|acrescentou') && !notifA.some(x => x.startsWith('admin')) && /atualizou/.test(toastA), notifA.join(', '));
   await preencher(B, 'enf:2B', ''); await espera(2500);
   verifica('notificação de remoção de valor', await A.p.evaluate(() => Notificacoes.recentes[0] && Notificacoes.tipo(Notificacoes.recentes[0]) === 'removeu'));
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'geral');
   verifica('lista de alterações recebidas em Definições', /Alterações recebidas nesta sessão \(\d+\)/.test(await A.p.textContent('main')) && (await A.p.locator('[data-notif="app"]').count()) === 1);
   await A.p.click('[data-tab="registo"]'); await abrirAreas(A);
   await preencher(A, 'enf:3C', 1); await espera(300); await preencher(B, 'enf:3C', 5); await espera(2500);
@@ -477,7 +488,7 @@ if (PARTE === 'local') {
     { data: dataHoje, enf: { '3C': 99 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_3C: antigo }, por: {} } },
     { data: '2026-01-15', enf: { '2F': 11 }, ret: {}, fda: {}, man: {}, mret: {}, mfda: {}, atualizado: new Date(antigo).toISOString(), meta: { ts: { enf_2F: antigo }, por: {} } },
   ] };
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'geral');
   await A.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
   await esperarDialogo(A);
   const txtImp = await dialogo(A) || '';
@@ -519,12 +530,12 @@ if (PARTE === 'local') {
   });
   verifica('diálogos concorrentes ficam em fila sem colisão', modalOk[0] === 'Primeiro' && modalOk[1] === 'Segundo', modalOk.join(' -> '));
   // Colega não pode importar
-  await B.p.click('[data-tab="definicoes"]');
+  await defs(B, 'geral');
   await B.p.setInputFiles('[data-ficheiro="backup"]', { name: 'copia.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia)) });
   await espera(800);
   verifica('só administradores importam no modo partilhado', /só os administradores/.test(await B.p.textContent('#toast')));
   // Gestão de Áreas pelo administrador (v2.1)
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'estrutura');
   await A.p.fill('[data-form="add-area"] input[name="nome"]', 'Contingência');
   await A.p.fill('[data-form="add-area"] input[name="id"]', 'E');
   await A.p.click('[data-form="add-area"] button[type="submit"]');
@@ -552,7 +563,7 @@ if (PARTE === 'local') {
   await preencher(A, 'obs:E', 'Abertura sazonal');
   await espera(1500);
   verifica('observação na área E guardada', (await valor(A, 'obs:E')) === 'Abertura sazonal');
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'estrutura');
   await A.p.click('[data-area-toggle="E"]');
   await esperarDialogo(A);
   await responder(A, true);
@@ -584,7 +595,7 @@ if (PARTE === 'local') {
   const ontem = await A.p.evaluate(() => { const d = somaDias(hojeIso(), -1); editar(d, r => { r.enf['1D'] = 4; }); return d; }); await espera(1500);
   const totais = X => X.p.evaluate(d => [totalArea(dados.get(d), AREA_POR_ID.A), totalArea(dados.get(d), AREA_POR_ID.C), dados.get(d).enf['1D']].join(), ontem);
   const antesMover = await totais(A);
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'estrutura');
   await A.p.click('[data-enf-editar="1D"]'); await esperarDialogo(A);
   await A.p.selectOption('#enfAreaNovo', 'A'); await responder(A, true); await espera(2000);
   verifica('mover enfermaria a partir de hoje mantém os totais de ontem (nos dois dispositivos)', (await totais(A)) === antesMover && (await totais(B)) === antesMover && (await B.p.evaluate(() => ENF['1D'].area.id)) === 'A', antesMover);
@@ -608,22 +619,25 @@ if (PARTE === 'local') {
   verifica('histórico da administração regista estrutura e acessos', /Cont 3 \(CONT3\): criada/.test(aud) && /CONT2\): removida/.test(aud) && /Área C → Área A/.test(aud) && /admin2@exemplo\.pt/.test(aud), aud.slice(0, 120));
   await A.p.screenshot({ path: join(SAIDA, 'auditoria.png') });
   await responder(A, true);
+  await defs(A, 'geral');
   const copia22 = JSON.parse(await readFile(await descarregar(A, '[data-acao="backup-exp"]', 'copia22.json'), 'utf8'));
   verifica('cópia de segurança inclui a estrutura', copia22.formato === 3 && copia22.estrutura.enfermarias.some(e => e.id === 'CONT3' && e.hist?.length === 1) && copia22.estrutura.areas.some(a => a.id === 'E'));
   const G = await pagina('restauro');
-  await G.p.click('[data-tab="definicoes"]');
+  await defs(G, 'geral');
   await G.p.setInputFiles('[data-ficheiro="backup"]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(copia22)) });
   await esperarDialogo(G); const dEst = await dialogo(G); await responder(G, true);
   await esperarDialogo(G); await responder(G, true); await espera(800);
   verifica('importar numa instalação nova repõe estrutura e valores personalizados', /Cont 3/.test(dEst) && (await G.p.evaluate(() => [dados.get(hojeIso())?.enf.CONT3, inicioDe(ENF_LISTA.find(e => e.id === 'CONT3')) === hojeIso()].join())) === '2,true', dEst);
   await G.ctx.close();
   const H = await pagina('restauro-antigo');
-  await H.p.click('[data-tab="definicoes"]');
+  await defs(H, 'geral');
   const { estrutura: _, ...antiga } = copia22;
   await H.p.setInputFiles('[data-ficheiro="backup"]', { name: 'c.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(antiga)) });
   await esperarDialogo(H); const dAnt = await dialogo(H); await responder(H, false);
   verifica('cópia sem estrutura: avisa dos valores não reconhecidos', /não será importado|não serão importados/.test(dAnt) && /CONT3/.test(dAnt), dAnt);
   await H.ctx.close();
+  await defs(A, 'estrutura');
+  verifica('administrador: quatro separadores nas Definições', (await A.p.locator('[data-aba-def]').count()) === 4 && (await titulosDef(A)) === 'Estrutura do Serviço', await titulosDef(A));
   await A.p.screenshot({ path: join(SAIDA, 'estrutura.png'), fullPage: true });
   // Edição sem rede num dia entretanto fechado (v2.1.1)
   await B.ctx.setOffline(true); await espera(300);
@@ -644,12 +658,12 @@ if (PARTE === 'local') {
   await F.p.evaluate(() => { editar(hojeIso(), r => { r.enf['1B'] = 6; }); }); await espera(4000);
   const troca = await F.p.evaluate(() => [Sync.estado, pendentesLocais.size, Sync.pendentesProprios().length].join());
   verifica('troca de conta: a nova conta envia e fica sincronizada', (await valor(A, 'enf:1B')) === 6 && troca === 'sincronizado,1,0', troca);
-  await F.p.click('[data-tab="definicoes"]');
+  await defs(F, 'conta');
   verifica('troca de conta: aviso das alterações da outra conta', (await F.p.locator('[data-pend-outros]').count()) === 1);
   await F.p.evaluate(() => Sync.sair(false)); await entrar(F, 'admin2@exemplo.pt'); await espera(3000);
   verifica('a primeira conta, ao regressar, envia o que tinha pendente', (await valor(A, 'enf:1A')) === 4 && (await F.p.evaluate(() => pendentesLocais.size)) === 0);
   await F.ctx.close();
-  await A.p.click('[data-tab="definicoes"]');
+  await defs(A, 'conta');
   // Conta só de consulta (v2.5)
   await A.p.fill('[data-form="add-leitores"] input[name="nome"]', 'Rita Leitora');
   await A.p.fill('[data-form="add-leitores"] input[name="email"]', 'leitor@exemplo.pt');
@@ -667,8 +681,8 @@ if (PARTE === 'local') {
     return [mud, antes === JSON.stringify(dados.get(hojeIso())), Sync.filaEnvio.size, Sync.estado].join();
   });
   verifica('leitor não altera nem envia', lei === '0,true,0,sincronizado' && (await valor(A, 'enf:1B')) === 6 && (await valor(A, 'enf:2F')) !== 77, lei);
-  await R.p.click('[data-tab="definicoes"]');
-  verifica('leitor: valor local antigo assinalado e não enviado', (await R.p.isVisible('[data-leitor-locais]')) && (await R.p.locator('[data-papel]').count()) === 1 && (await R.p.locator('.admin-acesso').count()) === 0);
+  await defs(R, 'conta');
+  verifica('leitor: valor local antigo assinalado e não enviado', (await R.p.isVisible('[data-leitor-locais]')) && (await R.p.locator('[data-papel]').count()) === 1 && (await R.p.locator('.admin-acesso').count()) === 0 && (await R.p.locator('[data-aba-def="estrutura"]').count()) === 0);
   await R.p.screenshot({ path: join(SAIDA, 'leitor-definicoes.png'), fullPage: true });
   await R.p.click('[data-acao="sync-repor-servidor"]'); await esperarDialogo(R); await responder(R, true); await espera(1500);
   verifica('leitor repõe os valores do servidor', (await valor(R, 'enf:2F')) !== 77 && (await R.p.evaluate(() => pendentesLocais.size)) === 0);
@@ -685,6 +699,8 @@ if (PARTE === 'local') {
   verifica('regresso a consulta aplica-se de imediato', await R.p.evaluate(() => Sync.leitor && !!document.querySelector('[data-so-consulta]')) && (await A.p.evaluate(() => !Sync.config.emails.includes('leitor@exemplo.pt') && Sync.nomes['leitor@exemplo.pt'] === 'Rita Leitora')));
   await R.ctx.close();
   // Cópia automática (v2.5): pasta real do navegador (OPFS) em vez do seletor de pastas
+  await defs(A, 'geral');
+  verifica('Geral: aspeto, notificações e dados, por esta ordem', (await titulosDef(A)) === 'Aspeto,Notificações,Dados', await titulosDef(A));
   await A.p.evaluate(() => { window.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('copias', { create: true }); render(); });
   await A.p.click('[data-acao="copia-auto-pasta"]');
   await A.p.waitForSelector('[data-copia-auto="ativa"]', { timeout: 15000 }).catch(() => {});
@@ -706,6 +722,8 @@ if (PARTE === 'local') {
   await A.p.screenshot({ path: join(SAIDA, 'copia-auto.png'), fullPage: true });
   await A.p.click('[data-acao="copia-auto-parar"]'); await esperarDialogo(A); await responder(A, true);
   verifica('desativar a cópia automática mantém os ficheiros', (await A.p.isVisible('[data-copia-auto="inativa"]')) && Object.keys(await lerCopias()).length === 1);
+  await A.p.click('#btnNuvem');
+  verifica('a nuvem do cabeçalho abre Conta e sincronização', await A.p.isVisible('.admin-acesso'));
   // App Check configurado, numa rede que bloqueia o reCAPTCHA (v2.5)
   const K = await pagina('app-check', { cfg, appCheck: 'chave-de-teste' }); await entrar(K, 'admin2@exemplo.pt');
   await K.p.waitForFunction(() => Sync.estado === 'sincronizado', null, { timeout: 30000 }).catch(() => {});

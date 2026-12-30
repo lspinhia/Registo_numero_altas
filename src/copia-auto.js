@@ -85,7 +85,7 @@ export const CopiaAuto = {
     try {
       this.permissao = await this.pasta.handle.queryPermission({ mode: 'readwrite' }).catch(() => 'prompt');
       if (this.permissao !== 'granted') {
-        if (!this.avisou) toast('As cópias automáticas estão paradas: autorize de novo a pasta em Definições.', 7000);
+        if (!this.avisou) toast('As cópias automáticas estão paradas: autorize de novo a pasta em Definições → Geral.', 7000);
         this.avisou = true;
         return false;
       }
@@ -116,7 +116,7 @@ export const CopiaAuto = {
     } catch (e) {
       console.warn('Cópia automática', e);
       this.erro = e.name === 'NotFoundError' ? 'A pasta escolhida já não existe ou não está acessível.' : 'Não foi possível gravar a última cópia automática.';
-      if (!this.avisou || forcar) toast(`${this.erro} Veja Definições.`, 6000);
+      if (!this.avisou || forcar) toast(`${this.erro} Veja Definições → Geral.`, 6000);
       this.avisou = true;
       return false;
     } finally { this.aCorrer = false; onRender(); }
